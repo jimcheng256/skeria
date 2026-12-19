@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /** These tests drive the built program, never the source. */
-const skeria = resolve(import.meta.dirname, "../dist/skeria");
+const ske = resolve(import.meta.dirname, "../dist/ske");
 
 interface Result {
   code: number;
@@ -57,7 +65,7 @@ async function world(t: TestContext) {
   const run = (...args: string[]) =>
     new Promise<Result>((done, fail) => {
       const options = { env, timeout: 20_000, maxBuffer: 1 << 28 };
-      execFile(skeria, args, options, (error, stdout, stderr) => {
+      execFile(ske, args, options, (error, stdout, stderr) => {
         const code = error === null ? 0 : error.code;
         if (typeof code === "number") done({ code, stdout, stderr });
         else fail(error ?? new Error("no exit code"));
@@ -88,9 +96,9 @@ async function world(t: TestContext) {
   };
   /** Run a command that goes on until it is told to stop. */
   const follow = (...args: string[]) => {
-    const child = spawn(skeria, args, {
+    const child = spawn(ske, args, {
       env,
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["pipe", "pipe", "inherit"],
     });
     let output = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
@@ -150,11 +158,11 @@ test("a session can be followed, stopped and read again", async (t) => {
   assert.match(await ok("status", "demo"), /server +127.*connected\n/);
   assert.match(
     await ok("list"),
-    new RegExp(`^${session} .* demo  \\(running\\)\n$`),
+    new RegExp(`^${session} .* demo {2}127\\.0\\.0\\.1:\\d+ {2}connected\n$`),
   );
 
   assert.equal(await ok("stop", "demo"), 'stopped "demo"\n');
-  await text.until("-- the kernel has stopped\n");
+  await text.until("-- the session has ended\n");
   assert.match(
     text.output(),
     /\nName: \n-- disconnected from .*: as requested\n/,
@@ -162,9 +170,10 @@ test("a session can be followed, stopped and read again", async (t) => {
   const gone = await run("status", "demo");
   assert.deepEqual(
     [gone.code, gone.stderr],
-    [1, 'skeria: "demo" is not running\n'],
+    [1, 'ske: "demo" is not running\n'],
   );
-  assert.match(await ok("list"), / demo\n$/);
+  assert.equal(await ok("list"), "no current sessions\n");
+  assert.match(await ok("list", "--all"), / demo\n$/);
   assert.match(
     await ok("replay", session),
     /^-- connected .*\nCafé Square\nNorth Road\nName: \n-- disconnected .*\n$/,
@@ -262,6 +271,114 @@ test("a reader that leaves early ends the command quietly", async (t) => {
   assert.deepEqual(await ended, [0, null]);
 });
 
+/** Everything the server has received, as text. */
+function collect(socket: Socket) {
+  let text = "";
+  socket.setEncoding("utf8").on("data", (part: string) => {
+    text += part;
+  });
+  return async (wanted: string) => {
+    for (let waited = 0; text !== wanted; waited += 10) {
+      assert.ok(waited < 5_000, `received ${JSON.stringify(text)}`);
+      await sleep(10);
+    }
+  };
+}
+
+test("commands can be sent by hand and by scripts", async (t) => {
+  const { start, connection, follow, ok, run } = await world(t);
+  await start();
+  const socket = await connection();
+  const received = collect(socket);
+  await ok("send", "demo", "look");
+  await ok("send", "demo", "--", "--odd  one");
+  await received("look\r\n--odd  one\r\n");
+
+  const player = follow("play", "demo");
+  await player.until("-- connected");
+  player.child.stdin.write("north\nsouth\n");
+  await received("look\r\n--odd  one\r\nnorth\r\nsouth\r\n");
+  const held = await run("send", "demo", "x");
+  assert.deepEqual(
+    [held.code, held.stderr],
+    [1, "ske: another client has control. Use --take to take it\n"],
+  );
+  assert.match(await ok("status", "demo"), /one of them in control/);
+
+  // Suspended, the player cannot cooperate, and need not.
+  player.child.kill("SIGSTOP");
+  await ok("send", "demo", "stop", "--take");
+  player.child.kill("SIGCONT");
+  await player.until("-- another client took control\n");
+  player.child.stdin.write("west\n");
+  await player.until("-- not sent: you do not have control\n");
+  await received("look\r\n--odd  one\r\nnorth\r\nsouth\r\nstop\r\n");
+  assert.doesNotMatch(player.output(), /> north/, "its own are not repeated");
+  assert.match(player.output(), /> stop\n/);
+});
+
+test("play sends all of its input, in order, before it ends", async (t) => {
+  const { start, connection, follow, ok } = await world(t);
+  await start();
+  const received = collect(await connection());
+  const { child } = follow("play", "demo");
+  const ended = once(child, "exit");
+  const lines = Array.from({ length: 3_000 }, (_, index) => `step ${index}`);
+  // In parts, so that some arrive while earlier ones are being sent.
+  for (let at = 0; at < lines.length; at += 100) {
+    child.stdin.write(`${lines.slice(at, at + 100).join("\n")}\n`);
+    await sleep(1);
+  }
+  child.stdin.end("the end");
+  lines.push("the end");
+  assert.deepEqual(await ended, [0, null]);
+  await received(lines.map((line) => `${line}\r\n`).join(""));
+  assert.doesNotMatch(await ok("status", "demo"), /in control/);
+});
+
+test("a session ends with its connection, and is saved", async (t) => {
+  const { start, connection, follow, ok, run } = await world(t);
+  const { pid, session } = await start();
+  const socket = await connection();
+  const player = follow("play", "demo");
+  await player.until("-- connected");
+  const exited = once(player.child, "exit");
+  socket.end("Goodbye.\r\nCome ba");
+  assert.deepEqual(await exited, [0, null]);
+  assert.match(
+    player.output(),
+    /Goodbye\.\nCome ba\n-- disconnected .*: closed by the server\n-- the session has ended\n$/,
+  );
+  for (let waited = 0; ; waited += 10) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      break;
+    }
+    assert.ok(waited < 5_000, "the process goes on");
+    await sleep(10);
+  }
+  assert.equal(await ok("list"), "no current sessions\n");
+  assert.equal(await ok("list", "--json"), "");
+  assert.match(
+    await ok("list", "--all"),
+    new RegExp(`^${session} .* demo\\n$`),
+  );
+  assert.match(
+    await ok("replay", session),
+    /\nGoodbye\.\nCome ba\n-- disconnected .*\n$/,
+  );
+
+  const next = await start();
+  assert.notEqual(next.session, session);
+  (await connection(2)).resume();
+  assert.match(
+    await ok("disconnect", "demo"),
+    /^-- disconnected .*: as requested\n-- the session has ended\n$/,
+  );
+  assert.match((await run("status", "demo")).stderr, /is not running/);
+});
+
 test("only one kernel can use a name, and a crash frees it", async (t) => {
   const { run, start, status, connection, ok } = await world(t);
   const first = await start();
@@ -269,24 +386,39 @@ test("only one kernel can use a name, and a crash frees it", async (t) => {
   const second = await run("start", "demo", "127.0.0.1", "1");
   assert.deepEqual(
     [second.code, second.stderr],
-    [1, 'skeria: "demo" is already running\n'],
+    [
+      1,
+      'ske: "demo" is already running, so no new session was started. Join it with "ske play demo", or choose another name\n',
+    ],
   );
+  // The running session is untouched, and nothing was added to the history.
+  assert.equal((await status()).session, first.session);
+  assert.equal((await ok("list", "--all")).split("\n").length, 2);
+  assert.equal((await run("serve", "demo", "127.0.0.1", "1")).code, 1);
   await start("other");
   process.kill(first.pid, "SIGKILL");
   await sleep(100);
   const next = await start();
   assert.notEqual(next.session, first.session);
   assert.equal((await status()).session, next.session);
-  assert.equal((await ok("list")).split("\n").length, 4, "three sessions");
+  assert.equal(
+    (await ok("list", "--all")).split("\n").length,
+    4,
+    "three sessions",
+  );
 });
 
-test("a failed connection is reported and leaves the kernel running", async (t) => {
-  const { ok, run, follow } = await world(t);
-  assert.equal((await run("start", "demo", "127.0.0.1", "1")).code, 0);
-  const tail = follow("tail", "demo");
-  await tail.until("-- disconnected from 127.0.0.1:1: could not connect");
-  assert.match(await ok("status", "demo"), /closed \(connect-failed\)/);
-  await ok("stop", "demo");
+test("a failed connection is reported and leaves nothing running", async (t) => {
+  const { ok, run } = await world(t);
+  for (const command of ["start", "serve"]) {
+    const { code, stderr } = await run(command, "demo", "127.0.0.1", "1");
+    assert.equal(code, 1);
+    assert.match(
+      stderr,
+      /^ske: no connection to 127\.0\.0\.1:1: could not connect: .*\n$/,
+    );
+  }
+  assert.equal(await ok("shutdown"), "nothing is running\n");
 });
 
 test("files are private to the user", async (t) => {
@@ -306,13 +438,174 @@ test("files are private to the user", async (t) => {
 });
 
 test("the history folder can be chosen", async (t) => {
-  const { root, ok } = await world(t);
+  const { root, ok, run, port } = await world(t);
   const history = join(root, "elsewhere");
-  await ok("start", "demo", "127.0.0.1", "1", "--history", history);
+  await ok("start", "demo", "127.0.0.1", port, "--history", history);
   await ok("stop", "demo");
   assert.equal((await readdir(history)).length, 1);
-  assert.equal(await ok("list"), "");
-  assert.match(await ok("list", "--history", history), / demo\n$/);
+  assert.equal(await ok("list", "--all"), "");
+  assert.match(await ok("list", "--all", "--history", history), / demo\n$/);
+  assert.equal((await run("list", "--history", history)).code, 64);
+});
+
+test("shutdown spares connected sessions unless it is forced", async (t) => {
+  const { start, connection, follow, ok, run } = await world(t);
+  assert.equal(await ok("shutdown"), "nothing is running\n");
+  await start("one");
+  const game = await connection();
+  const ended = once(game, "close");
+  game.resume();
+  await start("two");
+  (await connection(2)).resume();
+  const player = follow("play", "one");
+  const watcher = follow("tail", "one", "--json");
+  await player.until("-- connected");
+  await watcher.until('"live"');
+
+  const refused = await run("shutdown");
+  assert.equal(refused.code, 1);
+  assert.match(
+    refused.stderr,
+    /^ske: not shutting down, .*:\n {2}one {2}127\.0\.0\.1:\d+ {2}connected, 2 clients\n {2}two {2}.* 0 clients\nUse --force .*\n$/,
+  );
+  await ok("status", "one");
+  await ok("status", "two");
+
+  const exits = [once(player.child, "exit"), once(watcher.child, "exit")];
+  const stopped = await ok("shutdown", "--force");
+  assert.deepEqual(stopped.trim().split("\n").sort(), [
+    'stopped "one"',
+    'stopped "two"',
+  ]);
+  for (const exit of exits) assert.deepEqual(await exit, [0, null]);
+  await ended;
+  assert.match(
+    player.output(),
+    /-- disconnected .*: as requested\n-- the session has ended\n$/,
+  );
+  assert.match(watcher.output(), /"type":"bye"\}\n$/);
+  assert.equal(await ok("shutdown"), "nothing is running\n");
+});
+
+test("a process without a connection does not count as running", async (t) => {
+  const { root, start, connection, ok } = await world(t);
+  const { session } = await start();
+  (await connection()).resume();
+  await ok("stop", "demo");
+  // Stand in for a kernel that is still there after its connection closed.
+  const say = (message: object) => `${JSON.stringify({ v: 1, ...message })}\n`;
+  let state = "closed";
+  const kernel = createServer((client) => {
+    client.on("error", () => undefined);
+    client.write(say({ type: "hello", session, name: "demo", latest: 1 }));
+    client.on("data", () => {
+      const connection = { name: state };
+      client.write(
+        say({ type: "status", id: "status", status: { session, connection } }),
+      );
+    });
+  });
+  kernel.listen(join(root, "run/skeria/demo.sock"));
+  await once(kernel, "listening");
+  t.after(() => kernel.close());
+  assert.match(await ok("list", "--all"), / demo\n$/);
+  assert.match(await ok("list", "--all", "--json"), /"running":false\}\n$/);
+  assert.equal(await ok("list"), "no current sessions\n");
+  state = "connected";
+  assert.match(await ok("list", "--all"), / demo {2}\(running\)\n$/);
+});
+
+test("a crashed kernel does not count as running", async (t) => {
+  const { start, ok } = await world(t);
+  const { pid } = await start();
+  process.kill(pid, "SIGKILL");
+  await sleep(100);
+  assert.equal(await ok("shutdown"), "nothing is running\n");
+  assert.equal(await ok("list"), "no current sessions\n");
+});
+
+test("shutdown reports a session that does not answer", async (t) => {
+  const { start, connection, ok, run } = await world(t);
+  const { pid } = await start();
+  await connection();
+  process.kill(pid, "SIGSTOP");
+  for (const args of [["shutdown"], ["shutdown", "--force"]]) {
+    const { code, stderr } = await run(...args);
+    assert.equal(code, 1);
+    assert.match(stderr, /\n {2}demo {2}no status: /);
+  }
+  assert.match(await ok("list"), /^demo {2}no status: /, "not hidden");
+  process.kill(pid, 0);
+});
+
+test("version is one line", async (t) => {
+  const { run } = await world(t);
+  const { code, stdout } = await run("version");
+  assert.equal(code, 0);
+  const file = resolve(import.meta.dirname, "../package.json");
+  const { version } = JSON.parse(await readFile(file, "utf8")) as {
+    version: string;
+  };
+  const [found, commit] = stdout.split(" ");
+  assert.equal(found, version);
+  assert.match(commit ?? "", /^\(([0-9a-f]{7,}(-dirty)?|unknown)\)\n$/);
+});
+
+test("the program is installed only when none is running", async (t) => {
+  const { root, env } = await world(t);
+  const script = resolve(import.meta.dirname, "../scripts/install.sh");
+  // Stands in for the real one, which would see the user's own sessions.
+  const tools = join(root, "tools");
+  await mkdir(tools);
+  const pretend = (body: string) =>
+    writeFile(join(tools, "pgrep"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const install = (...args: string[]) =>
+    new Promise<Result>((done) => {
+      const options = {
+        env: { ...env, PATH: `${tools}:/usr/bin:/bin`, INIT_CWD: root },
+      };
+      execFile(
+        "/bin/sh",
+        [script, ...args],
+        options,
+        (error, stdout, stderr) => {
+          done({
+            code: error === null ? 0 : Number(error.code),
+            stdout,
+            stderr,
+          });
+        },
+      );
+    });
+  const target = join(root, "home/.local/bin/ske");
+
+  await pretend(`echo ${process.pid}`);
+  const refused = await install();
+  assert.equal(refused.code, 1);
+  assert.match(
+    refused.stderr,
+    new RegExp(`^install: ske is running, .*:\\n +${process.pid} .*node`),
+  );
+  await pretend("exit 3");
+  assert.match((await install()).stderr, /cannot tell/);
+  await assert.rejects(stat(target));
+
+  await pretend("exit 1");
+  assert.match(
+    (await install()).stdout,
+    /^installed .*ske, version .*\nAdd .* PATH/,
+  );
+  const { ino, mode } = await stat(target);
+  assert.equal(mode & 0o777, 0o755);
+  assert.equal((await install()).code, 0);
+  assert.notEqual((await stat(target)).ino, ino, "a new file");
+  assert.equal((await install("a folder")).code, 0);
+  assert.deepEqual(await readdir(join(root, "a folder")), ["ske"]);
+
+  await pretend(`echo ${process.pid}; echo ${process.ppid}`);
+  const { ino: before } = await stat(target);
+  assert.equal((await install()).code, 1);
+  assert.equal((await stat(target)).ino, before, "left alone");
 });
 
 test("mistakes are explained and change nothing", async (t) => {
@@ -331,7 +624,7 @@ test("mistakes are explained and change nothing", async (t) => {
     assert.match(result.stderr, wanted);
     assert.equal(result.code, code, args);
   }
-  assert.match((await run("help")).stdout, /^Usage: skeria/);
+  assert.match((await run("help")).stdout, /^Usage: ske /);
   assert.deepEqual((await readdir(root)).sort(), ["home", "tjs"]);
 });
 
@@ -340,7 +633,7 @@ test("a startup failure is reported to the caller", async (t) => {
   const blocked = { ...env, XDG_RUNTIME_DIR: "/dev/null" };
   const result = await new Promise<string>((done) => {
     execFile(
-      skeria,
+      ske,
       ["start", "demo", "127.0.0.1", "1"],
       { env: blocked },
       (_error, _stdout, stderr) => {

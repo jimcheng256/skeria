@@ -7,7 +7,8 @@ import { withDeadline } from "./deadline.ts";
  * either that it is ready or why it failed, and never uses it again.
  */
 
-const startupMilliseconds = 5_000;
+/** Includes connecting to the game, which has its own, shorter limit. */
+const startupMilliseconds = 15_000;
 
 /** Arguments after the program name, whether compiled or run as a script. */
 export function programArguments(): string[] {

@@ -1,3 +1,4 @@
+import { ManualClock } from "./manual-clock.ts";
 import { systemClock } from "../../src/clock.ts";
 import { dialTcp } from "../../src/runtime/tcp.ts";
 import type { SessionEvent } from "../../src/session/event.ts";
@@ -108,6 +109,8 @@ function brief(event: SessionEvent): string[] {
       return ["connection", event.state === "open" ? "open" : event.cause.kind];
     case "input-failed":
       return ["input-failed", `${event.input} ${event.outcome}`];
+    case "control":
+      return ["control", `${event.state} ${event.grant}`];
     case "diagnostic":
       return ["diagnostic", event.message];
   }
@@ -504,16 +507,21 @@ test("commands that were not fully sent are recorded as failed", async () => {
   const { session } = harness;
   const line = "x".repeat(4_000);
   const outcomes: Promise<string>[] = [];
-  // The server never reads, so the queue eventually fills.
+  // The server never reads, so commands are refused before the queue is full.
   while (session.state.name === "connected") {
     const result = session.send(line);
-    if (!result.accepted) break;
+    if (!result.accepted) {
+      equal(result.reason, "backlog");
+      break;
+    }
     outcomes.push(result.outcome);
     await Promise.race([
       result.outcome,
       new Promise((resolve) => setTimeout(resolve, 5)),
     ]);
   }
+  equal(session.state.name, "connected");
+  session.disconnect();
   await harness.closed();
   const results = await Promise.all(outcomes);
   const events = harness.events();
@@ -533,9 +541,41 @@ test("commands that were not fully sent are recorded as failed", async () => {
     expected.slice(1).every(([, outcome]) => outcome === "discarded"),
     true,
   );
-  equal(summarize(events).at(-1), ["connection", "write-overflow"]);
+  equal(summarize(events).at(-1), ["connection", "requested"]);
   await connection.close();
   await server.close();
+});
+
+test("a line cannot be committed while more of it waits for room", async () => {
+  const upstream = scriptedDial();
+  const room = Promise.withResolvers<undefined>();
+  let isFull = true;
+  const lines: string[] = [];
+  const session = new Session({
+    id: "s",
+    dial: upstream.dial,
+    clock: new ManualClock(),
+    now: () => 0,
+    record: (event) => {
+      if (event.kind === "line")
+        lines.push(`${event.text.length} ${event.ending}`);
+    },
+    tail: () => undefined,
+    room: () => (isFull ? room.promise : undefined),
+  });
+  session.connect("fixture", 1);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 2));
+  const commit = () => session.commit(1, session.tail?.revision ?? 0);
+  await settle();
+  upstream.deliver(new TextEncoder().encode(`${"x".repeat(5_000)}\n> `));
+  await settle();
+  equal(session.tail?.text.length, 4_096);
+  equal(commit(), undefined);
+  isFull = false;
+  room.resolve(undefined);
+  await settle();
+  equal(typeof commit(), "number");
+  equal(lines, ["5000 newline", "2 committed"]);
 });
 
 test("a failed attempt is recorded without an open event", async () => {

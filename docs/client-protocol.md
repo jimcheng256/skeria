@@ -1,6 +1,6 @@
 # Client protocol
 
-How a program follows a running session. Version 1, read-only for now.
+How a program follows and controls a running session. Version 1.
 
 Connect to the Unix socket `NAME.sock`; [Files](usage.md#files) says where it is. Both sides send one JSON object per line, in UTF-8. Every object has `"v":1`. Ignore fields and message types that you do not know.
 
@@ -28,6 +28,38 @@ A request needs an `id`, a string of up to 128 characters that comes back in the
 
 A client can have one subscription at a time.
 
+### Sending commands
+
+| `op`         | Fields                   | Answer                                                       |
+| ------------ | ------------------------ | ------------------------------------------------------------ |
+| `acquire`    | `takeover`, optional     | `acquired`, with a `grant` and the connection's `generation` |
+| `release`    | `grant`                  | `released`                                                   |
+| `send`       | `grant`, `text`          | `accepted`, then `settled`                                   |
+| `commit`     | `generation`, `revision` | `committed`, with the `seq` of the line                      |
+| `disconnect` | `generation`             | `disconnecting`                                              |
+
+- **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason`: `takeover` or `connection-ended`.
+- **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
+  - `written`: it was handed to the system. The game may still not have received it.
+  - `discarded`: it was not sent.
+  - `uncertain`: the connection ended while it was being sent.
+- **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
+- **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
+
+### Errors
+
+| `code`                                 | Cause                                                           |
+| -------------------------------------- | --------------------------------------------------------------- |
+| `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                          |
+| `unknown-session`, `bad-position`      | No such session, or `after` is past its newest event            |
+| `already-subscribed`, `not-subscribed` | See `subscribe`                                                 |
+| `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended           |
+| `not-connected`                        | There is no connection to the game                              |
+| `backlog`                              | The game has stopped reading, and too many commands are waiting |
+| `stale-tail`                           | The unfinished line has changed                                 |
+| `storage-failed`                       | The history could not be read                                   |
+| `too-many-clients`                     | 32 clients are connected already                                |
+
 ## Messages
 
 | `type`      | Meaning                                                                                             |
@@ -40,7 +72,7 @@ A client can have one subscription at a time.
 | `recording` | Whether history is being saved: `state` is `recording` or `degraded`, and `lost` counts lost events |
 | `end`       | An earlier session has been sent to its end. You can subscribe again                                |
 | `error`     | A request failed, with a `code` and a `message`                                                     |
-| `bye`       | Skeria is stopping                                                                                  |
+| `bye`       | The session has ended, because its connection did or someone stopped it                             |
 
 ```jsonl
 {"v":1,"type":"subscribed","id":"1","session":"01a28d88-…","through":2}
@@ -53,16 +85,17 @@ A client can have one subscription at a time.
 
 `session` and `seq` identify an event for good. `seq` counts up from 1 without skipping and alone decides the order. `generation` counts connections to the game.
 
-| `kind`         | Fields                                                                       |
-| -------------- | ---------------------------------------------------------------------------- |
-| `line`         | `text` and `ending`, with `spans` and `controls` if it has any               |
-| `input`        | `text`, or `"omitted":"echo"` if the game had turned off echo                |
-| `input-failed` | `input`, the `seq` of the command, and `outcome`: `discarded` or `uncertain` |
-| `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause` |
-| `option`       | A Telnet option that changed: `side`, `option` and `enabled`                 |
-| `diagnostic`   | `message`: something the game sent that Skeria could not use                 |
+| `kind`         | Fields                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `line`         | `text` and `ending`, with `spans` and `controls` if it has any                                                           |
+| `input`        | `text`, or `"omitted":"echo"` if the game had turned off echo. Also the `grant` and the ID of the `request` that sent it |
+| `control`      | `state`: `acquired` or `released`, with the `grant`. If `acquired`, `takeover` says whether another client lost control  |
+| `input-failed` | `input`, the `seq` of the command, and `outcome`: `discarded` or `uncertain`                                             |
+| `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause`                                             |
+| `option`       | A Telnet option that changed: `side`, `option` and `enabled`                                                             |
+| `diagnostic`   | `message`: something the game sent that Skeria could not use                                                             |
 
-A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.
+A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `committed` if a client recognized a prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.
 
 A line's `time` is when it began to arrive. It can be earlier than that of the events before it.
 
@@ -86,3 +119,4 @@ A line's `time` is when it began to arrive. It can be earlier than that of the e
 - Read at your own pace. A slow or suspended client misses nothing and delays nobody.
 - While catching up, do not act on events with `replay` true, or you will react to the past.
 - Act on whole lines. Use a `tail` only to recognize a prompt that the game does not mark.
+- Give every `send` a new `id` that no other client would use. If you lose the connection before the answer, do not send again. Read the events after your last `seq` and look for an `input` with your `request`. If it is there, the command was accepted.

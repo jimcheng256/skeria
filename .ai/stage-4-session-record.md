@@ -22,7 +22,7 @@ Every event carries `v`, `session`, `seq`, `time` and `generation`, plus a kind:
 | `input-failed` | The earlier input with this number was `discarded` or `uncertain` | Kernel |
 | `diagnostic` | Something was dropped or malformed | Kernel |
 
-The kind implies the direction, so there is no separate direction field. Control changes join in stage 7 and journal gaps in stage 5.
+The kind implies the direction, so there is no separate direction field. Journal gaps joined in stage 5, and `control` events in [stage 7](stage-7-controlled-input.md).
 
 ## Lines and the tail
 
@@ -32,6 +32,7 @@ Server output enters the history only as whole lines. The text after the last li
 | --- | --- |
 | `newline` | The server ended the line |
 | `ga`, `eor` | The server marked a prompt. With no tail, this is an empty line, which still says the server is waiting |
+| `committed` | A client recognized the tail as a prompt. Added in stage 7 |
 | `closed` | The connection ended partway through the line |
 | `limit` | The line passed 65,536 UTF-16 units. The next line continues it |
 

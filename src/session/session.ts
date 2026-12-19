@@ -6,6 +6,7 @@ import {
   type UpstreamState,
   type WriteOutcome,
 } from "../transport/upstream.ts";
+import { Control, type Grant } from "./control.ts";
 import {
   recordVersion,
   type EventBody,
@@ -15,6 +16,12 @@ import {
 import { LineAssembler } from "./lines.ts";
 
 export const maximumCommandBytes = 4 * 1024;
+
+/**
+ * How much of the write queue commands may fill when the server stops reading.
+ * The rest is for protocol replies, because a full queue ends the connection.
+ */
+export const maximumCommandBacklog = 32 * 1024;
 
 /**
  * How much of a read is processed before checking for room. Every byte can be a
@@ -44,13 +51,18 @@ export interface SessionOptions {
 }
 
 export type SendResult =
-  | { readonly accepted: false; readonly reason: "not-connected" }
+  | { readonly accepted: false; readonly reason: "not-connected" | "backlog" }
   | {
       readonly accepted: true;
       /** The sequence number of the input event. */
       readonly seq: number;
       readonly outcome: Promise<WriteOutcome>;
     };
+
+export interface Sender {
+  readonly grant: Grant;
+  readonly request: string;
+}
 
 /** What belongs to one connection and is replaced with it. */
 interface Conversation {
@@ -66,9 +78,12 @@ interface Conversation {
 export class Session {
   readonly #options: SessionOptions;
   readonly #upstream: Upstream;
+  readonly control: Control;
   #conversation: Conversation | undefined;
   #seq = 0;
   #revision = 0;
+  /** Part of a read is waiting for room. */
+  #isPaused = false;
   /** When the read being processed arrived. */
   #readAt = 0;
   #host = "";
@@ -76,6 +91,9 @@ export class Session {
 
   constructor(options: SessionOptions) {
     this.#options = options;
+    this.control = new Control((body) => {
+      this.#record(this.#upstream.generation, body);
+    });
     this.#upstream = new Upstream({
       dial: options.dial,
       clock: options.clock,
@@ -122,8 +140,11 @@ export class Session {
    * Send one command. The input event is recorded first, so anything the server
    * says in response has a higher sequence number. So does a line that was still
    * arriving, such as an unmarked prompt, though its time is earlier.
+   *
+   * The caller checks that the sender has control. It is checked again when the
+   * command leaves the queue.
    */
-  send(line: string): SendResult {
+  send(line: string, sender?: Sender): SendResult {
     const bytes = encodeLine(line);
     if (bytes.length > maximumCommandBytes)
       throw new RangeError(
@@ -131,14 +152,22 @@ export class Session {
       );
     if (this.#upstream.state.name !== "connected")
       return { accepted: false, reason: "not-connected" };
+    if (this.#upstream.queuedBytes + bytes.length > maximumCommandBacklog)
+      return { accepted: false, reason: "backlog" };
     const { generation } = this.#upstream;
+    const source = sender && {
+      grant: sender.grant.number,
+      request: sender.request,
+    };
     const seq = this.#record(
       generation,
       this.#conversation?.protocol.serverEchoes
-        ? { kind: "input", omitted: "echo" }
-        : { kind: "input", text: line },
+        ? { kind: "input", omitted: "echo", ...source }
+        : { kind: "input", text: line, ...source },
     );
-    const outcome = this.#upstream.write(generation, bytes).then((result) => {
+    const isAllowed = () => sender?.grant.isTaken !== true;
+    const write = this.#upstream.write(generation, bytes, isAllowed);
+    const outcome = write.then((result) => {
       if (result !== "written")
         this.#record(generation, {
           kind: "input-failed",
@@ -148,6 +177,29 @@ export class Session {
       return result;
     });
     return { accepted: true, seq, outcome };
+  }
+
+  /** Whether the server handles echo now, as it does for passwords. */
+  get serverEchoes(): boolean {
+    return this.#conversation?.protocol.serverEchoes ?? false;
+  }
+
+  /**
+   * Finish the unfinished line, because a client recognized it as a prompt.
+   * Returns the number of its event. Does nothing if this is not exactly the
+   * line that the client saw, so a late request cannot divide a line.
+   */
+  commit(generation: number, revision: number): number | undefined {
+    const conversation = this.#conversation;
+    if (
+      conversation?.tail?.generation !== generation ||
+      conversation.tail.revision !== revision ||
+      conversation.protocol.isHolding ||
+      this.#isPaused
+    )
+      return undefined;
+    conversation.lines.commit();
+    return this.#seq;
   }
 
   /** Runs without pausing unless there is no room. */
@@ -163,7 +215,11 @@ export class Session {
       const pause = this.#options.room?.();
       if (pause === undefined) continue;
       const rest = bytes.slice(at + sliceBytes);
-      return pause.then(() => this.#receive(rest, generation));
+      this.#isPaused = rest.length > 0;
+      return pause.then(() => {
+        this.#isPaused = false;
+        return this.#receive(rest, generation);
+      });
     }
     return undefined;
   }
@@ -190,6 +246,7 @@ export class Session {
         port,
         cause: state.cause,
       });
+      this.control.end();
     }
   }
 

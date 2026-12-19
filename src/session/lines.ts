@@ -7,6 +7,8 @@ export type LineEnding =
   | "newline"
   /** The server marked the text as a prompt. */
   | PromptSignal
+  /** A client recognized the text as a prompt. */
+  | "committed"
   /** The connection ended partway through the line. */
   | "closed"
   /** The line was too long to hold. The next line continues it. */
@@ -34,8 +36,8 @@ function cutPoint(text: string): number {
 /**
  * Joins decoded text into whole lines, however it was divided on arrival, and
  * works out their styles. The text after the last line is the tail, which stays
- * here until the server or the end of the connection finishes it. Nothing the
- * player does divides a line.
+ * here until the server, a client that recognizes a prompt, or the end of the
+ * connection finishes it. Sending a command does not.
  */
 export class LineAssembler {
   #tail = new StyledBuffer();
@@ -95,6 +97,11 @@ export class LineAssembler {
    */
   prompt(signal: PromptSignal): void {
     this.#finish(signal);
+  }
+
+  /** A client recognized the tail as a prompt. */
+  commit(): void {
+    this.#finish("committed");
   }
 
   /** The connection ended. Finish the tail, if there is one. */

@@ -1,8 +1,9 @@
+import type { LossReason } from "../session/control.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type { Gap, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
-import type { UpstreamState } from "../transport/upstream.ts";
+import type { UpstreamState, WriteOutcome } from "../transport/upstream.ts";
 
 /*
  * What clients and the kernel say to each other: one JSON object per line.
@@ -22,6 +23,7 @@ const eventKinds = [
   "option",
   "input",
   "input-failed",
+  "control",
   "diagnostic",
 ] as const satisfies readonly SessionEvent["kind"][];
 
@@ -37,6 +39,15 @@ export type Request = { readonly id: string } & (
       readonly kinds?: ReadonlySet<EventKind>;
     }
   | { readonly op: "unsubscribe" }
+  | { readonly op: "acquire"; readonly takeover: boolean }
+  | { readonly op: "release"; readonly grant: number }
+  | { readonly op: "send"; readonly grant: number; readonly text: string }
+  | {
+      readonly op: "commit";
+      readonly generation: number;
+      readonly revision: number;
+    }
+  | { readonly op: "disconnect"; readonly generation: number }
 );
 
 export type ErrorCode =
@@ -47,7 +58,16 @@ export type ErrorCode =
   | "already-subscribed"
   | "not-subscribed"
   | "too-many-clients"
-  | "storage-failed";
+  | "storage-failed"
+  /** Another client has control. */
+  | "control-held"
+  /** The grant is not, or no longer, this client's. */
+  | "not-in-control"
+  | "not-connected"
+  /** The server is not reading, and too much waits for it already. */
+  | "backlog"
+  /** The unfinished line is no longer the one named. */
+  | "stale-tail";
 
 export interface Status {
   readonly session: string;
@@ -59,6 +79,10 @@ export interface Status {
   readonly connection: UpstreamState;
   /** Counts connections from 1. */
   readonly generation: number;
+  /** Whether a client has control. */
+  readonly controlled: boolean;
+  /** Whether input is hidden now, as it is for passwords. */
+  readonly serverEchoes: boolean;
   /** The newest event, or 0. */
   readonly latest: number;
   /** Events up to here are in storage. */
@@ -96,6 +120,29 @@ export type Message =
     }
   | { readonly type: "unsubscribed"; readonly id: string }
   | {
+      readonly type: "acquired";
+      readonly id: string;
+      readonly grant: number;
+      readonly generation: number;
+    }
+  | { readonly type: "released"; readonly id: string }
+  /** Control was lost. It answers no request, so it has no ID. */
+  | {
+      readonly type: "revoked";
+      readonly grant: number;
+      readonly reason: LossReason;
+    }
+  /** The command is recorded and queued. `settled` follows. */
+  | { readonly type: "accepted"; readonly id: string; readonly seq: number }
+  | {
+      readonly type: "settled";
+      readonly id: string;
+      readonly seq: number;
+      readonly outcome: WriteOutcome;
+    }
+  | { readonly type: "committed"; readonly id: string; readonly seq: number }
+  | { readonly type: "disconnecting"; readonly id: string }
+  | {
       readonly type: "event";
       readonly replay: boolean;
       readonly event: SessionEvent;
@@ -107,7 +154,7 @@ export type Message =
   | { readonly type: "recording"; readonly recording: RecordingHealth }
   /** An earlier session has been replayed to its end. */
   | { readonly type: "end" }
-  /** The kernel is stopping. */
+  /** The session has ended, and the kernel is stopping. */
   | { readonly type: "bye" };
 
 export const encodeMessage = (message: Message): string =>
@@ -166,6 +213,33 @@ export function parseRequest(bytes: Uint8Array): Request {
     case "sessions":
     case "unsubscribe":
       return { op, id };
+    case "acquire": {
+      const { takeover = false } = object;
+      if (typeof takeover !== "boolean")
+        throw new RequestError(
+          "bad-request",
+          `"takeover" must be true or false`,
+          id,
+        );
+      return { op, id, takeover };
+    }
+    case "release":
+      return { op, id, grant: countIn(object, "grant", id) };
+    case "send": {
+      const { text } = object;
+      if (typeof text !== "string")
+        throw new RequestError("bad-request", `"text" must be a string`, id);
+      return { op, id, grant: countIn(object, "grant", id), text };
+    }
+    case "commit":
+      return {
+        op,
+        id,
+        generation: countIn(object, "generation", id),
+        revision: countIn(object, "revision", id),
+      };
+    case "disconnect":
+      return { op, id, generation: countIn(object, "generation", id) };
     case "subscribe":
       return parseSubscribe(object, id);
     default:
@@ -173,17 +247,30 @@ export function parseRequest(bytes: Uint8Array): Request {
   }
 }
 
+/** Read a field that must be a whole number, 0 or more. */
+function countIn(
+  object: Record<string, unknown>,
+  name: string,
+  id: string,
+): number {
+  const value = object[name];
+  if (!Number.isSafeInteger(value) || (value as number) < 0)
+    throw new RequestError(
+      "bad-request",
+      `"${name}" must be a whole number, 0 or more`,
+      id,
+    );
+  return value as number;
+}
+
 function parseSubscribe(object: Record<string, unknown>, id: string): Request {
-  const { session, after, kinds } = object;
+  const { session, kinds } = object;
+  const after =
+    object["after"] === undefined ? undefined : countIn(object, "after", id);
   const refuse = (message: string) =>
     new RequestError("bad-request", message, id);
   if (session !== undefined && typeof session !== "string")
     throw refuse(`"session" must be a string`);
-  if (
-    after !== undefined &&
-    (!Number.isSafeInteger(after) || (after as number) < 0)
-  )
-    throw refuse(`"after" must be a whole number, 0 or more`);
   if (
     kinds !== undefined &&
     !(Array.isArray(kinds) && kinds.length > 0 && kinds.every(isKind))
@@ -193,7 +280,7 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     op: "subscribe",
     id,
     ...(session !== undefined && { session }),
-    ...(after !== undefined && { after: after as number }),
+    ...(after !== undefined && { after }),
     ...(kinds !== undefined && { kinds: new Set(kinds) }),
   };
 }

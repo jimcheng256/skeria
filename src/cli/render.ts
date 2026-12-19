@@ -2,7 +2,7 @@ import type { Message } from "../service/messages.ts";
 import type { SessionEvent } from "../session/event.ts";
 import { plain, type Color, type Style } from "../session/style.ts";
 import type { StyledText } from "../session/styled-text.ts";
-import type { CloseCause } from "../transport/upstream.ts";
+import { closeReason } from "../transport/upstream.ts";
 
 export interface RenderOptions {
   /** Show unfinished lines as they grow, which needs a terminal. */
@@ -48,25 +48,7 @@ const printable = (text: string) =>
   // eslint-disable-next-line no-control-regex
   text.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, "");
 
-function closeReason(cause: CloseCause): string {
-  switch (cause.kind) {
-    case "requested":
-    case "cancelled":
-      return "as requested";
-    case "remote":
-      return "closed by the server";
-    case "connect-failed":
-      return `could not connect: ${cause.message}`;
-    case "connect-timeout":
-      return "could not connect in time";
-    case "write-overflow":
-      return "the server stopped reading";
-    case "error":
-      return cause.message;
-  }
-}
-
-function notice(event: Exclude<SessionEvent, { kind: "line" }>) {
+function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
   switch (event.kind) {
     case "connection":
       return event.state === "open"
@@ -80,6 +62,7 @@ function notice(event: Exclude<SessionEvent, { kind: "line" }>) {
         : "-- that command may not have been sent";
     case "diagnostic":
       return `-- ${event.message}`;
+    case "control":
     case "option":
       return undefined;
   }
@@ -90,10 +73,17 @@ export class Renderer {
   readonly #options: RenderOptions;
   /** The part of an unfinished line that is already on the screen. */
   #shown = "";
+  /** Whether the cursor is partway along a line. */
+  #isMidLine = false;
   #wasDegraded = false;
 
   constructor(options: RenderOptions) {
     this.#options = options;
+  }
+
+  /** The player pressed Enter, which moved the cursor to a new line. */
+  entered(): void {
+    this.#isMidLine = false;
   }
 
   render(message: Message): string {
@@ -101,26 +91,29 @@ export class Renderer {
       case "event":
         return message.event.kind === "line"
           ? this.#line(message.event)
-          : this.#notice(notice(message.event));
+          : this.notice(describe(message.event));
       case "tail":
         return this.#options.unfinished ? this.#extend(message.tail) : "";
       case "gap":
-        return this.#notice(
+        return this.notice(
           `-- events ${message.from} to ${message.to} are missing (${message.reason})`,
         );
       case "recording":
         return this.#recording(message.recording);
       case "bye":
-        return this.#notice("-- the kernel has stopped");
+        return this.notice("-- the session has ended");
       default:
         return "";
     }
   }
 
   #line(content: StyledText): string {
-    const output = `${this.#extend(content)}\n`;
+    const wasEntered = this.#shown !== "" && !this.#isMidLine;
+    const rest = this.#extend(content);
     this.#shown = "";
-    return output;
+    this.#isMidLine = false;
+    // The player's Enter has already ended a prompt that is now complete.
+    return wasEntered && rest === "" ? "" : `${rest}\n`;
   }
 
   /** Show the part of the line that is not on the screen yet. */
@@ -128,8 +121,9 @@ export class Renderer {
     const continues = content.text.startsWith(this.#shown);
     const output = continues
       ? this.#styled(content, this.#shown.length)
-      : `\n${this.#styled(content, 0)}`;
+      : `${this.#isMidLine ? "\n" : ""}${this.#styled(content, 0)}`;
     this.#shown = content.text;
+    if (output !== "") this.#isMidLine = true;
     return output;
   }
 
@@ -152,10 +146,12 @@ export class Renderer {
     return output;
   }
 
-  #notice(text: string | undefined): string {
+  /** A message of our own, on a line of its own. */
+  notice(text: string | undefined): string {
     if (text === undefined) return "";
-    const separate = this.#shown === "" ? "" : "\n";
+    const separate = this.#isMidLine ? "\n" : "";
     this.#shown = "";
+    this.#isMidLine = false;
     return `${separate}${printable(text)}\n`;
   }
 
@@ -167,9 +163,9 @@ export class Renderer {
     const wasDegraded = this.#wasDegraded;
     this.#wasDegraded = state === "degraded";
     if (state === "degraded")
-      return this.#notice(`-- history is not being saved: ${reason}`);
+      return this.notice(`-- history is not being saved: ${reason}`);
     return wasDegraded
-      ? this.#notice(`-- history is being saved again; ${lost} events lost`)
+      ? this.notice(`-- history is being saved again; ${lost} events lost`)
       : "";
   }
 }

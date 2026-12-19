@@ -190,6 +190,8 @@ test("status and sessions are answered", async () => {
       port: 4000,
       connection: { name: "connected" },
       generation: 1,
+      controlled: false,
+      serverEchoes: false,
       latest: 1,
       written: 1,
       recording: { state: "recording", lost: 0 },
@@ -552,6 +554,335 @@ test("stopping sends what is left, and waits only so long", async () => {
     [reading, idle, stuck].map(({ closed }) => closed),
     [true, true, true],
   );
+});
+
+/** Connect, take control and return the grant. */
+async function controller(harness: Harness, takeover = false) {
+  const client = await harness.client();
+  client.send({ id: "c", op: "acquire", takeover });
+  const message = await client.next();
+  if (message.type !== "acquired") throw new Error(brief(message));
+  return { client, grant: message.grant };
+}
+
+/** Send commands and read that each was accepted. */
+async function queue(client: TestClient, grant: number, ...texts: string[]) {
+  for (const text of texts) {
+    client.send({ id: text, op: "send", grant, text });
+    equal(brief(await client.next()), "accepted");
+  }
+}
+
+test("commands are acknowledged, recorded and sent in order", async () => {
+  const harness = await new Harness().connect();
+  const watcher = await harness.client();
+  watcher.send({ id: "a", op: "subscribe" });
+  await watcher.until("recording");
+  const { client, grant } = await controller(harness);
+  for (const text of ["north", "", "é"])
+    client.send({ id: `s-${text}`, op: "send", grant, text });
+  const answers: Message[] = [];
+  while (answers.filter(({ type }) => type === "settled").length < 3)
+    answers.push(await client.next());
+  const of = (type: string) =>
+    answers.flatMap((it) =>
+      it.type === type && "seq" in it && "id" in it ? [[it.id, it.seq]] : [],
+    );
+  const wanted = [
+    ["s-north", 3],
+    ["s-", 4],
+    ["s-é", 5],
+  ];
+  equal(of("accepted"), wanted);
+  equal(of("settled"), wanted);
+  equal(harness.upstream.sent, ["north\r\n", "\r\n", "\u00c3\u00a9\r\n"]);
+  equal(brief(await watcher.next()), "2 control");
+  const input = await watcher.next();
+  equal(
+    input.type === "event" &&
+      input.event.kind === "input" && [
+        "text" in input.event && input.event.text,
+        input.event.grant,
+        input.event.request,
+      ],
+    ["north", grant, "s-north"],
+  );
+});
+
+test("only the holder can send, and only under its own grant", async () => {
+  const harness = await new Harness().connect();
+  const { client, grant } = await controller(harness);
+  const other = await harness.client();
+  const refused: [object, string][] = [
+    [{ op: "acquire" }, "control-held"],
+    [{ op: "send", grant, text: "x" }, "not-in-control"],
+    [{ op: "release", grant }, "not-in-control"],
+    [{ op: "send", text: "x" }, "bad-request"],
+    [{ op: "acquire", takeover: 1 }, "bad-request"],
+  ];
+  for (const [request, code] of refused) {
+    other.send({ id: "a", ...request });
+    equal(brief(await other.next()), `error a ${code}`);
+  }
+  const bad: [object, string][] = [
+    [{ grant: grant + 1, text: "x" }, "not-in-control"],
+    [{ grant, text: "a\nb" }, "bad-request"],
+    [{ grant, text: "x".repeat(5_000) }, "bad-request"],
+    [{ grant, text: 1 }, "bad-request"],
+  ];
+  for (const [fields, code] of bad) {
+    client.send({ id: "a", op: "send", ...fields });
+    equal(brief(await client.next()), `error a ${code}`);
+  }
+  equal(harness.upstream.sent, []);
+
+  client.send({ id: "a", op: "acquire" });
+  const again = await client.next();
+  equal(again.type === "acquired" && again.grant, grant, "the same grant");
+  client.send({ id: "r", op: "release", grant });
+  equal(brief(await client.next()), "released");
+  client.send({ id: "a", op: "send", grant, text: "x" });
+  equal(brief(await client.next()), "error a not-in-control");
+  other.send({ id: "a", op: "acquire" });
+  equal(brief(await other.next()), "acquired");
+});
+
+test("a takeover stops what the last holder still had queued", async () => {
+  const harness = await new Harness().connect();
+  const { client: paused, grant } = await controller(harness);
+  harness.upstream.pause();
+  await queue(paused, grant, "sending", "queued 1", "queued 2");
+  // It reads nothing, as if suspended, and so cannot cooperate.
+  const taker = await controller(harness, true);
+  equal(taker.grant > grant, true);
+  taker.client.send({
+    id: "mine",
+    op: "send",
+    grant: taker.grant,
+    text: "mine",
+  });
+  await settle();
+  harness.upstream.resume();
+  equal(await taker.client.until("settled"), ["accepted", "settled"]);
+  equal(harness.upstream.sent, ["sending\r\n", "mine\r\n"]);
+
+  // It resumes, not knowing yet, and tries to go on.
+  paused.send({ id: "late", op: "send", grant, text: "late" });
+  const found: Message[] = [];
+  while (found.at(-1)?.type !== "error") found.push(await paused.next());
+  equal(
+    found.flatMap((it) => (it.type === "settled" ? [[it.id, it.outcome]] : [])),
+    [
+      ["sending", "written"],
+      ["queued 1", "discarded"],
+      ["queued 2", "discarded"],
+    ],
+  );
+  equal(
+    found.flatMap((it) => (it.type === "revoked" ? [it.reason] : [])),
+    ["takeover"],
+  );
+  equal(brief(found.at(-1) as Message), "error late not-in-control");
+  equal(harness.upstream.sent.length, 2);
+});
+
+test("discarded commands leave room for new ones", async () => {
+  const harness = await new Harness().connect();
+  const { client, grant } = await controller(harness);
+  harness.upstream.pause();
+  const long = (letter: string) =>
+    Array.from({ length: 8 }, () => letter.repeat(4_000));
+  await queue(client, grant, ...long("a").map((text) => text.slice(0, 120)));
+  for (const text of long("a").slice(1)) {
+    client.send({ id: "a", op: "send", grant, text });
+    equal(brief(await client.next()), "accepted");
+  }
+  const taker = await controller(harness, true);
+  harness.upstream.resume();
+  await settle();
+  harness.upstream.pause();
+  for (const text of long("b")) {
+    taker.client.send({ id: "b", op: "send", grant: taker.grant, text });
+    equal(brief(await taker.client.next()), "accepted");
+  }
+});
+
+test("control ends when its holder leaves or the connection does", async () => {
+  const harness = await new Harness().connect();
+  const first = await controller(harness);
+  harness.upstream.pause();
+  await queue(first.client, first.grant, "one", "two");
+  first.client.leave();
+  await settle();
+  const { client, grant } = await controller(harness);
+  harness.upstream.resume();
+  await settle();
+  equal(
+    harness.upstream.sent,
+    ["one\r\n", "two\r\n"],
+    "leaving does not take back what was accepted",
+  );
+
+  harness.upstream.finish();
+  const revoked = await client.next();
+  equal(revoked.type === "revoked" && revoked.reason, "connection-ended");
+  client.send({ id: "a", op: "acquire" });
+  equal(brief(await client.next()), "error a not-connected");
+  harness.session.connect("fixture", 4000);
+  await settle();
+  client.send({ id: "a", op: "send", grant, text: "stale" });
+  equal(brief(await client.next()), "error a not-in-control");
+  client.send({ id: "c", op: "acquire" });
+  const acquired = await client.next();
+  equal(
+    acquired.type === "acquired" && [
+      acquired.grant > grant,
+      acquired.generation,
+    ],
+    [true, 2],
+  );
+  equal(harness.upstream.sent.length, 2);
+});
+
+test("a command cut off by the end of the connection is not resent", async () => {
+  const harness = await new Harness().connect();
+  const { client, grant } = await controller(harness);
+  harness.upstream.pause();
+  await queue(client, grant, "cut", "waiting");
+  harness.upstream.finish();
+  await settle();
+  const found: Message[] = [];
+  while (found.filter(({ type }) => type === "settled").length < 2)
+    found.push(await client.next());
+  equal(
+    found.flatMap((it) => (it.type === "settled" ? [it.outcome] : [])),
+    ["uncertain", "discarded"],
+  );
+  harness.session.connect("fixture", 4000);
+  await settle();
+  harness.upstream.sent.length = 0;
+  harness.upstream.resume();
+  await settle();
+  // Only the write that was already under way on the old connection.
+  equal(harness.upstream.sent, ["cut\r\n"]);
+});
+
+test("a game that stops reading limits commands but stays connected", async () => {
+  const harness = await new Harness().connect();
+  const { client, grant } = await controller(harness);
+  harness.upstream.pause();
+  let accepted = 0;
+  for (;;) {
+    client.send({ id: "a", op: "send", grant, text: "x".repeat(4_000) });
+    const answer = brief(await client.next());
+    if (answer !== "accepted") {
+      equal(answer, "error a backlog");
+      break;
+    }
+    accepted++;
+  }
+  equal(accepted, 8);
+  equal(harness.session.connection.name, "connected");
+  harness.upstream.resume();
+  equal((await client.until("settled")).length, 1);
+});
+
+test("a recognized prompt is committed once, ahead of its answer", async () => {
+  const harness = await new Harness().connect();
+  const { client, grant } = await controller(harness);
+  client.send({ id: "a", op: "subscribe" });
+  await client.until("recording");
+  const tail = async () => {
+    const message = await client.next();
+    if (message.type !== "tail") throw new Error(brief(message));
+    return message.tail;
+  };
+  await harness.deliver("Na");
+  const early = await tail();
+  await harness.deliver("me: ");
+  const { generation, revision } = await tail();
+  const commit = (fields: object) => {
+    client.send({ id: "k", op: "commit", generation, revision, ...fields });
+  };
+  commit({ revision: early.revision });
+  equal(brief(await client.next()), "error k stale-tail");
+  commit({ generation: 2 });
+  equal(brief(await client.next()), "error k stale-tail");
+  commit({});
+  const answers = [await client.next(), await client.next()];
+  equal(answers.map(brief).sort(), ["3 line", "committed"]);
+  const line = answers.find((it) => it.type === "event");
+  equal(
+    line?.type === "event" &&
+      line.event.kind === "line" && [line.event.text, line.event.ending],
+    ["Name: ", "committed"],
+  );
+  commit({});
+  equal(brief(await client.next()), "error k stale-tail", "once only");
+
+  client.send({ id: "s", op: "send", grant, text: "me" });
+  await settle();
+  await harness.deliver("Hello\n");
+  const rest = await client.until("5 line");
+  equal(
+    rest.filter((it) => /\d/.test(it)),
+    ["4 input", "5 line"],
+  );
+});
+
+test("a commit cannot divide a character or an escape sequence", async () => {
+  const harness = await new Harness().connect();
+  const client = await harness.client();
+  client.send({ id: "a", op: "subscribe", after: 1 });
+  await client.until("recording");
+  for (const [part, rest] of [
+    [[0xc3], [0xa9]],
+    [
+      [0x1b, 0x5b],
+      [0x31, 0x6d],
+    ],
+  ] as const) {
+    await harness.deliver("> ");
+    const message = await client.next();
+    if (message.type !== "tail") throw new Error(brief(message));
+    const { generation, revision } = message.tail;
+    harness.upstream.deliver(new Uint8Array(part));
+    await settle();
+    client.send({ id: "k", op: "commit", generation, revision });
+    equal(brief(await client.next()), "error k stale-tail");
+    harness.upstream.deliver(new Uint8Array([...rest, 10]));
+    equal(brief(await client.next()).endsWith(" line"), true);
+  }
+});
+
+test("a client can end the connection that it names", async () => {
+  const harness = await new Harness().connect();
+  const client = await harness.client();
+  client.send({ id: "a", op: "disconnect", generation: 2 });
+  equal(brief(await client.next()), "error a not-connected");
+  client.send({ id: "a", op: "disconnect", generation: 1 });
+  equal(brief(await client.next()), "disconnecting");
+  harness.upstream.finish();
+  await within(harness.session.ended(), "the end");
+  client.send({ id: "a", op: "disconnect", generation: 1 });
+  equal(brief(await client.next()), "error a not-connected");
+});
+
+test("replays send nothing, even while another client plays", async () => {
+  const harness = await new Harness().connect();
+  const { client, grant } = await controller(harness);
+  const wanted: string[] = [];
+  for (let round = 0; round < 50; round++) {
+    client.send({ id: "s", op: "send", grant, text: `go ${round}` });
+    wanted.push(`go ${round}\r\n`);
+    equal((await client.until("settled")).length, 2);
+    const reader = await harness.client();
+    reader.send({ id: "a", op: "subscribe", after: 0 });
+    await reader.until("live");
+    reader.leave();
+    await settle();
+  }
+  equal(harness.upstream.sent, wanted);
 });
 
 test("a message is one line whatever it contains", () => {

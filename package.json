@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "sh scripts/build.sh",
+    "install:bin": "sh scripts/check-stopped.sh && npm run build && sh scripts/install.sh",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier . --write",

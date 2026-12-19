@@ -6,7 +6,7 @@ Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) �
 
 | Part | Purpose |
 | --- | --- |
-| `src/main.ts`, `src/cli/` | The `skeria` program: start, serve, stop, status, tail, list, replay |
+| `src/main.ts`, `src/cli/` | The `ske` program: start, serve, stop, status, tail, list, replay |
 | `src/kernel/` | Puts a running kernel together, with its socket, lock and log |
 | `src/service/` | The client protocol and one `Client` for each connection |
 | `src/telnet/escapes.ts` | The escape-sequence filter |
@@ -54,17 +54,16 @@ One run each, not the five that the [baseline](stage-0-baseline.md#targets-and-m
 | Memory after a 60,000-line burst with a suspended client | 12 to 15 MB | 64 MB |
 | Executable | 6.5 MB | 8 MB |
 
-Saving a burst of 60,000 lines took 2.3 s, and following it from the start with `skeria tail` took 4.9 s.
+Saving a burst of 60,000 lines took 2.3 s, and following it from the start with `ske tail` took 4.9 s.
 
 ## Evidence
 
-- Built-program tests run `dist/skeria` with every XDG variable and `TJS_HOME` pointing into a temporary folder, against a local server.
+- Built-program tests run `dist/ske` with every XDG variable and `TJS_HOME` pointing into a temporary folder, against a local server.
 - 1,000 random streams of text and sequences rebuild exactly, whole and one character at a time.
 - 23 deliberate faults were tried in the service, session, history and rendering code. Nine went unnoticed at first. New tests catch eight of them. The ninth, not freeing a finished subscription early, is covered by a second cleanup right after it.
 
 ## Not done yet
 
-- Reconnecting without a restart. Planned for stage 7, with sending commands.
 - `probe/` still has its own copy of the launch code from stage 1.
 
 ## Next

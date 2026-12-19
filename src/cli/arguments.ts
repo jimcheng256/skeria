@@ -12,6 +12,9 @@ const options = {
   last: "count",
   history: "directory",
   detached: "flag",
+  take: "flag",
+  force: "flag",
+  all: "flag",
 } as const satisfies Record<string, OptionKind>;
 
 export interface Options {
@@ -20,6 +23,9 @@ export interface Options {
   last?: number;
   history?: string;
   detached?: true;
+  take?: true;
+  force?: true;
+  all?: true;
 }
 
 export interface Arguments {
@@ -44,7 +50,7 @@ export function parsePort(text: string): number {
   return port;
 }
 
-/** Options may come anywhere, as `--after 5` or `--after=5`. */
+/** Options may come anywhere, as `--after 5` or `--after=5`. Nothing after `--` is one. */
 export function parseArguments(
   args: readonly string[],
   directory: string,
@@ -53,6 +59,10 @@ export function parseArguments(
   const found: Record<string, unknown> = {};
   const rest = [...args];
   for (let arg = rest.shift(); arg !== undefined; arg = rest.shift()) {
+    if (arg === "--") {
+      words.push(...rest);
+      break;
+    }
     if (!arg.startsWith("--")) {
       words.push(arg);
       continue;

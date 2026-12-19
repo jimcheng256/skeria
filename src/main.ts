@@ -1,8 +1,12 @@
 import { parseArguments, UsageError, type Options } from "./cli/arguments.ts";
 import {
+  disconnect,
   list,
+  play,
   replay,
+  send,
   serve,
+  shutdown,
   start,
   status,
   stop,
@@ -14,22 +18,38 @@ import { programArguments } from "./runtime/launch.ts";
 import { locate } from "./runtime/locations.ts";
 import { Output } from "./runtime/output.ts";
 
-const usage = `Usage: skeria COMMAND [OPTIONS]
+/** Filled in by scripts/build.sh. */
+declare const BUILD_VERSION: string;
+
+const usage = `Usage: ske COMMAND [OPTIONS]
 
   start NAME HOST PORT   connect to a game in the background
   serve NAME HOST PORT   the same, in the foreground
   stop NAME              disconnect and stop
+  shutdown               stop every session, if none is connected
   status NAME            show the connection, history and clients
+  play NAME              follow the output and send what you type
+  send NAME TEXT         send one command
+  disconnect NAME        disconnect from the game, which ends the session
   tail NAME              follow the output as it arrives
-  list                   list saved sessions
+  list                   list current sessions, or with --all, saved ones
   replay SESSION         print a saved session
+  version                show the version and the commit it was built from
 
 Options:
-  --json                 one JSON object per line (not for serve or stop)
-  --last N               tail: begin N events back (20 if not given)
+  --json                 one JSON object per line (start, status, tail, list, replay)
+  --all                  list: every saved session
+  --force                shutdown: stop connected sessions, too
+  --take                 play, send: take control from another client
+  --last N               tail, play: begin N events back (20 if not given)
   --after N              tail, replay: begin after event N
   --history DIR          keep or find history in DIR
 `;
+
+async function version({ words, output }: Context): Promise<void> {
+  if (words.length > 0) throw new UsageError("version takes no arguments");
+  await output.write(`${BUILD_VERSION}\n`);
+}
 
 interface Command {
   readonly run: (context: Context) => Promise<void>;
@@ -40,9 +60,14 @@ const commands = new Map<string, Command>([
   ["start", { run: start, options: ["json", "history"] }],
   ["serve", { run: serve, options: ["history", "detached"] }],
   ["stop", { run: stop, options: [] }],
+  ["shutdown", { run: shutdown, options: ["force"] }],
   ["status", { run: status, options: ["json"] }],
+  ["play", { run: play, options: ["last", "take"] }],
+  ["send", { run: send, options: ["take"] }],
+  ["disconnect", { run: disconnect, options: [] }],
+  ["version", { run: version, options: [] }],
   ["tail", { run: tail, options: ["json", "last", "after"] }],
-  ["list", { run: list, options: ["json", "history"] }],
+  ["list", { run: list, options: ["all", "json", "history"] }],
   ["replay", { run: replay, options: ["json", "after", "history"] }],
 ]);
 
@@ -81,7 +106,7 @@ try {
 } catch (error) {
   // The reader of a pipe, such as head, has seen enough.
   if (hasCode(error, "EPIPE")) tjs.exit(0);
-  console.error(`skeria: ${messageOf(error)}`);
-  if (error instanceof UsageError) console.error(`Try "skeria help".`);
+  console.error(`ske: ${messageOf(error)}`);
+  if (error instanceof UsageError) console.error(`Try "ske help".`);
   tjs.exit(error instanceof UsageError ? 64 : 1);
 }

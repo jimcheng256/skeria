@@ -1,6 +1,7 @@
 import { parseArguments } from "../../src/cli/arguments.ts";
 import { Renderer } from "../../src/cli/render.ts";
 import { endpointFor } from "../../src/kernel/endpoint.ts";
+import { Typing } from "../../src/cli/typing.ts";
 import type { Message } from "../../src/service/messages.ts";
 import type { EventBody } from "../../src/session/event.ts";
 import type { StyledText } from "../../src/session/styled-text.ts";
@@ -25,6 +26,13 @@ test("options may come anywhere and in either form", () => {
   equal(parse("--last=0 tail").options, { last: 0 });
   equal(parse("list --history old").options, { history: "/here/old" });
   equal(parse("list --history=/old").options, { history: "/old" });
+});
+
+test("text after -- is never an option", () => {
+  equal(parse("send --take demo -- --json"), {
+    words: ["send", "demo", "--json"],
+    options: { take: true },
+  });
 });
 
 test("mistakes are explained", () => {
@@ -105,6 +113,44 @@ test("a new line is not taken for more of the last one", () => {
   ]);
 });
 
+test("pressing Enter is not taken for output", () => {
+  const renderer = new Renderer({ unfinished: true, color: false });
+  const show = (message: Message) => renderer.render(message);
+  equal(show(tail("Name: ")), "Name: ");
+  renderer.entered();
+  equal(show(tail("Name: Hello")), "Hello");
+  equal(show(line({ text: "Name: Hello" })), "\n");
+  equal(show(tail("> ")), "> ");
+  renderer.entered();
+  equal(show(line({ text: "> " })), "", "Enter already ended the line");
+  equal(show(line({ text: "" })), "\n", "a blank line stays");
+  equal(show(tail("> ")), "> ");
+  renderer.entered();
+  equal(renderer.notice("-- note"), "-- note\n");
+});
+
+test("typed lines are whole, and can be edited while hidden", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const typing = new Typing();
+  equal(typing.push(bytes("nor")).lines, []);
+  equal(typing.push(bytes("th\r\n\nlo")).lines, ["north", ""]);
+  equal(typing.push(bytes("ok\n")).lines, ["look"]);
+  const [first = 0, ...rest] = bytes("é\n");
+  equal(typing.push(new Uint8Array([first])).lines, []);
+  equal(typing.push(new Uint8Array(rest)).lines, ["é"]);
+  typing.push(bytes("end"));
+  equal([typing.end(), typing.end()], ["end", undefined]);
+
+  typing.isRaw = true;
+  equal(typing.push(bytes("se😀\u007fcret\r")), {
+    lines: ["secret"],
+    left: false,
+  });
+  equal(typing.push(bytes("x\u0004")).left, false);
+  equal(typing.push(bytes("\u007f\u0004")).left, true);
+  equal(typing.push(bytes("\u0003")).left, true);
+});
+
 test("styles are shown only in color, and controls never", () => {
   const styled = line({
     text: "a\u0007b\tc\u009bd",
@@ -157,7 +203,7 @@ test("notices explain what happened", () => {
       "",
       "-- history is not being saved: full\n",
       "-- history is being saved again; 7 events lost\n",
-      "-- the kernel has stopped\n",
+      "-- the session has ended\n",
     ],
   );
 });

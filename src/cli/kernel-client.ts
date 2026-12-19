@@ -1,10 +1,22 @@
 import {
   parseObject,
   serviceVersion,
+  type ErrorCode,
   type Message,
 } from "../service/messages.ts";
 import { hasCode } from "../runtime/errors.ts";
 import { readPieces, splitLines } from "../split-lines.ts";
+
+/** The kernel refused a request. */
+export class KernelError extends Error {
+  override name = "KernelError";
+  readonly code: ErrorCode;
+
+  constructor({ code, message }: { code: ErrorCode; message: string }) {
+    super(message);
+    this.code = code;
+  }
+}
 
 /** A connection to a running kernel. */
 export class KernelClient {
@@ -30,6 +42,7 @@ export class KernelClient {
     }
   }
 
+  /** The ID of a request is its `op`, unless the fields give another. */
   async request(op: string, fields: object = {}): Promise<void> {
     const request = { v: serviceVersion, id: op, op, ...fields };
     const text = `${JSON.stringify(request)}\n`;
@@ -37,11 +50,16 @@ export class KernelClient {
   }
 
   /** The next message, or undefined when the kernel has disconnected. */
-  async next(): Promise<Message | undefined> {
+  async receive(): Promise<Message | undefined> {
     const result = await this.#messages.next();
-    if (result.done) return undefined;
-    if (result.value.type === "error") throw new Error(result.value.message);
-    return result.value;
+    return result.done ? undefined : result.value;
+  }
+
+  /** The same, but throws if it is an error. */
+  async next(): Promise<Message | undefined> {
+    const message = await this.receive();
+    if (message?.type === "error") throw new KernelError(message);
+    return message;
   }
 
   /** Skip to the next message of one type. */

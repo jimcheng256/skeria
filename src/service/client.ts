@@ -1,3 +1,4 @@
+import type { Control, Grant, Holder } from "../session/control.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
 import { LineTooLongError, readPieces, splitLines } from "../split-lines.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
@@ -6,7 +7,8 @@ import type {
   HistoryStore,
   SessionInfo,
 } from "../storage/store.ts";
-import type { ByteStreams } from "../transport/upstream.ts";
+import type { Sender, SendResult } from "../session/session.ts";
+import type { ByteStreams, UpstreamState } from "../transport/upstream.ts";
 import {
   encodeMessage,
   maximumRequestBytes,
@@ -17,7 +19,7 @@ import {
   type Status,
 } from "./messages.ts";
 
-/** The running session, as far as clients may read it. */
+/** The running session, as clients may use it. */
 export interface ServedSession {
   readonly info: SessionInfo;
   readonly store: HistoryStore;
@@ -27,6 +29,15 @@ export interface ServedSession {
   /** Settles at the next change to any of these. */
   readonly changed: Promise<undefined>;
   replay(after: number): AsyncGenerator<HistoryItem>;
+
+  readonly connection: UpstreamState;
+  readonly generation: number;
+  readonly control: Control;
+  /** Throws a RangeError if the text cannot be a command. */
+  send(text: string, sender: Sender): SendResult;
+  /** Returns the number of the line, or undefined if the tail has changed. */
+  commit(generation: number, revision: number): number | undefined;
+  disconnect(generation: number): boolean;
 }
 
 export interface ClientOptions {
@@ -65,6 +76,11 @@ export class Client {
   #written: Promise<void> = Promise.resolve();
   #subscription: Subscription | undefined;
   #stopping = false;
+  readonly #holder: Holder = {
+    lost: (grant, reason) => {
+      this.#send({ type: "revoked", grant, reason }).catch(() => undefined);
+    },
+  };
 
   constructor(options: ClientOptions) {
     this.#options = options;
@@ -95,6 +111,7 @@ export class Client {
       else if (!this.#stopping) throw error;
     } finally {
       this.#options.close();
+      this.#options.session.control.release(this.#holder);
       await this.#unsubscribe().catch(() => undefined);
     }
   }
@@ -167,7 +184,85 @@ export class Client {
           throw new RequestError("not-subscribed", "nothing to end", id);
         await this.#send({ type: "unsubscribed", id });
         break;
+      case "acquire":
+        await this.#acquire(id, request.takeover);
+        break;
+      case "release":
+        this.#requireGrant(id, request.grant);
+        this.#options.session.control.release(this.#holder);
+        await this.#send({ type: "released", id });
+        break;
+      case "send":
+        await this.#sendCommand(id, request.grant, request.text);
+        break;
+      case "commit": {
+        const { generation, revision } = request;
+        const seq = this.#options.session.commit(generation, revision);
+        if (seq === undefined)
+          throw new RequestError("stale-tail", "the line has changed", id);
+        await this.#send({ type: "committed", id, seq });
+        break;
+      }
+      case "disconnect":
+        if (!this.#options.session.disconnect(request.generation))
+          throw new RequestError(
+            "not-connected",
+            "that connection has ended",
+            id,
+          );
+        await this.#send({ type: "disconnecting", id });
+        break;
     }
+  }
+
+  async #acquire(id: string, takeover: boolean): Promise<void> {
+    const { connection, control, generation } = this.#options.session;
+    if (connection.name !== "connected")
+      throw new RequestError("not-connected", "not connected to the game", id);
+    const grant = control.acquire(this.#holder, takeover);
+    if (grant === undefined)
+      throw new RequestError("control-held", "another client has control", id);
+    await this.#send({ type: "acquired", id, grant: grant.number, generation });
+  }
+
+  #requireGrant(id: string, number: number): Grant {
+    const { control } = this.#options.session;
+    const grant = control.find(this.#holder, number);
+    if (grant === undefined)
+      throw new RequestError(
+        "not-in-control",
+        "this client does not have control under that grant",
+        id,
+      );
+    return grant;
+  }
+
+  async #sendCommand(id: string, number: number, text: string): Promise<void> {
+    const grant = this.#requireGrant(id, number);
+    let result: SendResult;
+    try {
+      result = this.#options.session.send(text, { grant, request: id });
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new RequestError("bad-request", error.message, id);
+    }
+    if (!result.accepted)
+      throw new RequestError(
+        result.reason,
+        result.reason === "backlog"
+          ? "the game is not reading, and too many commands are waiting"
+          : "not connected to the game",
+        id,
+      );
+    const { seq, outcome } = result;
+    const accepted = this.#send({ type: "accepted", id, seq });
+    // The next request need not wait for the server to take this one.
+    void outcome
+      .then((settled) =>
+        this.#send({ type: "settled", id, seq, outcome: settled }),
+      )
+      .catch(() => undefined);
+    await accepted;
   }
 
   async #subscribe(request: Subscribe): Promise<void> {

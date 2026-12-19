@@ -2,11 +2,22 @@
 # Bundle and compile the kernel and the runtime probe.
 set -eu
 mkdir -p dist
+
+version=$(node -p 'require("./package.json").version')
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+# The commit alone would be misleading if the source has changed since.
+if [ -n "$(git status --porcelain -- src scripts package.json 2>/dev/null)" ]; then
+  commit="$commit-dirty"
+fi
+
 build() {
-  tjs bundle --log-level=warning "$1" "dist/$2.js"
-  tjs compile "dist/$2.js" "dist/$2"
+  source=$1
+  name=$2
+  shift 2
+  tjs bundle --log-level=warning "$@" "$source" "dist/$name.js"
+  tjs compile "dist/$name.js" "dist/$name"
 }
-build src/main.ts skeria &
+build src/main.ts ske "--define:BUILD_VERSION=\"$version ($commit)\"" &
 kernel=$!
 build probe/main.ts skeria-probe
 wait "$kernel"

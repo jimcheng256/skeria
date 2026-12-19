@@ -27,6 +27,25 @@ export type CloseCause =
   | { readonly kind: "write-overflow" }
   | { readonly kind: "error"; readonly message: string };
 
+/** The cause in words, to follow "disconnected: ". */
+export function closeReason(cause: CloseCause): string {
+  switch (cause.kind) {
+    case "requested":
+    case "cancelled":
+      return "as requested";
+    case "remote":
+      return "closed by the server";
+    case "connect-failed":
+      return `could not connect: ${cause.message}`;
+    case "connect-timeout":
+      return "could not connect in time";
+    case "write-overflow":
+      return "the server stopped reading";
+    case "error":
+      return cause.message;
+  }
+}
+
 export type UpstreamState =
   | { readonly name: "idle" }
   | { readonly name: "connecting" }
@@ -64,6 +83,8 @@ export interface UpstreamOptions {
 interface PendingWrite {
   readonly bytes: Uint8Array;
   readonly settle: (outcome: WriteOutcome) => void;
+  /** Asked again just before sending. */
+  readonly isAllowed: () => boolean;
 }
 
 /**
@@ -144,11 +165,21 @@ export class Upstream {
     return link.generation;
   }
 
+  /** Bytes that are waiting to be sent, including those being sent now. */
+  get queuedBytes(): number {
+    return this.#link?.queuedBytes ?? 0;
+  }
+
   /**
    * Queue bytes for one generation. They are discarded unless that generation
-   * is connected now. Filling the queue closes the connection.
+   * is connected now, or if `isAllowed` is false when their turn comes. Filling
+   * the queue closes the connection.
    */
-  write(generation: number, bytes: Uint8Array): Promise<WriteOutcome> {
+  write(
+    generation: number,
+    bytes: Uint8Array,
+    isAllowed: () => boolean = () => true,
+  ): Promise<WriteOutcome> {
     const link = this.#link;
     if (
       link === undefined ||
@@ -163,7 +194,7 @@ export class Upstream {
     }
     const { promise, resolve } = Promise.withResolvers<WriteOutcome>();
     // Copy, because the caller may reuse its buffer before this is sent.
-    link.queue.push({ bytes: bytes.slice(), settle: resolve });
+    link.queue.push({ bytes: bytes.slice(), settle: resolve, isAllowed });
     link.queuedBytes += bytes.length;
     void this.#pump(link);
     return promise;
@@ -237,6 +268,11 @@ export class Upstream {
       for (;;) {
         const next = link.queue.shift();
         if (next === undefined) break;
+        if (!next.isAllowed()) {
+          link.queuedBytes -= next.bytes.length;
+          next.settle("discarded");
+          continue;
+        }
         link.inFlight = next;
         await writer.write(next.bytes);
         if (this.#hasEnded(link)) return;

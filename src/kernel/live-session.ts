@@ -2,7 +2,8 @@ import type { Clock } from "../clock.ts";
 import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
-import { Session } from "../session/session.ts";
+import type { Control } from "../session/control.ts";
+import { Session, type Sender, type SendResult } from "../session/session.ts";
 import { History } from "../storage/history.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type {
@@ -10,7 +11,11 @@ import type {
   HistoryStore,
   SessionInfo,
 } from "../storage/store.ts";
-import type { Dialer, UpstreamState } from "../transport/upstream.ts";
+import type {
+  CloseCause,
+  Dialer,
+  UpstreamState,
+} from "../transport/upstream.ts";
 
 export interface LiveSessionOptions {
   readonly info: SessionInfo;
@@ -74,8 +79,16 @@ export class LiveSession implements ServedSession {
     return this.#session.tail;
   }
 
+  get control(): Control {
+    return this.#session.control;
+  }
+
   get recording(): RecordingHealth {
     return this.#history.health;
+  }
+
+  get generation(): number {
+    return this.#session.generation;
   }
 
   get connection(): UpstreamState {
@@ -96,6 +109,8 @@ export class LiveSession implements ServedSession {
       port: this.#port,
       connection: this.#session.state,
       generation: this.#session.generation,
+      controlled: this.control.isHeld,
+      serverEchoes: this.#session.serverEchoes,
       latest: this.latest,
       written: this.#history.written,
       recording: this.recording,
@@ -112,17 +127,52 @@ export class LiveSession implements ServedSession {
     this.#port = port;
   }
 
+  /** End this connection, but not a later one. */
+  disconnect(generation: number): boolean {
+    const { name } = this.connection;
+    if (
+      generation !== this.#session.generation ||
+      (name !== "connecting" && name !== "connected")
+    )
+      return false;
+    this.#session.disconnect();
+    return true;
+  }
+
+  send(text: string, sender: Sender): SendResult {
+    return this.#session.send(text, sender);
+  }
+
+  commit(generation: number, revision: number): number | undefined {
+    return this.#session.commit(generation, revision);
+  }
+
+  /** Wait for the connection. Returns why there is none if it failed. */
+  async opened(): Promise<CloseCause | undefined> {
+    for (;;) {
+      const state = this.#session.state;
+      if (state.name === "connected") return undefined;
+      if (state.name === "closed") return state.cause;
+      await this.changed;
+    }
+  }
+
+  /** Wait until there is no connection. */
+  async ended(): Promise<void> {
+    for (;;) {
+      const { name } = this.#session.state;
+      if (name === "closed" || name === "idle") return;
+      await this.changed;
+    }
+  }
+
   /**
    * End the connection, record that, and write out the history. Returns whether
    * all of it was written.
    */
   async close(): Promise<boolean> {
     this.#session.disconnect();
-    for (;;) {
-      const { name } = this.#session.state;
-      if (name === "closed" || name === "idle") break;
-      await this.changed;
-    }
+    await this.ended();
     return this.#history.close();
   }
 

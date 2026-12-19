@@ -12,12 +12,13 @@ import {
   type Status,
 } from "../service/messages.ts";
 import { JsonlStore } from "../storage/jsonl.ts";
-import type { StoredSession } from "../storage/store.ts";
 import { parsePort, UsageError, type Options } from "./arguments.ts";
-import { KernelClient } from "./kernel-client.ts";
+import { KernelClient, KernelError } from "./kernel-client.ts";
+import { play as playSession } from "./play.ts";
 import { Renderer } from "./render.ts";
 
 const stopMilliseconds = 10_000;
+const answerMilliseconds = 2_000;
 const defaultLast = 20;
 
 export interface Context {
@@ -97,18 +98,108 @@ export async function serve(context: Context): Promise<void> {
   }
 }
 
-export async function stop(context: Context): Promise<void> {
-  const [name = ""] = take(context, "NAME");
-  const client = await connect(name, context.locations);
-  const { pid } = await statusOf(client);
+/** Stop a kernel, and wait until it has saved and said goodbye. */
+async function stopKernel(name: string, client: KernelClient, pid: number) {
   tjs.kill(pid, "SIGTERM");
   // The kernel disconnects its clients last, when all is saved.
   const ended = async () => {
     while ((await client.next()) !== undefined);
   };
   await withDeadline(ended(), stopMilliseconds, `stopping "${name}"`);
+}
+
+export async function stop(context: Context): Promise<void> {
+  const [name = ""] = take(context, "NAME");
+  const client = await connect(name, context.locations);
+  const { pid } = await statusOf(client);
+  await stopKernel(name, client, pid);
   client.close();
   await context.output.write(`stopped "${name}"\n`);
+}
+
+/** Stop every kernel. Unless forced, stop none if any is in use. */
+export async function shutdown(context: Context): Promise<void> {
+  take(context, "");
+  const { locations, options, output } = context;
+  const kernels = await inspectAll(locations);
+  try {
+    const inUse = kernels.filter(isInUse);
+    if (inUse.length > 0 && !options.force)
+      throw new Error(
+        [
+          "not shutting down, because these sessions are running:",
+          ...inUse.map(describeKernel),
+          "Use --force to disconnect and stop them all.",
+        ].join("\n"),
+      );
+    if (kernels.length === 0) await output.write("nothing is running\n");
+    const failures = await Promise.all(
+      kernels.map(async ({ name, client, status, problem }) => {
+        try {
+          if (status === undefined) throw new Error(problem);
+          await stopKernel(name, client, status.pid);
+          await output.write(`stopped "${name}"\n`);
+          return [];
+        } catch (error) {
+          return [`  ${name}  ${messageOf(error)}`];
+        }
+      }),
+    );
+    if (failures.flat().length > 0)
+      throw new Error(["could not stop:", ...failures.flat()].join("\n"));
+  } finally {
+    for (const { client } of kernels) client.close();
+  }
+}
+
+interface RunningKernel {
+  readonly name: string;
+  readonly client: KernelClient;
+  /** Absent if it did not answer. `problem` then says why. */
+  readonly status?: Status;
+  readonly problem?: string;
+}
+
+/** Every running kernel, by name. The caller closes the clients. */
+async function inspectAll(locations: Locations): Promise<RunningKernel[]> {
+  const names = (await kernelNames(locations)).sort();
+  const found = await Promise.all(
+    names.map((name) => inspect(name, locations)),
+  );
+  return found.filter((kernel) => kernel !== undefined);
+}
+
+/** False once the connection has ended, when the kernel is about to stop. */
+const isInUse = ({ status }: RunningKernel) =>
+  status === undefined || !["idle", "closed"].includes(status.connection.name);
+
+/** Returns undefined if no kernel with this name is running. */
+async function inspect(
+  name: string,
+  locations: Locations,
+): Promise<RunningKernel | undefined> {
+  const client = await KernelClient.connect(
+    endpointFor(name, locations).socket,
+  );
+  if (client === undefined) return undefined;
+  try {
+    const status = await withDeadline(
+      statusOf(client),
+      answerMilliseconds,
+      "its answer",
+    );
+    return { name, client, status };
+  } catch (error) {
+    return { name, client, problem: `no status: ${messageOf(error)}` };
+  }
+}
+
+function describeKernel({ name, status, problem }: RunningKernel): string {
+  if (status === undefined) return `  ${name}  ${problem ?? ""}`;
+  const { host, port, connection, clients } = status;
+  // This command is a client, too.
+  const others = clients - 1;
+  return `  ${name}  ${host}:${port}  ${connection.name}, ${others} ${others === 1 ? "client" : "clients"}`;
 }
 
 function describeStatus(status: Status): string {
@@ -127,7 +218,10 @@ function describeStatus(status: Status): string {
     ["server", `${host}:${port}, ${connection.name}${closed}`],
     ["events", `${status.latest}`],
     ["history", `${saving}${lost}`],
-    ["clients", `${status.clients}`],
+    [
+      "clients",
+      `${status.clients}${status.controlled ? ", one of them in control" : ""}`,
+    ],
   ];
   return rows
     .map(([label = "", value = ""]) => `${label.padEnd(8)} ${value}\n`)
@@ -143,37 +237,78 @@ export async function status(context: Context): Promise<void> {
   else await context.output.write(describeStatus(found));
 }
 
-/** The session IDs of the kernels that are running now. */
-async function runningSessions(locations: Locations): Promise<Set<string>> {
-  const running = new Set<string>();
-  for (const file of await systemFiles.list(locations.runtime)) {
-    if (!file.endsWith(".sock")) continue;
-    const client = await KernelClient.connect(
-      `${locations.runtime}/${file}`,
-    ).catch(() => undefined);
-    if (client === undefined) continue;
-    const hello = await withDeadline(
-      client.expect("hello"),
-      1_000,
-      "greeting",
-    ).catch(() => undefined);
-    if (hello !== undefined) running.add(hello.session);
-    client.close();
-  }
-  return running;
+/** The names of kernels that may be running. A crash leaves its name behind. */
+async function kernelNames({ runtime }: Locations): Promise<string[]> {
+  const files = await systemFiles.list(runtime);
+  return files.flatMap((file) =>
+    file.endsWith(".sock") ? [file.slice(0, -".sock".length)] : [],
+  );
+}
+
+/** The IDs of sessions with a connection. A process alone does not count. */
+async function currentSessions(locations: Locations): Promise<Set<string>> {
+  const kernels = await inspectAll(locations);
+  for (const { client } of kernels) client.close();
+  return new Set(
+    kernels
+      .filter(isInUse)
+      .flatMap(({ status }) => (status === undefined ? [] : [status.session])),
+  );
 }
 
 export async function list(context: Context): Promise<void> {
   take(context, "");
-  const store = new JsonlStore(systemFiles, context.locations.history);
-  const running = await runningSessions(context.locations);
-  const sessions: StoredSession[] = await store.sessions();
-  for (const session of sessions) {
+  const { all, history } = context.options;
+  if (all) await listSaved(context);
+  else if (history !== undefined)
+    throw new UsageError("list --history needs --all");
+  else await listCurrent(context);
+}
+
+/** Sessions that are connected to a game, or connecting. */
+async function listCurrent(context: Context): Promise<void> {
+  const { locations, options, output } = context;
+  const found = await inspectAll(locations);
+  for (const { client } of found) client.close();
+  const kernels = found.filter(isInUse);
+  for (const kernel of kernels) {
+    const { name, status, problem } = kernel;
+    if (!options.json)
+      await output.write(
+        status === undefined
+          ? `${name}  ${problem ?? ""}\n`
+          : `${status.session}  ${status.started}  ${name}  ${status.host}:${status.port}  ${status.connection.name}\n`,
+      );
+    else
+      await printJson(context, {
+        name,
+        running: true,
+        ...(status === undefined
+          ? { problem }
+          : {
+              id: status.session,
+              started: status.started,
+              host: status.host,
+              port: status.port,
+              connection: status.connection.name,
+            }),
+      });
+  }
+  if (kernels.length === 0 && !options.json)
+    await output.write("no current sessions\n");
+}
+
+/** Every session in the history. */
+async function listSaved(context: Context): Promise<void> {
+  const { locations, options, output } = context;
+  const store = new JsonlStore(systemFiles, locations.history);
+  const running = await currentSessions(locations);
+  for (const session of await store.sessions()) {
     const isRunning = running.has(session.id);
-    if (context.options.json)
+    if (options.json)
       await printJson(context, { ...session, running: isRunning });
     else
-      await context.output.write(
+      await output.write(
         `${session.id}  ${session.started ?? "unknown start         "}  ${session.name ?? "?"}${isRunning ? "  (running)" : ""}\n`,
       );
   }
@@ -209,6 +344,69 @@ export async function tail(context: Context): Promise<void> {
     await print(message);
     if (message.type === "bye") break;
   }
+  client.close();
+}
+
+export async function play(context: Context): Promise<void> {
+  const [name = ""] = take(context, "NAME");
+  const { output, terminal, color, options } = context;
+  const { stdin } = tjs;
+  await playSession({
+    client: await connect(name, context.locations),
+    renderer: new Renderer({ unfinished: terminal, color }),
+    print: (text) => output.write(text),
+    input: stdin,
+    setRaw: stdin.isTerminal
+      ? (isRaw) => {
+          stdin.setRawMode(isRaw);
+        }
+      : undefined,
+    takeover: options.take ?? false,
+    last: options.last ?? defaultLast,
+  });
+}
+
+export async function send(context: Context): Promise<void> {
+  const [name = "", text = ""] = take(context, "NAME TEXT");
+  const client = await connect(name, context.locations);
+  try {
+    await client.request("acquire", { takeover: context.options.take });
+    const { grant } = await client.expect("acquired");
+    await client.request("send", { id: crypto.randomUUID(), grant, text });
+    const { outcome } = await client.expect("settled");
+    if (outcome !== "written")
+      throw new Error(
+        outcome === "discarded"
+          ? "the command was not sent"
+          : "the connection ended, and the command may not have been sent",
+      );
+  } catch (error) {
+    if (error instanceof KernelError && error.code === "control-held")
+      throw new Error("another client has control. Use --take to take it", {
+        cause: error,
+      });
+    throw error;
+  } finally {
+    client.close();
+  }
+}
+
+/** Disconnect from the game, which ends the session. */
+export async function disconnect(context: Context): Promise<void> {
+  const [name = ""] = take(context, "NAME");
+  const client = await connect(name, context.locations);
+  const { generation } = await statusOf(client);
+  await client.request("subscribe", { kinds: ["connection"] });
+  await client.request("disconnect", { generation });
+  const print = printer(context);
+  const finish = async () => {
+    for (;;) {
+      const message = await client.next();
+      if (message === undefined) return;
+      await print(message);
+    }
+  };
+  await withDeadline(finish(), stopMilliseconds, `disconnecting "${name}"`);
   client.close();
 }
 

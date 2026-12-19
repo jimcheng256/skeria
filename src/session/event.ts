@@ -31,17 +31,39 @@ export type EventBody =
       readonly enabled: boolean;
     }
   /** A command was queued for the server, which may not have received it. */
-  | { readonly kind: "input"; readonly text: string }
+  | ({ readonly kind: "input"; readonly text: string } & InputSource)
   /** The same, sent while the server had ECHO on, so the text is left out. */
-  | { readonly kind: "input"; readonly omitted: "echo" }
+  | ({ readonly kind: "input"; readonly omitted: "echo" } & InputSource)
   /** The input with this sequence number was not fully written. */
   | {
       readonly kind: "input-failed";
       readonly input: number;
       readonly outcome: Exclude<WriteOutcome, "written">;
     }
+  /**
+   * A client gained control, perhaps from another, or gave it up. The end of a
+   * connection also ends control, without an event of its own.
+   */
+  | {
+      readonly kind: "control";
+      readonly state: "acquired";
+      readonly grant: number;
+      readonly takeover: boolean;
+    }
+  | {
+      readonly kind: "control";
+      readonly state: "released";
+      readonly grant: number;
+    }
   /** The kernel dropped or could not interpret something. */
   | { readonly kind: "diagnostic"; readonly message: string };
+
+/** Where a command came from. */
+export interface InputSource {
+  readonly grant?: number;
+  /** The client's own name for its request, to recognize it by later. */
+  readonly request?: string;
+}
 
 /** Every event keeps its `session` and `seq` for good. Together they name it. */
 export interface EventHeader {
