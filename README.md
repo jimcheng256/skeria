@@ -41,6 +41,8 @@ dist/ske tail demo --json
 node examples/room-observer.ts ~/.local/state/skeria/run/demo.sock /tmp/demo-map.json
 ```
 
+![Three panes sharing one session: ske play on the left, with the room observer's map above the raw event feed on the right](docs/images/screenshot.jpg)
+
 ## Write a client
 
 A client can be in any language that can open a Unix socket and read JSON. Start with the [client protocol](docs/client-protocol.md) and the [room observer](examples/room-observer.ts), a complete example that draws a map.
