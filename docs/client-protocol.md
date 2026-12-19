@@ -11,6 +11,8 @@ Try it from a shell:
   nc -U ~/.local/state/skeria/run/demo.sock
 ```
 
+[`examples/room-observer.ts`](../examples/room-observer.ts) is a complete client that remembers its place.
+
 ## Requests
 
 A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.

@@ -55,7 +55,7 @@ Reference machine: Intel i9-9880H, 16 GB, macOS 26.7.4, x86_64. Runtime: `tjs` 2
 
 Measured on this machine: the `tjs` binary is 6,402,208 bytes. A trivial script built with `tjs compile` is 6,402,403 bytes and peaks at 4.7 MB resident. This shows only that compiling works for a trivial script.
 
-The targets below are agreed. Early single-run figures are in [stage 6](stage-6-read-only-service.md#measurements). The full measurement belongs to stage 8.
+The targets below are agreed. [Stage 8](stage-8-independent-clients.md#measurements) has the results. All are met.
 
 | Measure | Target | Method |
 | --- | --- | --- |

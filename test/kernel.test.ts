@@ -1,138 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { createConnection, createServer, type Socket } from "node:net";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createConnection, createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-
-/** These tests drive the built program, never the source. */
-const ske = resolve(import.meta.dirname, "../dist/ske");
-
-interface Result {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-interface Status {
-  pid: number;
-  session: string;
-  latest: number;
-  written: number;
-  connection: { name: string };
-}
-
-/**
- * A game server and a place for Skeria's files. Every XDG variable points into
- * it, so these tests never touch the user's own files.
- */
-async function world(t: TestContext) {
-  // Under /tmp to keep the socket path short.
-  const root = await mkdtemp("/tmp/skeria-kernel-");
-  const home = join(root, "home");
-  await mkdir(home);
-  const env = {
-    PATH: "/nonexistent",
-    HOME: home,
-    XDG_DATA_HOME: join(root, "data"),
-    XDG_STATE_HOME: join(root, "state"),
-    XDG_RUNTIME_DIR: join(root, "run"),
-    XDG_CONFIG_HOME: join(root, "config"),
-    // The runtime creates this folder itself.
-    TJS_HOME: join(root, "tjs"),
-  };
-  const sockets: Socket[] = [];
-  const server = createServer((socket) => {
-    socket.on("error", () => undefined);
-    sockets.push(socket);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object");
-  const port = `${address.port}`;
-
-  const run = (...args: string[]) =>
-    new Promise<Result>((done, fail) => {
-      const options = { env, timeout: 20_000, maxBuffer: 1 << 28 };
-      execFile(ske, args, options, (error, stdout, stderr) => {
-        const code = error === null ? 0 : error.code;
-        if (typeof code === "number") done({ code, stdout, stderr });
-        else fail(error ?? new Error("no exit code"));
-      });
-    });
-  const ok = async (...args: string[]) => {
-    const result = await run(...args);
-    assert.equal(result.code, 0, result.stderr);
-    return result.stdout;
-  };
-  const status = async (name = "demo") =>
-    JSON.parse(await ok("status", name, "--json")) as Status;
-  const pids = new Set<number>();
-  const start = async (name = "demo") => {
-    const ready = JSON.parse(
-      await ok("start", name, "127.0.0.1", port, "--json"),
-    ) as { pid: number; session: string };
-    pids.add(ready.pid);
-    return ready;
-  };
-  /** Wait until the server has a connection, and return the newest. */
-  const connection = async (count = 1) => {
-    for (let waited = 0; sockets.length < count; waited += 10) {
-      assert.ok(waited < 5_000, "the kernel did not connect");
-      await sleep(10);
-    }
-    return sockets.at(-1) as Socket;
-  };
-  /** Run a command that goes on until it is told to stop. */
-  const follow = (...args: string[]) => {
-    const child = spawn(ske, args, {
-      env,
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    let output = "";
-    child.stdout.setEncoding("utf8").on("data", (text: string) => {
-      output += text;
-    });
-    t.after(() => child.kill("SIGKILL"));
-    return {
-      child,
-      output: () => output,
-      async until(wanted: string) {
-        const deadline = Date.now() + 30_000;
-        // Look at each part once, because the output can be large.
-        for (let seen = 0; !output.includes(wanted, seen);) {
-          seen = Math.max(0, output.length - wanted.length);
-          const end = output.slice(-500);
-          assert.ok(Date.now() < deadline, `no ${wanted} in ${end}`);
-          await sleep(10);
-        }
-      },
-    };
-  };
-  t.after(async () => {
-    for (const pid of pids)
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // It has already stopped.
-      }
-    for (const socket of sockets) socket.destroy();
-    server.close();
-    await rm(root, { recursive: true, force: true });
-  });
-  return { root, home, env, port, run, ok, start, status, connection, follow };
-}
+import { collect, ske, world, type Result } from "./world.ts";
 
 test("a session can be followed, stopped and read again", async (t) => {
   const { root, home, ok, run, start, status, connection, follow } =
@@ -259,6 +133,29 @@ test("a started kernel survives its terminal and rude clients", async (t) => {
   assert.equal((await status()).pid, pid);
 });
 
+test("a slow reader gets everything", async (t) => {
+  const { start, connection, follow, ok, status } = await world(t);
+  const { session } = await start();
+  const socket = await connection();
+  const total = 20_000;
+  socket.write(
+    Array.from(
+      { length: total },
+      (_, index) => `line ${index} ${"x".repeat(90)}\r\n`,
+    ).join(""),
+  );
+  while ((await status()).latest <= total) await sleep(10);
+  await ok("stop", "demo");
+
+  const { child, output } = follow("replay", session);
+  const ended = once(child, "close");
+  child.stdout.pause();
+  await sleep(500);
+  child.stdout.resume();
+  assert.deepEqual(await ended, [0, null]);
+  assert.equal(output().split("\n").length, total + 3);
+});
+
 test("a reader that leaves early ends the command quietly", async (t) => {
   const { start, connection, follow } = await world(t);
   await start();
@@ -270,20 +167,6 @@ test("a reader that leaves early ends the command quietly", async (t) => {
   socket.write("one line is enough\r\n");
   assert.deepEqual(await ended, [0, null]);
 });
-
-/** Everything the server has received, as text. */
-function collect(socket: Socket) {
-  let text = "";
-  socket.setEncoding("utf8").on("data", (part: string) => {
-    text += part;
-  });
-  return async (wanted: string) => {
-    for (let waited = 0; text !== wanted; waited += 10) {
-      assert.ok(waited < 5_000, `received ${JSON.stringify(text)}`);
-      await sleep(10);
-    }
-  };
-}
 
 test("commands can be sent by hand and by scripts", async (t) => {
   const { start, connection, follow, ok, run } = await world(t);

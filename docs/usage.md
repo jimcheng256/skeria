@@ -37,6 +37,32 @@ ske replay SESSION              # read one again, by its ID from the list
 
 `demo` is a name you choose. Use up to 32 letters, digits, dots, dashes and underscores, starting with a letter or digit. Each running session needs its own name, so starting a second one with the same name is refused and leaves the first alone. You can reuse a name later, and each run is saved separately.
 
+## Try it without a game
+
+The practice game runs on your own computer. Any name and password will do.
+
+```sh
+node examples/practice-game.ts          # in one terminal
+ske start demo 127.0.0.1 4000           # in another
+ske play demo
+```
+
+The room observer is an example of a separate program that follows a session. It shows where you are and draws a map as you walk. Run it in a third terminal:
+
+```sh
+node examples/room-observer.ts ~/.local/state/skeria/run/demo.sock /tmp/demo-map.json
+```
+
+Stop it, walk on, and start it again: it catches up from where it was.
+
+## Leaving and coming back
+
+- **You close a client or its terminal.** The session goes on. Run `ske play demo` again.
+- **The game disconnects.** The session is over and its history is saved. Run `ske start` again for a new one.
+- **Skeria crashes, or the computer restarts.** The connection to the game is lost, but not the history, except perhaps its last moments. `ske list --all` shows the session, and `ske replay` marks anything missing.
+
+The history holds everything the game sent and everything you typed, with one exception: what you type while the game hides it, as for a password.
+
 ## Commands
 
 | Command                | What it does                                                                                                                                                                      |

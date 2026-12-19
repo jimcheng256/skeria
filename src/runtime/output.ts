@@ -1,5 +1,10 @@
+import { hasCode } from "./errors.ts";
+
 /** How much may wait for the reader before write() waits too. */
 const maximumPending = 64 * 1024;
+
+/** How long to wait for a reader that is not keeping up. */
+const retryMilliseconds = 5;
 
 /**
  * Output for commands. Unlike tjs.stdout, it loses nothing on exit if flushed,
@@ -40,13 +45,28 @@ export class Output {
       await Promise.race([this.#draining, this.failed]);
   }
 
+  /**
+   * A pipe can be in non-blocking mode, because it is shared with whoever made
+   * it and with the runtime's own tjs.stdout. Then a full one is an error rather
+   * than a wait, so wait here. Returns how much was written.
+   */
+  async #writeSome(bytes: Uint8Array): Promise<number> {
+    try {
+      return await this.#file.write(bytes);
+    } catch (error) {
+      if (!hasCode(error, "EAGAIN")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryMilliseconds));
+      return 0;
+    }
+  }
+
   async #drain(): Promise<void> {
     try {
       while (this.#pending !== "") {
         const bytes = this.#encoder.encode(this.#pending);
         this.#pending = "";
         for (let at = 0; at < bytes.length;)
-          at += await this.#file.write(bytes.subarray(at));
+          at += await this.#writeSome(bytes.subarray(at));
       }
       this.#draining = undefined;
     } catch (error) {
