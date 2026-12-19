@@ -47,9 +47,9 @@ test("a session can be followed, stopped and read again", async (t) => {
     [1, 'ske: "demo" is not running\n'],
   );
   assert.equal(await ok("list"), "no current sessions\n");
-  assert.match(await ok("list", "--all"), / demo\n$/);
+  assert.match(await ok("list", "--all"), / demo\n1 session, .*\n$/);
   assert.match(
-    await ok("replay", session),
+    await ok("replay", session.slice(-8)),
     /^-- connected .*\nCafé Square\nNorth Road\nName: \n-- disconnected .*\n$/,
   );
   const last = await ok("replay", session, "--after", "4", "--json");
@@ -282,7 +282,7 @@ test("a session ends with its connection, and is saved", async (t) => {
   assert.equal(await ok("list", "--json"), "");
   assert.match(
     await ok("list", "--all"),
-    new RegExp(`^${session} .* demo\\n$`),
+    new RegExp(`^${session.slice(-8)} .* demo\\n1 session, .*\\n$`),
   );
   assert.match(
     await ok("replay", session),
@@ -313,7 +313,7 @@ test("only one kernel can use a name, and a crash frees it", async (t) => {
   );
   // The running session is untouched, and nothing was added to the history.
   assert.equal((await status()).session, first.session);
-  assert.equal((await ok("list", "--all")).split("\n").length, 2);
+  assert.equal((await ok("list", "--all", "--json")).split("\n").length, 2);
   assert.equal((await run("serve", "demo", "127.0.0.1", "1")).code, 1);
   await start("other");
   process.kill(first.pid, "SIGKILL");
@@ -322,7 +322,7 @@ test("only one kernel can use a name, and a crash frees it", async (t) => {
   assert.notEqual(next.session, first.session);
   assert.equal((await status()).session, next.session);
   assert.equal(
-    (await ok("list", "--all")).split("\n").length,
+    (await ok("list", "--all", "--json")).split("\n").length,
     4,
     "three sessions",
   );
@@ -353,6 +353,7 @@ test("files are private to the user", async (t) => {
     "state/skeria/log/demo.log",
     `data/skeria/history/${session}`,
     `data/skeria/history/${session}/000000000001.jsonl`,
+    `data/skeria/history/${session}/lock`,
   ])
     assert.equal((await stat(join(root, path))).mode & 0o077, 0, path);
 });
@@ -364,8 +365,118 @@ test("the history folder can be chosen", async (t) => {
   await ok("stop", "demo");
   assert.equal((await readdir(history)).length, 1);
   assert.equal(await ok("list", "--all"), "");
-  assert.match(await ok("list", "--all", "--history", history), / demo\n$/);
+  const [session = ""] = await readdir(history);
+  assert.match(
+    await ok("list", "--all", "--history", history),
+    / demo\n1 session, /,
+  );
   assert.equal((await run("list", "--history", history)).code, 64);
+  assert.equal((await run("remove", session)).code, 1);
+  await ok("remove", session, "--history", history);
+  assert.deepEqual(await readdir(history), []);
+});
+
+test("saved sessions can be removed, but not while they are recorded", async (t) => {
+  const { root, start, connection, status, ok, run } = await world(t);
+  const history = join(root, "data/skeria/history");
+  const sessions: string[] = [];
+  for (const count of [1, 2, 3]) {
+    sessions.push((await start()).session);
+    (await connection(count)).write("Hello\r\n");
+    if (count < 3) await ok("stop", "demo");
+  }
+  const [first = "", second = "", current = ""] = sessions;
+  while ((await status()).written < 2) await sleep(10);
+
+  const listed = (await ok("list", "--all", "--json")).trim().split("\n");
+  for (const line of listed) {
+    const { id, bytes } = JSON.parse(line) as { id: string; bytes: number };
+    const file = join(history, id, "000000000001.jsonl");
+    if (id !== current) assert.equal(bytes, (await stat(file)).size);
+  }
+  assert.match(
+    await ok("list", "--all"),
+    /^(.*Z +[\d.]+ K?B {2}demo\n){2}.*demo {2}\(running\)\n3 sessions, [\d.]+ K?B\n$/,
+  );
+
+  // One that cannot be removed spares the others.
+  const refused = await run("remove", first, "nothing", current, second);
+  assert.deepEqual(
+    [refused.code, refused.stdout, refused.stderr],
+    [
+      1,
+      "",
+      `ske: nothing was removed:\n  nothing  no such session\n  ${current}  it is being recorded or removed\n`,
+    ],
+  );
+  assert.deepEqual((await readdir(history)).sort(), [...sessions].sort());
+
+  // By the end of the ID, or all of it, or both for the same session.
+  const [short, other] = [second.slice(-8), first.slice(-8)];
+  assert.match(
+    await ok("remove", short, first, second),
+    new RegExp(`^removed ${short}, .*B\\nremoved ${other}, .*B\\n$`),
+  );
+  assert.deepEqual(await readdir(history), [current]);
+  assert.match(await ok("replay", current), /\nHello\n/);
+
+  // A crash frees the session.
+  process.kill((await status()).pid, "SIGKILL");
+  await sleep(100);
+  await ok("remove", current);
+  assert.deepEqual(await readdir(history), []);
+  assert.equal(await ok("list", "--all"), "");
+});
+
+test("part of an ID that fits several sessions is refused", async (t) => {
+  const { root, ok, run } = await world(t);
+  const history = join(root, "data/skeria/history");
+  const ids = [
+    "01a28f70-ba77-7243-9756-9e5906209225",
+    "01a28f71-ba77-7243-9756-9e5a06209225",
+  ];
+  const started = "2026-01-01T00:00:00.000Z";
+  for (const session of ids) {
+    await mkdir(join(history, session), { recursive: true });
+    const header = { format: "skeria-history", v: 1, session, started };
+    await writeFile(
+      join(history, session, "000000000001.jsonl"),
+      `${JSON.stringify({ ...header, name: "demo" })}\n`,
+    );
+  }
+  const choice =
+    "06209225 +matches several sessions\\. Give more of the end of the ID, or all of it:\n" +
+    ids.map((id) => ` +${id} {2}${started} {2}demo\n`).join("");
+  const removal = await run("remove", "06209225");
+  assert.equal(removal.code, 1);
+  assert.match(
+    removal.stderr,
+    new RegExp(`^ske: nothing was removed:\n {2}${choice}$`),
+  );
+  const replay = await run("replay", "06209225");
+  assert.equal(replay.code, 1);
+  assert.match(replay.stderr, new RegExp(`^ske: ${choice}$`));
+  assert.deepEqual((await readdir(history)).sort(), ids);
+
+  assert.equal(await ok("replay", "5906209225"), "");
+  assert.match(await ok("remove", "5906209225"), /^removed 06209225, /);
+  assert.deepEqual(await readdir(history), [ids[1]]);
+  assert.match(await ok("remove", "06209225"), /^removed 06209225, /);
+});
+
+test("a session asked for by several removals goes once", async (t) => {
+  const { root, start, connection, ok, run } = await world(t);
+  const { session } = await start();
+  (await connection()).resume();
+  await ok("stop", "demo");
+  const results = await Promise.all(
+    Array.from({ length: 6 }, () => run("remove", session)),
+  );
+  assert.equal(results.filter(({ code }) => code === 0).length, 1);
+  for (const { code, stderr } of results)
+    if (code !== 0)
+      assert.match(stderr, /no such session|being recorded or removed/);
+  assert.deepEqual(await readdir(join(root, "data/skeria/history")), []);
 });
 
 test("shutdown spares connected sessions unless it is forced", async (t) => {
@@ -428,11 +539,11 @@ test("a process without a connection does not count as running", async (t) => {
   kernel.listen(join(root, "run/skeria/demo.sock"));
   await once(kernel, "listening");
   t.after(() => kernel.close());
-  assert.match(await ok("list", "--all"), / demo\n$/);
+  assert.match(await ok("list", "--all"), / demo\n1 session, /);
   assert.match(await ok("list", "--all", "--json"), /"running":false\}\n$/);
   assert.equal(await ok("list"), "no current sessions\n");
   state = "connected";
-  assert.match(await ok("list", "--all"), / demo {2}\(running\)\n$/);
+  assert.match(await ok("list", "--all"), / demo {2}\(running\)\n1 session, /);
 });
 
 test("a crashed kernel does not count as running", async (t) => {
@@ -537,6 +648,8 @@ test("mistakes are explained and change nothing", async (t) => {
     ["start a/b localhost 4000", /cannot be a name/, 1],
     ["status demo --last 5", /status does not take --last/, 64],
     ["tail demo", /"demo" is not running/, 1],
+    ["remove", /expected SESSION\.\.\./, 64],
+    ["remove nothing", /nothing {2}no such session/, 1],
     ["replay nothing", /no saved session nothing/, 1],
   ];
   for (const [args, wanted, code] of mistakes) {

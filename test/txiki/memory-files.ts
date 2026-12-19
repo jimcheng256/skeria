@@ -1,12 +1,22 @@
-import type { Files } from "../../src/storage/files.ts";
+import type { Files, Lock } from "../../src/storage/files.ts";
 
 type Operation =
-  "directory" | "create" | "read" | "write" | "truncate" | "close";
+  | "directory"
+  | "create"
+  | "read"
+  | "write"
+  | "truncate"
+  | "close"
+  | "rename"
+  | "remove"
+  | "lock";
 
 /** A file system in memory that can be told to fail. */
 export class MemoryFiles implements Files {
   readonly directories = new Set<string>();
   readonly contents = new Map<string, Uint8Array>();
+  /** The lock files that are held. */
+  readonly held = new Set<string>();
   /** Set this to fail or delay an operation. Throw an error to fail it. */
   before: (operation: Operation, path: string) => void | Promise<void> = () =>
     undefined;
@@ -71,6 +81,55 @@ export class MemoryFiles implements Files {
     const bytes = this.bytes(path);
     for (let at = 0; at < bytes.length; at += 7)
       yield await Promise.resolve(bytes.slice(at, at + 7));
+  }
+
+  size(path: string): Promise<number> {
+    return Promise.resolve(this.contents.get(path)?.length ?? 0);
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    await this.before("rename", from);
+    if (!this.directories.delete(from))
+      throw new Error(`${from} does not exist`);
+    this.directories.add(to);
+    for (const [path, bytes] of [...this.contents])
+      if (path.startsWith(`${from}/`)) {
+        this.contents.delete(path);
+        this.contents.set(to + path.slice(from.length), bytes);
+      }
+    for (const path of [...this.held])
+      if (path.startsWith(`${from}/`)) {
+        this.held.delete(path);
+        this.held.add(to + path.slice(from.length));
+      }
+  }
+
+  async remove(path: string): Promise<void> {
+    await this.before("remove", path);
+    this.directories.delete(path);
+    for (const name of [...this.contents.keys()])
+      if (name === path || name.startsWith(`${path}/`))
+        this.contents.delete(name);
+  }
+
+  async lock(path: string): Promise<Lock | undefined> {
+    await this.before("lock", path);
+    const directory = path.slice(0, path.lastIndexOf("/"));
+    if (!this.directories.has(directory))
+      throw new Error(`${directory} does not exist`);
+    if (this.held.has(path)) return undefined;
+    const name = path.slice(directory.length);
+    this.held.add(path);
+    return {
+      release: () => {
+        // The directory may have been renamed since.
+        for (const it of [
+          path,
+          directory.replace("/h/", "/h/.removing-") + name,
+        ])
+          this.held.delete(it);
+      },
+    };
   }
 
   bytes(path: string): Uint8Array {

@@ -1,12 +1,13 @@
 import { splitLines } from "../split-lines.ts";
 import { recordVersion, type SessionEvent } from "../session/event.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
-import type { Files, OutputFile } from "./files.ts";
+import type { Files, Lock, OutputFile } from "./files.ts";
 import type {
   GapReason,
   HistoryItem,
   HistoryStore,
   HistoryWriter,
+  SessionClaim,
   SessionInfo,
   StoredSession,
 } from "./store.ts";
@@ -15,6 +16,10 @@ import type {
  * History as text: one JSON object per line. Each session has a directory named
  * by its ID. It holds files named by the first sequence number in them. A file
  * starts with a header line. After that, each line is an event or a gap.
+ *
+ * Whoever records or removes a session holds the lock in its directory. A
+ * directory is renamed before it is deleted, so that a session is always listed
+ * whole or not at all.
  */
 
 const format = "skeria-history";
@@ -25,6 +30,8 @@ export const historyFileBytes = 1024 * 1024;
 
 const sessionName = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const fileName = /^\d{12}\.jsonl$/;
+const lockName = "lock";
+const removingPrefix = ".removing-";
 const nameFor = (first: number) => `${String(first).padStart(12, "0")}.jsonl`;
 
 type Line =
@@ -84,6 +91,7 @@ class JsonlWriter implements HistoryWriter {
   readonly #session: SessionInfo;
   readonly #fileBytes: number;
   #directoryMade = false;
+  #lock: Lock | undefined;
   #file: OutputFile | undefined;
   /** How much of the file is known to be good. */
   #size = 0;
@@ -130,8 +138,13 @@ class JsonlWriter implements HistoryWriter {
   }
 
   async close(): Promise<void> {
-    await this.#file?.close();
-    this.#file = undefined;
+    try {
+      await this.#file?.close();
+    } finally {
+      this.#file = undefined;
+      this.#lock?.release();
+      this.#lock = undefined;
+    }
   }
 
   async #startFile(first: number): Promise<void> {
@@ -142,12 +155,27 @@ class JsonlWriter implements HistoryWriter {
       await this.#files.createDirectory(directory);
       this.#directoryMade = true;
     }
+    this.#lock ??= await this.#takeLock(directory);
     const next = await this.#files.createFile(`${directory}/${nameFor(first)}`);
     const previous = this.#file;
     this.#file = next;
     this.#size = 0;
     // Everything in it was written, so failing to close it loses nothing.
     await previous?.close().catch(() => undefined);
+  }
+
+  async #takeLock(directory: string): Promise<Lock> {
+    try {
+      const lock = await this.#files.lock(`${directory}/${lockName}`);
+      if (lock !== undefined) return lock;
+      throw new Error(`${directory} is in use`);
+    } catch (error) {
+      // Someone may have removed the directory before it was locked. Then the
+      // next attempt must make it again.
+      const names = await this.#files.list(this.#root);
+      this.#directoryMade = names.includes(this.#session.id);
+      throw error;
+    }
   }
 
   #encode(items: readonly HistoryItem[]): string {
@@ -190,13 +218,88 @@ export class JsonlStore implements HistoryStore {
     const names = await this.#files.list(this.#root);
     const found: StoredSession[] = [];
     for (const id of names.filter((it) => sessionName.test(it)).sort())
-      found.push({ id, ...(await this.#details(id)) });
+      try {
+        found.push({ id, ...(await this.#details(id)) });
+      } catch (error) {
+        // It may have been removed in the meantime.
+        if (await this.has(id)) throw error;
+      }
     return found;
   }
 
   async has(session: string): Promise<boolean> {
     if (!sessionName.test(session)) return false;
     return (await this.#files.list(this.#root)).includes(session);
+  }
+
+  async size(session: string): Promise<number> {
+    let total = 0;
+    for (const name of await this.#fileNames(session))
+      total += await this.#files.size(`${this.#root}/${session}/${name}`);
+    return total;
+  }
+
+  async claim(session: string): Promise<SessionClaim | "unknown" | "in-use"> {
+    if (!(await this.has(session))) return "unknown";
+    const directory = `${this.#root}/${session}`;
+    let lock: Lock | undefined;
+    try {
+      lock = await this.#files.lock(`${directory}/${lockName}`);
+    } catch (error) {
+      if (await this.has(session)) throw error;
+      return "unknown";
+    }
+    if (lock === undefined) return "in-use";
+    const release = () => {
+      lock.release();
+    };
+    // Someone may have removed it just before the lock was taken.
+    if (!(await this.has(session))) {
+      release();
+      return "unknown";
+    }
+    return {
+      release,
+      remove: async () => {
+        try {
+          await this.#finishRemovals();
+          const removing = `${this.#root}/${removingPrefix}${session}`;
+          await this.#files.rename(directory, removing);
+          await this.#delete(removing);
+        } finally {
+          release();
+        }
+      },
+    };
+  }
+
+  /** Delete what is left of removals that were interrupted. */
+  async #finishRemovals(): Promise<void> {
+    for (const name of await this.#files.list(this.#root)) {
+      if (!name.startsWith(removingPrefix)) continue;
+      const directory = `${this.#root}/${name}`;
+      let lock: Lock | undefined;
+      try {
+        lock = await this.#files.lock(`${directory}/${lockName}`);
+      } catch (error) {
+        if ((await this.#files.list(this.#root)).includes(name)) throw error;
+        continue;
+      }
+      // Otherwise its own process is still deleting it.
+      if (lock === undefined) continue;
+      try {
+        await this.#delete(directory);
+      } finally {
+        lock.release();
+      }
+    }
+  }
+
+  /** The lock goes last, because it shows that this is still going on. */
+  async #delete(directory: string): Promise<void> {
+    for (const name of await this.#files.list(directory))
+      if (name !== lockName) await this.#files.remove(`${directory}/${name}`);
+    await this.#files.remove(directory);
   }
 
   async #details(id: string): Promise<Partial<SessionInfo>> {

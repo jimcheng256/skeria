@@ -1,7 +1,7 @@
 import type { SessionEvent } from "../../src/session/event.ts";
 import { newSessionId } from "../../src/session/identity.ts";
 import { JsonlStore } from "../../src/storage/jsonl.ts";
-import type { HistoryItem } from "../../src/storage/store.ts";
+import type { HistoryItem, SessionClaim } from "../../src/storage/store.ts";
 import { systemFiles } from "../../src/runtime/files.ts";
 import { MemoryFiles } from "./memory-files.ts";
 import { equal, runSuite, test } from "./suite.ts";
@@ -220,6 +220,186 @@ test("an ID that was used before cannot be written to again", async () => {
   equal([...files.bytes(path)], [...before]);
 });
 
+/** Claim a session that is free. */
+async function claimed(store: JsonlStore, session = id): Promise<SessionClaim> {
+  const claim = await store.claim(session);
+  if (typeof claim === "string") throw new Error(claim);
+  return claim;
+}
+
+test("the size of a session counts all of its files", async () => {
+  const { files, store } = await stored(20, 400);
+  const sizes = [...files.contents.values()].map((it) => it.length);
+  equal(
+    await store.size(id),
+    sizes.reduce((sum, size) => sum + size, 0),
+  );
+  equal(await store.size(id.replace(/1$/, "2")), 0);
+});
+
+test("a session can be claimed only when nobody is recording it", async () => {
+  const files = new MemoryFiles();
+  const store = new JsonlStore(files, "/h");
+  const writer = store.create(info);
+  equal(await store.claim(id), "unknown", "nothing is stored yet");
+  await writer.append([item(1)]);
+  equal(await store.claim(id), "in-use");
+  await writer.append([item(2)]);
+  await writer.close();
+  const claim = await claimed(store);
+  equal(await store.claim(id), "in-use", "claimed already");
+  claim.release();
+  equal(await read(store), ["1", "2"], "releasing changes nothing");
+  (await claimed(store)).release();
+  equal(await store.claim("../h"), "unknown");
+});
+
+test("a writer gives up its lock even if closing the file fails", async () => {
+  const files = new MemoryFiles();
+  const store = new JsonlStore(files, "/h");
+  const writer = store.create(info);
+  await writer.append([item(1)]);
+  files.before = (operation) => {
+    if (operation === "close") throw new Error("no");
+  };
+  equal(await failure(() => writer.close()), "no");
+  equal(files.held.size, 0);
+});
+
+test("recording recovers when its lock cannot be taken at first", async () => {
+  const files = new MemoryFiles();
+  const store = new JsonlStore(files, "/h");
+  const writer = store.create(info);
+  files.before = (operation) => {
+    if (operation === "lock") throw new Error("disk full");
+  };
+  equal(await failure(() => writer.append([item(1)])), "disk full");
+  files.before = () => undefined;
+  // Someone claims the empty session, and then removes it.
+  const claim = await claimed(store);
+  equal(await failure(() => writer.append([item(1)])), `/h/${id} is in use`);
+  await claim.remove();
+  equal(await store.has(id), false);
+  equal(
+    await failure(() => writer.append([item(1)])),
+    `/h/${id} does not exist`,
+  );
+  await writer.append([item(1)]);
+  equal(await read(store), ["1"]);
+  equal(await store.claim(id), "in-use");
+});
+
+test("removing a session leaves the others alone", async () => {
+  const { files, store } = await stored(20, 400);
+  const second = { ...info, id: id.replace(/1$/, "2") };
+  const writer = store.create(second);
+  await writer.append([item(1)]);
+  await writer.close();
+  await (await claimed(store)).remove();
+  equal(await store.sessions(), [second]);
+  equal([...files.directories], ["/h", `/h/${second.id}`]);
+  equal([...files.contents.keys()], [`/h/${second.id}/000000000001.jsonl`]);
+  equal(files.held.size, 0);
+  equal(await store.claim(id), "unknown");
+});
+
+test("a removal interrupted at any step never leaves half a session", async () => {
+  const steps = ["rename", "remove", "remove", "remove", "remove"];
+  for (let stopAt = 0; stopAt < steps.length; stopAt++) {
+    const { files, store } = await stored(6, 400);
+    const before = await read(store);
+    equal((await files.list(`/h/${id}`)).length, 3);
+    const other = { ...info, id: id.replace(/1$/, "2") };
+    const writer = store.create(other);
+    await writer.append([item(1)]);
+    await writer.close();
+    let step = 0;
+    files.before = (operation) => {
+      if (operation !== "rename" && operation !== "remove") return;
+      equal(operation, steps[step]);
+      if (step++ === stopAt) throw new Error("stopped");
+    };
+    const claim = await claimed(store);
+    equal(await failure(() => claim.remove()), "stopped");
+    files.before = () => undefined;
+    equal(files.held.size, 0);
+    const isWhole = stopAt === 0;
+    equal(await store.has(id), isWhole);
+    if (isWhole) equal(await read(store), before);
+    // The next removal clears up, whichever session it is for.
+    await (await claimed(store, other.id)).remove();
+    equal(await store.sessions(), isWhole ? [info] : []);
+    equal(
+      [...files.directories],
+      isWhole ? ["/h", `/h/${id}`] : ["/h"],
+      `stopped at step ${stopAt}`,
+    );
+  }
+});
+
+test("a removal leaves one that is still going on to finish by itself", async () => {
+  const { files, store } = await stored(1);
+  const other = { ...info, id: id.replace(/1$/, "2") };
+  const writer = store.create(other);
+  await writer.append([item(1)]);
+  await writer.close();
+  const first = await claimed(store);
+  const second = await claimed(store, other.id);
+  const pause = Promise.withResolvers<undefined>();
+  const paused = Promise.withResolvers<undefined>();
+  files.before = async (operation, at) => {
+    if (operation !== "remove" || !at.includes(id)) return;
+    paused.resolve(undefined);
+    await pause.promise;
+  };
+  const going = first.remove();
+  await paused.promise;
+  await second.remove();
+  equal([...files.directories], ["/h", `/h/.removing-${id}`]);
+  pause.resolve(undefined);
+  await going;
+  equal([...files.directories], ["/h"]);
+});
+
+test("a session removed while being claimed or listed is simply gone", async () => {
+  const { files, store } = await stored(1);
+  const directory = `/h/${id}`;
+  files.before = (operation) => {
+    if (operation !== "lock") return;
+    files.directories.delete(directory);
+    files.contents.clear();
+  };
+  equal(await store.claim(id), "unknown");
+
+  // It goes after the lock file was opened but before the lock was taken.
+  const late = await stored(1);
+  const lock = late.files.lock.bind(late.files);
+  late.files.lock = async (at) => {
+    const taken = await lock(at);
+    late.files.directories.delete(directory);
+    return taken;
+  };
+  equal(await late.store.claim(id), "unknown");
+  equal(late.files.held.size, 0);
+
+  const again = await stored(1);
+  again.files.before = (operation) => {
+    if (operation !== "read") return;
+    again.files.directories.delete(directory);
+    again.files.contents.clear();
+  };
+  equal(await again.store.sessions(), []);
+});
+
+test("a damaged session can be removed", async () => {
+  const { files, store, edit } = await stored(3);
+  edit(() => "x");
+  files.contents.set(`/h/${id}/unexpected`, new Uint8Array(3));
+  equal(await store.sessions(), [{ id }]);
+  await (await claimed(store)).remove();
+  equal([...files.directories, ...files.contents.keys()], ["/h"]);
+});
+
 test("session IDs are UUIDv7 in order of time", () => {
   const now = Date.UTC(2026, 11, 19);
   const made = [now, now + 1, now + 2 ** 33].map(newSessionId);
@@ -239,13 +419,38 @@ test("real files are private and survive a round trip", async () => {
     const store = new JsonlStore(systemFiles, `${root}/new/history`, 400);
     const writer = store.create(info);
     for (let seq = 1; seq <= 9; seq++) await writer.append([item(seq, "é")]);
+    equal(await store.claim(id), "in-use");
     await writer.close();
     equal((await read(store, 3)).join(" "), "4 5 6 7 8 9");
     equal(await store.sessions(), [info]);
     const directory = `${root}/new/history/${id}`;
     equal((await tjs.stat(directory)).mode & 0o777, 0o700);
-    const [name] = await systemFiles.list(directory);
-    equal((await tjs.stat(`${directory}/${name ?? ""}`)).mode & 0o777, 0o600);
+    const names = (await systemFiles.list(directory)).sort();
+    let total = 0;
+    for (const name of names) {
+      const { mode, size } = await tjs.stat(`${directory}/${name}`);
+      equal(mode & 0o777, 0o600, name);
+      total += size;
+    }
+    equal([names.length > 2, names.at(-1)], [true, "lock"]);
+    equal(await store.size(id), total);
+
+    // A subfolder, and what a removal left behind when it was killed.
+    await tjs.makeDir(`${directory}/extra/deep`, { recursive: true });
+    const left = `${root}/new/history/.removing-${id.replace(/1$/, "2")}`;
+    await tjs.makeDir(left);
+    await tjs.writeFile(`${left}/000000000001.jsonl`, "x");
+    const claim = await claimed(store);
+    equal(await store.claim(id), "in-use");
+    await claim.remove();
+    equal(await systemFiles.list(`${root}/new/history`), []);
+    // Releasing again must not close a file that was opened since.
+    const file = await tjs.open(`${root}/open`, "w");
+    claim.release();
+    await file.write(new Uint8Array(1));
+    await file.close();
+    await systemFiles.remove(`${root}/nothing`);
+    equal(await systemFiles.size(`${root}/nothing`), 0);
   } finally {
     await tjs.remove(root);
   }

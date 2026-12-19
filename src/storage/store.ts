@@ -46,12 +46,30 @@ export interface HistoryWriter {
   close(): Promise<void>;
 }
 
+/** The sole right to a stored session that nobody is recording. */
+export interface SessionClaim {
+  /**
+   * Delete the session and give up the claim. If this rejects, the session is
+   * either untouched or no longer listed, never listed with a part missing.
+   */
+  remove(): Promise<void>;
+  /** Give up the claim and leave the session as it was. */
+  release(): void;
+}
+
 export interface HistoryStore {
-  /** Begin a new session. Failures appear on the first append. */
+  /**
+   * Begin a new session. Failures appear on the first append. Nobody can claim
+   * the session from then until the writer is closed or its process ends.
+   */
   create(session: SessionInfo): HistoryWriter;
   /** Every stored session, oldest first. */
   sessions(): Promise<StoredSession[]>;
   has(session: string): Promise<boolean>;
+  /** How many bytes the session takes in storage. */
+  size(session: string): Promise<number>;
+  /** Fails if the session is being recorded, or claimed by someone else. */
+  claim(session: string): Promise<SessionClaim | "unknown" | "in-use">;
   /**
    * Read the events numbered above `after` in order, up to `through` if given.
    * Whatever cannot be returned appears as a gap.

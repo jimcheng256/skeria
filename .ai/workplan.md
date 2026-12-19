@@ -1,6 +1,6 @@
 # Workplan: limits on saved history and logs
 
-2026-12-19. The user has agreed to the decisions below. No stage has been approved to start. [Overview](overview.md) · [Architecture](architecture.md) · [Decisions](decisions.md)
+2026-12-19. The user has agreed to the decisions below. Stage 1 is complete. Stages 2 and 3 have not been approved to start. [Overview](overview.md) · [Architecture](architecture.md) · [Decisions](decisions.md)
 
 ## Goal
 
@@ -36,7 +36,7 @@ Each stage is left uncommitted for review.
 
 - `ske list --all` also shows each session's size, and a total at the end. With `--json`, each session has `bytes`.
 - `ske remove SESSION...` removes the sessions named. It checks them all first, and removes none if any is unknown or being recorded.
-- Add the recording lock, `size` and `remove` to the storage interface.
+- Add the recording lock to the storage interface, with `size` and `claim`. A claim is the sole right to a session that nobody is recording, and only its holder can remove the session.
 
 **Exit**: tests cover a running session, an unknown ID, a kernel that crashed, a removal interrupted at each step, two removals at once, and damaged sessions.
 
@@ -57,4 +57,4 @@ Each stage is left uncommitted for review.
 
 ## Left out
 
-Automatic removal, compression and settings in a file. Tools that export sessions are separate programs. They can already read one with `ske replay SESSION --json`, without knowing the format on disk.
+Automatic removal, settings in a file and compression, which has a [draft design](history-compression.md) of its own. Tools that export sessions are separate programs. They can already read one with `ske replay SESSION --json`, without knowing the format on disk.

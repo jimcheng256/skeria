@@ -31,8 +31,9 @@ ske start demo localhost 4000   # connect, in the background
 ske play demo                   # watch and type commands; Ctrl-C to leave
 ske status demo                 # is it connected and recording?
 ske stop demo                   # disconnect
-ske list --all                  # every saved session
+ske list --all                  # every saved session, and its size
 ske replay SESSION              # read one again, by its ID from the list
+ske remove SESSION              # delete one for good
 ```
 
 `demo` is a name you choose. Use up to 32 letters, digits, dots, dashes and underscores, starting with a letter or digit. Each running session needs its own name, so starting a second one with the same name is refused and leaves the first alone. You can reuse a name later, and each run is saved separately.
@@ -87,22 +88,25 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                       |
 | `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                       |
 | `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                             |
-| `list`                 | Lists current sessions. With `--all`, lists every saved session, oldest first, and marks those still running                                                                      |
+| `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder              |
 | `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                     |
+| `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                  |
 | `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                            |
 | `help`                 | Shows a summary                                                                                                                                                                   |
 
+`SESSION` is an ID from `ske list --all`, which shows the last 8 characters of it. You can also give more of the end, or the full ID, which `ske start` and `--json` show. If what you give fits several sessions, the command lists them and does nothing.
+
 ## Options
 
-| Option          | Commands                                    | Meaning                                                                                                |
-| --------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `--all`         | `list`                                      | List every saved session                                                                               |
-| `--force`       | `shutdown`                                  | Disconnect and stop connected sessions, too                                                            |
-| `--take`        | `play`, `send`                              | Take control from another client                                                                       |
-| `--last N`      | `tail`, `play`                              | Begin N events back. The default is 20. GMCP counts only with `--json`                                 |
-| `--after N`     | `tail`, `replay`                            | Begin after event N. `--after 0` begins at the start                                                   |
-| `--json`        | `start`, `status`, `tail`, `list`, `replay` | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md) |
-| `--history DIR` | `start`, `serve`, `list`, `replay`          | Keep or find history in another folder. `list` also needs `--all`                                      |
+| Option          | Commands                                     | Meaning                                                                                                |
+| --------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `--all`         | `list`                                       | List every saved session                                                                               |
+| `--force`       | `shutdown`                                   | Disconnect and stop connected sessions, too                                                            |
+| `--take`        | `play`, `send`                               | Take control from another client                                                                       |
+| `--last N`      | `tail`, `play`                               | Begin N events back. The default is 20. GMCP counts only with `--json`                                 |
+| `--after N`     | `tail`, `replay`                             | Begin after event N. `--after 0` begins at the start                                                   |
+| `--json`        | `start`, `status`, `tail`, `list`, `replay`  | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md) |
+| `--history DIR` | `start`, `serve`, `list`, `replay`, `remove` | Keep or find history in another folder. `list` also needs `--all`                                      |
 
 ## Who can send
 
@@ -132,7 +136,7 @@ Skeria follows the XDG layout. Only you can read these files.
 
 A variable must hold an absolute path, or it is ignored. Use the same values for every command, or the commands will not find each other.
 
-Nothing is ever deleted automatically. To remove a saved session, delete its folder from the history while it is not running.
+Nothing is ever deleted automatically. To delete a saved session, use `ske remove` with its ID from `ske list --all`. It refuses while the session is being recorded.
 
 txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 
@@ -142,6 +146,7 @@ txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 - **`"demo" is already running`**: join it with `ske play demo`, choose another name, or stop it first.
 - **`no connection to …`**: the game did not answer. The message says why.
 - **A session has gone from the list**: its connection ended. `ske list --all` gives its ID, and `ske replay` shows the reason at the end.
+- **`it is being recorded or removed`**: the session is still running, so stop it first. Otherwise, another `ske remove` is deleting it.
 - **`another client has control`**: leave the other client, or add `--take`.
 - **`that command may not have been sent`**: the connection ended while it was being sent. Skeria never sends a command twice, so look at the game before you repeat it.
 - **`history is not being saved`**: the disk is full or cannot be written. The session goes on and tries again every 5 seconds. Events are lost only if they no longer fit in memory, about 4 MB, before saving works again, or if the session ends first.

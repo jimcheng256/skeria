@@ -1,6 +1,8 @@
 import { parseArguments } from "../../src/cli/arguments.ts";
 import { Renderer } from "../../src/cli/render.ts";
 import { endpointFor } from "../../src/kernel/endpoint.ts";
+import { matchingIds, shortId } from "../../src/cli/session-ids.ts";
+import { describeSize } from "../../src/cli/size.ts";
 import { Typing } from "../../src/cli/typing.ts";
 import type { Message } from "../../src/service/messages.ts";
 import type { EventBody } from "../../src/session/event.ts";
@@ -50,6 +52,40 @@ test("mistakes are explained", () => {
       failure(() => parse(text)),
       wanted,
     );
+});
+
+test("sizes are rounded to a number that is easy to read", () => {
+  const sizes = {
+    0: "0 B",
+    999: "999 B",
+    1_000: "1.0 KB",
+    9_949: "9.9 KB",
+    9_950: "10 KB",
+    999_499: "999 KB",
+    999_500: "1.0 MB",
+    1_240_000_000: "1.2 GB",
+    5_000_000_000_000_000: "5000 TB",
+  };
+  for (const [bytes, wanted] of Object.entries(sizes))
+    equal(describeSize(Number(bytes)), wanted);
+});
+
+test("a session is found by the end of its ID", () => {
+  const ids = [
+    "01a28f70-ba77-7243-9756-9e5906209225",
+    "01a28f70-ba77-7243-9756-9e5a06209225",
+    "01a28f70-ba77-7243-9756-9e5906209226",
+  ] as const;
+  const [first, second, third] = ids;
+  equal(shortId(first), "06209225");
+  equal(matchingIds("06209226", ids), [third]);
+  equal(matchingIds("06209225", ids), [first, second]);
+  equal(matchingIds("906209225", ids), [first], "a longer ending");
+  equal(matchingIds("9756-9E5A06209225", ids), [second], "any case");
+  equal(matchingIds(second, ids), [second], "the whole ID");
+  // Too short, the beginning, the middle, or longer than an ID.
+  for (const text of ["", "6209226", "01a28f70", "9e590620", `0${first}`])
+    equal(matchingIds(text, ids), [], text);
 });
 
 test("names that could reach other files or be too long are refused", () => {

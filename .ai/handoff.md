@@ -4,7 +4,7 @@ Updated 2026-12-19
 
 ## Where things stand
 
-The [first workplan](archive/first-release/workplan.md), stages 0 to 9, is complete and archived. A [second workplan](workplan.md), for limits on saved history and logs, has been planned. The user has agreed to its decisions, but has not approved starting stage 1.
+The [first workplan](archive/first-release/workplan.md), stages 0 to 9, is complete and archived. A [second workplan](workplan.md), for limits on saved history and logs, has been planned. Stage 1, which adds sizes, the recording lock and `ske remove`, is complete. Stage 2 has not been approved to start.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/first-release/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
@@ -24,6 +24,7 @@ Smaller items and ideas left over from the first workplan:
 
 - Window size and wrapping, including clients of different widths
 - A full terminal client, in which output does not interrupt typing. Pi TUI in a separate process was one candidate
+- [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
 - Richer observers, mappers and script hosts, one at a time
 - A Telnet interface, so that traditional MUD clients can use a session

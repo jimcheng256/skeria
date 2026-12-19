@@ -3,6 +3,7 @@ import {
   disconnect,
   list,
   play,
+  remove,
   replay,
   send,
   serve,
@@ -34,7 +35,10 @@ const usage = `Usage: ske COMMAND [OPTIONS]
   tail NAME              follow the output as it arrives
   list                   list current sessions, or with --all, saved ones
   replay SESSION         print a saved session
+  remove SESSION...      delete saved sessions for good
   version                show the version and the commit it was built from
+
+SESSION is an ID from list --all. The full ID works, too.
 
 Options:
   --json                 one JSON object per line (start, status, tail, list, replay)
@@ -68,6 +72,7 @@ const commands = new Map<string, Command>([
   ["version", { run: version, options: [] }],
   ["tail", { run: tail, options: ["json", "last", "after"] }],
   ["list", { run: list, options: ["all", "json", "history"] }],
+  ["remove", { run: remove, options: ["history"] }],
   ["replay", { run: replay, options: ["json", "after", "history"] }],
 ]);
 

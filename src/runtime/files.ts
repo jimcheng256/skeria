@@ -1,3 +1,4 @@
+import { tryLockFile } from "./darwin.ts";
 import { hasCode } from "./errors.ts";
 import type { Files } from "../storage/files.ts";
 
@@ -53,4 +54,30 @@ export const systemFiles: Files = {
       await file.close();
     }
   },
+
+  async size(path) {
+    try {
+      return (await tjs.stat(path)).size;
+    } catch (error) {
+      if (hasCode(error, "ENOENT")) return 0;
+      throw error;
+    }
+  },
+
+  async rename(from, to) {
+    await tjs.rename(from, to);
+  },
+
+  async remove(path) {
+    try {
+      await tjs.remove(path, { maxRetries: 3 });
+    } catch (error) {
+      if (!hasCode(error, "ENOENT")) throw error;
+    }
+  },
+
+  lock: (path) =>
+    new Promise((resolve) => {
+      resolve(tryLockFile(path));
+    }),
 };

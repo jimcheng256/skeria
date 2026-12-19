@@ -32,6 +32,7 @@ export function setUmask(mask: number): void {
 }
 
 export interface FileLock {
+  /** Does nothing after the first time. */
   release(): void;
 }
 
@@ -51,9 +52,12 @@ export function tryLockFile(path: string): FileLock | undefined {
     if (held) return undefined;
     throw error;
   }
+  let isHeld = true;
   return {
     release: () => {
-      libc.close(descriptor);
+      // Closing it twice could close another file that got the same number.
+      if (isHeld) libc.close(descriptor);
+      isHeld = false;
     },
   };
 }

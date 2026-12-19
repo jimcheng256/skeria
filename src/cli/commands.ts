@@ -12,10 +12,13 @@ import {
   type Status,
 } from "../service/messages.ts";
 import { JsonlStore } from "../storage/jsonl.ts";
+import type { HistoryStore, SessionClaim } from "../storage/store.ts";
 import { parsePort, UsageError, type Options } from "./arguments.ts";
 import { KernelClient, KernelError } from "./kernel-client.ts";
 import { play as playSession } from "./play.ts";
 import { readableKinds, Renderer } from "./render.ts";
+import { matchingIds, shortId } from "./session-ids.ts";
+import { describeSize } from "./size.ts";
 
 const stopMilliseconds = 10_000;
 const answerMilliseconds = 2_000;
@@ -303,14 +306,96 @@ async function listSaved(context: Context): Promise<void> {
   const { locations, options, output } = context;
   const store = new JsonlStore(systemFiles, locations.history);
   const running = await currentSessions(locations);
+  let count = 0;
+  let total = 0;
   for (const session of await store.sessions()) {
     const isRunning = running.has(session.id);
+    const bytes = await store.size(session.id);
+    count++;
+    total += bytes;
     if (options.json)
-      await printJson(context, { ...session, running: isRunning });
+      await printJson(context, { ...session, bytes, running: isRunning });
     else
       await output.write(
-        `${session.id}  ${session.started ?? "unknown start         "}  ${session.name ?? "?"}${isRunning ? "  (running)" : ""}\n`,
+        `${shortId(session.id)}  ${(session.started ?? "unknown start").padEnd(24)}  ${describeSize(bytes).padStart(6)}  ${session.name ?? "?"}${isRunning ? "  (running)" : ""}\n`,
       );
+  }
+  if (count > 0 && !options.json)
+    await output.write(
+      `${count} ${count === 1 ? "session" : "sessions"}, ${describeSize(total)}\n`,
+    );
+}
+
+/**
+ * Find the saved session that was asked for, by its ID or the end of it.
+ * Returns undefined if there is none, and rejects if there are several.
+ */
+async function findSession(
+  store: HistoryStore,
+  text: string,
+): Promise<string | undefined> {
+  if (await store.has(text)) return text;
+  const sessions = await store.sessions();
+  const ids = matchingIds(
+    text,
+    sessions.map(({ id }) => id),
+  );
+  if (ids.length > 1)
+    throw new Error(
+      [
+        "matches several sessions. Give more of the end of the ID, or all of it:",
+        ...sessions
+          .filter(({ id }) => ids.includes(id))
+          .map(
+            ({ id, started, name }) =>
+              `    ${id}  ${started ?? "unknown start"}  ${name ?? "?"}`,
+          ),
+      ].join("\n"),
+    );
+  return ids[0];
+}
+
+/** Delete saved sessions. Unless all of them can be, delete none. */
+export async function remove(context: Context): Promise<void> {
+  const { words, locations, output } = context;
+  if (words.length === 0) throw new UsageError("expected SESSION...");
+  const store = new JsonlStore(systemFiles, locations.history);
+  const claims = new Map<string, SessionClaim>();
+  const problems: string[] = [];
+  try {
+    for (const word of new Set(words)) {
+      let id: string | undefined;
+      try {
+        id = await findSession(store, word);
+      } catch (error) {
+        problems.push(`  ${word}  ${messageOf(error)}`);
+        continue;
+      }
+      // The same session may be given in two ways.
+      if (id !== undefined && claims.has(id)) continue;
+      const claim = id === undefined ? "unknown" : await store.claim(id);
+      if (id === undefined || claim === "unknown")
+        problems.push(`  ${word}  no such session`);
+      else if (claim === "in-use")
+        problems.push(`  ${word}  it is being recorded or removed`);
+      else claims.set(id, claim);
+    }
+    if (problems.length > 0)
+      throw new Error(["nothing was removed:", ...problems].join("\n"));
+    for (const [id, claim] of claims) {
+      const bytes = await store.size(id);
+      try {
+        await claim.remove();
+      } catch (error) {
+        problems.push(`  ${id}  ${messageOf(error)}`);
+        continue;
+      }
+      await output.write(`removed ${shortId(id)}, ${describeSize(bytes)}\n`);
+    }
+    if (problems.length > 0)
+      throw new Error(["could not remove:", ...problems].join("\n"));
+  } finally {
+    for (const claim of claims.values()) claim.release();
   }
 }
 
@@ -411,10 +496,12 @@ export async function disconnect(context: Context): Promise<void> {
 }
 
 export async function replay(context: Context): Promise<void> {
-  const [session = ""] = take(context, "SESSION");
+  const [text = ""] = take(context, "SESSION");
   const store = new JsonlStore(systemFiles, context.locations.history);
-  if (!(await store.has(session)))
-    throw new Error(`no saved session ${session}`);
+  const session = await findSession(store, text).catch((error: unknown) => {
+    throw new Error(`${text} ${messageOf(error)}`, { cause: error });
+  });
+  if (session === undefined) throw new Error(`no saved session ${text}`);
   const print = printer(context);
   for await (const item of store.read(session, context.options.after ?? 0))
     await print(item.type === "gap" ? item : { ...item, replay: true });
