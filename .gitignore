@@ -1,0 +1,58 @@
+# Dependencies and local runtime caches
+node_modules/
+.tjs/
+.npm/
+.pnpm-store/
+.yarn/unplugged/
+.yarn/install-state.gz
+.pnp.*
+
+# Build output and test artifacts
+/dist/
+/build/
+/out/
+/coverage/
+.nyc_output/
+.cache/
+.turbo/
+.parcel-cache/
+*.tsbuildinfo
+/ske
+/ske.exe
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.local
+
+# Session data and runtime state
+/data/
+/state/
+/run/
+/logs/
+/captures/
+/recordings/
+*.log
+*.pid
+*.sock
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-journal
+*.sqlite3-journal
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
