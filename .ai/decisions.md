@@ -5,7 +5,7 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 ## 2026-12-19: First-pass scope
 
 1. **Privacy handling is limited to Telnet ECHO.** While the server has ECHO enabled, record and publish that input was sent but omit its body. Record all other commands and all server output in full. Build no other redaction or canary checks, and do not raise further questions about sensitive data in the journal. The repository rules against committing credentials and session captures still apply, and fixtures stay synthetic.
-2. **Prompt events need an explicit signal.** Emit `prompt` only for GA or negotiated EOR. Publish unterminated text promptly as `text`, with no timeout or pattern heuristic in the kernel. Observers may infer prompts. Fixtures cover both signalled and unsignalled prompts.
+2. **Prompts need an explicit signal.** Mark a line as a prompt only for GA or negotiated EOR. Publish unterminated text promptly as the tail (see 12), with no timeout or pattern heuristic in the kernel. Observers may infer prompts. Fixtures cover both signalled and unsignalled prompts.
 3. **Upstream TLS is out of scope.** Support plain TCP only. Do not probe TLS or let it influence runtime or adapter choices.
 4. **Lodo is a toolchain reference only.** Its `package.json` (`../lodo/package.json`) shows how txiki.js types and TypeScript are installed. Do not consult the project for code examples or direction.
 5. **macOS on this machine is the only target.** Pin txiki.js (`tjs`) 26.11.0. Linux comes later.
@@ -15,6 +15,23 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 9. **Prettier and ESLint are the code quality checks.** Add both with the first code in stage 1, as local dev dependencies, alongside the strict type-check. Run all three before handoff.
 10. **The kernel runs as `serve` or `start`.** `serve` stays in the foreground. `start` launches the same command detached with `setsid` and returns once it is ready or has failed. `flock` prevents duplicates. The macOS calls stay in `src/runtime/darwin.ts`. See [stage 1](stage-1-runtime.md#launch-model).
 11. **Optional Telnet protocols come right after the first release.** GMCP, CHARSET, TTYPE, NAWS and MCCP2 stay refused through stage 8. They are the likely next work after it, before any further experiments with live remote servers. See [stage 3](stage-3-telnet.md#options-evaluated-and-left-off) and [stage 9](workplan.md#9-add-optional-protocols).
+12. **History entries are whole lines.** Only the newest server text, the tail, may be partial. The tail is published live, has no sequence number and is not in the history. A newline, a prompt mark or the end of the connection turns it into an entry. Sending a command never divides a line. A line's time is when its first byte arrived after the previous newline or prompt mark, so an unmarked prompt is numbered after its answer but dated before it. See [stage 4](stage-4-session-record.md#lines-and-the-tail).
+13. **An entry is identified by its session ID and sequence number.** Kernel runs get a UUIDv7. The identity is assigned above the storage layer, so every storage format keeps the same one.
+14. **Storage sits behind a format-neutral interface.** Text files come first. SQLite or another format may follow.
+15. **Play continues when recording fails.** Report that recording is degraded, and mark the lost range once it recovers.
+16. **The in-memory history limit is the constant `historyMemoryBytes`,** 4 MiB. Making it configurable comes later.
+17. **Automation acts on whole lines.** A script waits for a finished line before reacting. The only exception is a tail that the script's or observer's own heuristic recognizes as a prompt. The kernel supplies the tail and makes no such guess.
+18. **Clients can watch the partial line and end it.** The kernel will publish an event whenever more of an unfinished line arrives. A client that recognizes an unterminated prompt can ask the kernel to finish and commit that line. Planned for [stage 6](workplan.md#6-deliver-read-only-jsonl) and [stage 7](workplan.md#7-add-controlled-input).
+19. **Input passes through a sequence of filters, as in Atlantis.** Each is a state machine with its own buffer: Telnet, UTF-8, escape sequences, line endings, then lines. UTF-8 is the only encoding, and only complete code points are ever emitted. Partial-line events carry decoded text, so half a character produces none. The escape-sequence filter is planned, not built. See [stage 3](stage-3-telnet.md#filter-chain).
+20. **Never decode external bytes with the runtime's `TextDecoder`.** In txiki.js 26.11.0 one truncated character can corrupt all the non-ASCII text after it. Use `Utf8Filter` in `src/telnet/utf8.ts` for anything from a server, a client or disk. Reconsider only when a pinned runtime passes the comparison in `test/utf8.test.ts`. The [draft bug report](../etc/txiki-textdecoder-bug.md) has the evidence; the user will edit and file it.
+
+## Future concerns
+
+Not to be addressed now.
+
+- When to flush to disk, how much a crash may lose, and flushing early as the in-memory history nears its limit.
+- Limits on disk use, retention and running out of disk space.
+- How the history limit is configured.
 
 ## Toolchain observations, 2026-12-19
 

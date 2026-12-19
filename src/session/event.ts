@@ -1,0 +1,76 @@
+import type { Side } from "../telnet/options.ts";
+import type { CloseCause, WriteOutcome } from "../transport/upstream.ts";
+import type { LineEnding } from "./lines.ts";
+
+export const recordVersion = 1;
+
+/** What happened. The kind also implies who caused it. */
+export type EventBody =
+  /** A connection opened. */
+  | {
+      readonly kind: "connection";
+      readonly state: "open";
+      readonly host: string;
+      readonly port: number;
+    }
+  /** A connection or attempt ended. A failed attempt has no `open` before it. */
+  | {
+      readonly kind: "connection";
+      readonly state: "closed";
+      readonly host: string;
+      readonly port: number;
+      readonly cause: CloseCause;
+    }
+  /** One whole line of server output, or a prompt. It never changes. */
+  | {
+      readonly kind: "line";
+      readonly text: string;
+      readonly ending: LineEnding;
+    }
+  | {
+      readonly kind: "option";
+      readonly side: Side;
+      readonly option: number;
+      readonly enabled: boolean;
+    }
+  /** A command was queued for the server, which may not have received it. */
+  | { readonly kind: "input"; readonly text: string }
+  /** The same, sent while the server had ECHO on, so the text is left out. */
+  | { readonly kind: "input"; readonly omitted: "echo" }
+  /** The input with this sequence number was not fully written. */
+  | {
+      readonly kind: "input-failed";
+      readonly input: number;
+      readonly outcome: Exclude<WriteOutcome, "written">;
+    }
+  /** The kernel dropped or could not interpret something. */
+  | { readonly kind: "diagnostic"; readonly message: string };
+
+/** Every event keeps its `session` and `seq` for good. Together they name it. */
+export interface EventHeader {
+  readonly v: typeof recordVersion;
+  /** Unique to one run of the kernel. */
+  readonly session: string;
+  /** Contiguous from 1 within the session. This alone decides order. */
+  readonly seq: number;
+  /**
+   * UTC wall-clock time, which can jump or run backwards. For a line it is when
+   * the first byte arrived, so a line can be older than the events before it.
+   */
+  readonly time: string;
+  /** Which connection this concerns, counting from 1. */
+  readonly generation: number;
+}
+
+export type SessionEvent = EventHeader & EventBody;
+
+/**
+ * The unfinished line at the end of the server's output. It is not an event and
+ * has no sequence number. Each tail replaces the last, and a `line` event for
+ * the same generation ends it.
+ */
+export interface Tail {
+  readonly session: string;
+  readonly generation: number;
+  readonly text: string;
+}

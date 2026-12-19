@@ -36,10 +36,10 @@ export const dialogue: readonly Step[] = [
 ];
 
 /**
- * The events specified for the session, without the connection events. Adjacent
- * text is merged. Input sent under ECHO has no body.
+ * What the protocol layer reports for the session, before lines are assembled.
+ * Adjacent text is merged. Input sent under ECHO has no body.
  */
-export const expectedEvents: readonly (readonly string[])[] = [
+export const expectedProtocol: readonly (readonly string[])[] = [
   ["text", "Welcome to Fixture.\n"],
   ["option", "remote 25 on"],
   ["text", "Name: "],
@@ -56,4 +56,26 @@ export const expectedEvents: readonly (readonly string[])[] = [
   ["prompt", "eor"],
   ["input", "look"],
   ["text", "North Ro"],
+];
+
+/** The record specified for the session, exactly as many events as this. */
+export const expectedRecord: readonly (readonly string[])[] = [
+  ["connection", "open"],
+  ["line", "newline", "Welcome to Fixture."],
+  ["option", "remote 25 on"],
+  ["input", "tester"],
+  ["option", "remote 1 on"],
+  ["line", "ga", "Name: Password: "],
+  ["input"],
+  ["option", "remote 1 off"],
+  ["line", "newline", ""],
+  ["line", "newline", "Café Square"],
+  ["line", "eor", "> "],
+  ["input", "north"],
+  ["line", "newline", "A crow caws."],
+  ["line", "newline", "\u001b[32mNorth Road\u001b[0m"],
+  ["line", "eor", "> "],
+  ["input", "look"],
+  ["line", "closed", "North Ro"],
+  ["connection", "remote"],
 ];

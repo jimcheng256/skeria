@@ -15,7 +15,7 @@ txiki.js is suitable to continue with. The same ten runtime checks pass from sou
 | `writer.abort()` hangs while a write is blocked. `socket.close()` rejects that write with `ECANCELED` and settles `closed`. | Cancel with `socket.close()` and never wait for `abort()`. |
 | A peer that does not read lets about 800 KB through on loopback TCP, then writes stay pending. Timers keep running. | Keep Skeria's own queue limits. A finished write means the system accepted the bytes, not that the server read them. |
 | The first write after the peer closes can succeed; a later one fails with `EPIPE`. | Report command delivery as uncertain around a disconnect. |
-| A peer that closed with unread data appeared as an ordinary end of stream. | Do not claim to know whether a server closed cleanly or reset the connection. |
+| A peer that closes with unread data can appear as an ordinary end of stream or, as stage 4 found, as a reset error. | Do not rely on telling a clean close from a reset. |
 | `close()` on a connection still being opened rejects `opened` with `ECANCELED`. | Use it for connect timeouts and cancellation. |
 | `console.log` to a full pipe blocks the whole event loop. | The kernel never uses `console` after startup. Logs go to a file. |
 | `tjs.stdout` does not block, but reports writes as done before delivery and loses them on exit. | Use stdout only for the single startup line. |
@@ -23,7 +23,7 @@ txiki.js is suitable to continue with. The same ten runtime checks pass from sou
 | `datasync()` takes a median of about 21 ms, and 38 ms at worst in small samples. | Flush the journal in batches, never once per event. |
 | `Intl.Segmenter` is absent. | No effect on the kernel, as expected. |
 
-Half-close, read cancellation and incremental UTF-8 decoding work as the plan needs.
+Half-close and read cancellation work as the plan needs. `TextDecoder` handles valid UTF-8 split between reads, but a damaged character can corrupt the non-ASCII text after it, so [stage 3](stage-3-telnet.md#filter-chain) does not use it for server text.
 
 ## Launch model
 

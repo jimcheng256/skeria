@@ -42,14 +42,17 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 
 - Specify version, session identity, generation, sequence, time, direction, event kind and payload. Keep command correlation separate from game interpretation.
 - Record outgoing command bodies in full so observers can rebuild state from history. The one exception is input sent while the server has ECHO enabled: record the event without its body. Keep fixtures synthetic.
+- Record server output as whole lines. Publish the unfinished tail live, outside the history.
 - Implement an in-memory journal and read-only replay iterator. Use it to compare recorded events with the baseline fixture.
 
 **Exit** — Sequence order survives interleaved input and output. Replay produces zero socket writes. Input sent under ECHO is recorded without its body.
 
 ## 5. Make history recoverable
 
+- Put storage behind a format-neutral interface that receives already numbered events.
 - Prototype append-only JSONL with a bounded writer, rotation, cursor lookup and recovery of a truncated final record. Distinguish tail damage from interior corruption. Compare SQLite if indexing, atomicity or throughput warrants it.
-- Specify flush cadence, durable cursor, retention and how a restart avoids reusing a previously published identity. Give each kernel run a new session ID, separate from its friendly name, and keep earlier sessions readable.
+- Decode history files with `Utf8Filter`, not the runtime's `TextDecoder` ([decision 20](decisions.md)), so a damaged record cannot corrupt the ones after it.
+- Leave flush strategy, retention and disk-space limits as [future concerns](decisions.md#future-concerns). Specify how a restart avoids reusing a previously published identity. Give each kernel run a new session ID, separate from its friendly name, and keep earlier sessions readable.
 - Inject slow storage, full disk, permission loss and forced termination. Make recording health visible even when the journal cannot accept events. Record known gaps and mark unknown loss explicitly.
 
 **Exit** — Restart reads all confirmed durable events in order. A damaged record never silently disappears. Demonstrate the agreed failure policy and measure recovery time.
@@ -57,7 +60,10 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 ## 6. Deliver read-only JSONL
 
 - Select local transport from stage 1. Restrict access before sharing history. Define version negotiation, request IDs, errors, maximum frame bytes, subscription filters and cursor behavior.
+- Decode client messages with `Utf8Filter`, not the runtime's `TextDecoder` ([decision 20](decisions.md)).
 - Implement status, subscribe, catch-up and unsubscribe. Test fragmented UTF-8, multiple records per read, invalid objects, unknown versions and expired cursors.
+- Before exposing partial lines, add an escape-sequence filter between UTF-8 and line endings, following Atlantis. It holds an unfinished sequence until it is complete, so neither the tail nor an event ends partway through one. Set a length limit, and let a newline or a new escape end a broken sequence so it cannot hide the text after it. Pass styling through. Decide then whether clients receive raw sequences or parsed styles.
+- Publish partial-line events as more of an unfinished line arrives. Give each one the line's text so far, when the line started and a revision that changes with every update. They are live only: they have no sequence number and are not replayed, but a new subscriber receives the current one. A slow client may skip to the latest.
 - Bound per-client memory by bytes. Test concurrent replay and live arrivals, forcing overflow during the handoff. Provide a small command-line tail client.
 
 **Exit** — Suspend one reader while another follows live output. Memory stays within budget. The resumed reader recovers the expected sequence or receives an explicit gap.
@@ -65,10 +71,11 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 ## 7. Add controlled input
 
 - Implement acquire, release, takeover and send. Any client may take over without the holder's cooperation; notify the previous holder. Scope a grant to a client and connection generation. Validate again when dequeuing. Keep kernel negotiation independent of user command ownership.
+- Let a client commit the partial line as a recognized prompt. The request names the generation and revision that the client saw. If more text has arrived or the line has already ended, refuse it, so a late request cannot divide a line. Record a distinct ending for such lines. This needs no command authority, because it sends nothing to the server.
 - Define acknowledgements, duplicate request handling and ambiguous write failures. Reject stale grants and read-only send attempts. Avoid reconnect retries.
 - Build a minimal interactive client. Exercise two contenders, paused writers, explicit takeover, disconnect during write and history replay while a live writer is attached.
 
-**Exit** — The fixture server sees exactly the authorized commands in order during normal operation. Faults yield explicit uncertainty without automatic resends. Replay and revoked clients cannot issue writes through their old grants.
+**Exit** — The fixture server sees exactly the authorized commands in order during normal operation. Faults yield explicit uncertainty without automatic resends. Replay and revoked clients cannot issue writes through their old grants. A recognized prompt is committed once, ahead of its answer, and a request based on an outdated partial line changes nothing.
 
 ## 8. Demonstrate independent clients and package
 
@@ -84,6 +91,7 @@ Likely the next work after the first release, and before any experiments with li
 
 - Start with GMCP. Decide who chooses the packages to request and how clients receive the data. Keep its meaning out of the kernel.
 - Then consider CHARSET, TTYPE, NAWS and MCCP2, one at a time. Decide what terminal type and width to report when clients differ or none is attached.
+- With CHARSET negotiation, add a bytes-to-code-point filter for every other multibyte encoding we choose to support. Each takes the UTF-8 filter's place in the [filter chain](stage-3-telnet.md#filter-chain), keeps its own buffer and emits only complete code points. Accept only encodings that have such a filter, and define what happens to held bytes when the encoding changes mid-stream. Encode outgoing commands to match, including escaping any 0xFF byte as IAC IAC.
 - Define a size policy and local fixture tests for each before enabling it. A compression transition must handle trailing bytes in the same read.
 
 **Exit** — Each enabled option passes the stage 3 split tests and can be refused or turned off without disturbing the session.

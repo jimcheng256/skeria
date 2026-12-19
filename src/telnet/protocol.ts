@@ -1,5 +1,5 @@
+import { NewlineFilter } from "./newlines.ts";
 import { ECHO, END_OF_RECORD, OptionStates, type Side } from "./options.ts";
-import { TextDecoding } from "./text.ts";
 import {
   EOR,
   GA,
@@ -8,6 +8,7 @@ import {
   type TokenHandler,
   type Verb,
 } from "./tokenizer.ts";
+import { Utf8Filter } from "./utf8.ts";
 
 export type PromptSignal = "ga" | "eor";
 
@@ -27,12 +28,17 @@ export interface ProtocolObserver {
 /**
  * The client end of one Telnet connection. Create a new one for each
  * connection, because no state carries over.
+ *
+ * Input passes through filters in a fixed order: Telnet controls, UTF-8, then
+ * line endings. Each keeps its own state and holds back only what it cannot
+ * settle yet, so none of them sees a unit that an earlier one left unfinished.
  */
 export class TelnetProtocol implements TokenHandler {
   readonly #observer: ProtocolObserver;
   readonly #tokenizer = new Tokenizer(this);
   readonly #options = new OptionStates();
-  readonly #decoding = new TextDecoding();
+  readonly #utf8 = new Utf8Filter();
+  readonly #newlines = new NewlineFilter();
   #text = "";
 
   constructor(observer: ProtocolObserver) {
@@ -44,6 +50,11 @@ export class TelnetProtocol implements TokenHandler {
     return this.#options.isEnabled("remote", ECHO);
   }
 
+  /** Whether part of a character has arrived but cannot be published yet. */
+  get insideCharacter(): boolean {
+    return this.#utf8.isHolding;
+  }
+
   receive(bytes: Uint8Array): void {
     this.#tokenizer.push(bytes);
     this.#flush();
@@ -51,13 +62,13 @@ export class TelnetProtocol implements TokenHandler {
 
   /** The server has finished. Report anything still held back. */
   end(): void {
-    this.#text += this.#decoding.end();
+    this.#text += this.#newlines.push(this.#utf8.end()) + this.#newlines.end();
     this.#flush();
     this.#tokenizer.end();
   }
 
   data(bytes: Uint8Array): void {
-    this.#text += this.#decoding.push(bytes);
+    this.#text += this.#newlines.push(this.#utf8.push(bytes));
   }
 
   command(code: number): void {

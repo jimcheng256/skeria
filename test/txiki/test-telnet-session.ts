@@ -2,7 +2,7 @@ import { dialTcp } from "../../src/runtime/tcp.ts";
 import { systemClock } from "../../src/clock.ts";
 import { encodeLine } from "../../src/telnet/protocol.ts";
 import { Upstream } from "../../src/transport/upstream.ts";
-import { dialogue, expectedEvents } from "./dialogue.ts";
+import { dialogue, expectedProtocol } from "./dialogue.ts";
 import { FixtureServer } from "./fixture-server.ts";
 import { equal, runSuite, test, within } from "./suite.ts";
 import { Transcript } from "./transcript.ts";
@@ -52,7 +52,7 @@ test("the synthetic session plays over a real connection", async () => {
   await connection.close();
   await within(ended.promise, "the end");
   transcript.protocol.end();
-  equal(transcript.events, expectedEvents);
+  equal(transcript.events, expectedProtocol);
   equal(transcript.diagnostics, []);
   await server.close();
 });

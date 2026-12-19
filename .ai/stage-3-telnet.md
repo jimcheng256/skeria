@@ -1,6 +1,6 @@
 # Stage 3 Telnet protocol
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Fixture](stage-0-fixture.md)
+Approved · 2026-12-19, with the text filters revised the same day during stage 4 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Fixture](stage-0-fixture.md)
 
 ## What exists
 
@@ -10,10 +10,29 @@ All of it is in `src/telnet/` and uses no runtime-specific API.
 | --- | --- |
 | `tokenizer.ts` | Splits bytes into data, commands, negotiation and subnegotiation |
 | `options.ts` | Tracks each side of each option and decides the answer |
-| `text.ts` | Decodes UTF-8 and line endings incrementally |
-| `protocol.ts` | Joins the three and publishes text, prompt, option, reply and diagnostic calls in stream order. Also encodes outgoing commands |
+| `utf8.ts` | Turns bytes into whole code points |
+| `newlines.ts` | Normalizes line endings |
+| `protocol.ts` | Runs the filters in order and publishes text, prompt, option, reply and diagnostic calls in stream order. Also encodes outgoing commands |
 
 `TelnetProtocol` covers one connection. Create a new one for each generation.
+
+## Filter chain
+
+Server input passes through a fixed sequence of state machines. Each one holds back only what it cannot settle yet, so a unit split between reads is complete before the next filter sees it.
+
+| Order | Filter | Holds back |
+| --- | --- | --- |
+| 1 | Telnet controls, `tokenizer.ts` | An unfinished command or subnegotiation, up to 64 KiB |
+| 2 | UTF-8, `utf8.ts` | An unfinished character, up to three bytes |
+| 3 | Escape sequences, planned for [stage 6](workplan.md#6-deliver-read-only-jsonl) | An unfinished sequence, up to a limit |
+| 4 | Line endings, `newlines.ts` | A final CR |
+| 5 | Lines, `src/session/lines.ts` | The unfinished line, published live as the tail |
+
+Decompression, if added in stage 9, goes ahead of Telnet.
+
+Atlantis has the same structure: compression, Telnet, multibyte, then ANSI, each with its own holdover. Its multibyte filter holds every non-ASCII byte at the end of a read, even a complete character. Skeria decides byte by byte and releases a character with its last byte.
+
+UTF-8 is the only encoding. The filter does not use the runtime's `TextDecoder`, because the one in txiki.js 26.11.0 has a bug. `e2 82 c3 a9` gives two U+FFFD instead of U+FFFD and `é`. In `src/text-coding.c`, the error path resets `bytes_needed` but not `bytes_seen`. When streaming, one character cut short after its second or third byte can therefore corrupt all later non-ASCII text. A model of that code matches the runtime on 65,536 sequences, and matches Node on all of them once the reset is added. On 2026-12-19 the file was the same on `master`, and a search of the issue tracker found no report.
 
 ## Invariants
 
@@ -37,7 +56,8 @@ All of it is in `src/telnet/` and uses no runtime-specific API.
 - 1,500 seeded streams of mostly Telnet control bytes never throw and read the same whole or in pieces.
 - Knit's two Last Outpost login tapes, read in place, decode without replacement characters or diagnostics. The shorter one was cut at every position and the longer at every seventh. Both contain no prompt signal.
 - Fourteen deliberate faults were tried one at a time. Thirteen were caught at once. The other, payload unescaping, led to a new test that catches it.
-- Decoding ran at about 29 MiB/s in one informal run while other checks were running.
+- The UTF-8 filter matches Node's standard decoder for all 1,112,064 code points, bytewise, and for every four-byte combination of 24 boundary values, whole and bytewise.
+- The UTF-8 filter ran at about 2 MiB/s in one informal run while other checks were running. The runtime's native decoder is far faster, but this is ample for MUD text.
 
 ## Options evaluated and left off
 

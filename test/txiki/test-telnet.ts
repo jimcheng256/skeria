@@ -3,7 +3,7 @@ import {
   maximumSubnegotiationBytes,
   Tokenizer,
 } from "../../src/telnet/tokenizer.ts";
-import { dialogue, expectedEvents } from "./dialogue.ts";
+import { dialogue, expectedProtocol } from "./dialogue.ts";
 import { equal, runSuite, test } from "./suite.ts";
 import { Transcript } from "./transcript.ts";
 
@@ -69,7 +69,7 @@ function playDialogue(
       transcript.input(new TextDecoder().decode(command.slice(0, -2)));
   }
   transcript.protocol.end();
-  equal(transcript.events, expectedEvents, "events");
+  equal(transcript.events, expectedProtocol, "events");
   equal(transcript.replies, expectedReplies, "replies");
   equal(transcript.diagnostics, []);
 }

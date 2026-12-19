@@ -31,46 +31,49 @@ The upstream byte stream must equal `K1 C1 K2 C2 K3 C3 C4` exactly.
 
 ## Expected events
 
-Merge adjacent text events before comparing. Text event boundaries depend on socket reads and carry no meaning. Text is shown as JSON strings, with CRLF normalized to `\n` and terminal styling kept. Every event belongs to connection generation 1.
+Revised on 2026-12-19: history entries are whole lines, and the unfinished tail is not an entry. The original list held text fragments. The bytes above are unchanged.
 
-| # | Kind | Payload |
-| --- | --- | --- |
-| 1 | connection | `"open"` |
-| 2 | text | `"Welcome to Fixture.\n"` |
-| 3 | option | `"remote EOR on"` |
-| 4 | text | `"Name: "` |
-| 5 | input | `"tester"` |
-| 6 | text | `"Password: "` |
-| 7 | option | `"remote ECHO on"` |
-| 8 | prompt | `"ga"` |
-| 9 | input | body omitted |
-| 10 | option | `"remote ECHO off"` |
-| 11 | text | `"\nCafé Square\n> "` |
-| 12 | prompt | `"eor"` |
-| 13 | input | `"north"` |
-| 14 | text | `"A crow caws.\n\u001b[32mNorth Road\u001b[0m\n> "` |
-| 15 | prompt | `"eor"` |
-| 16 | input | `"look"` |
-| 17 | text | `"North Ro"` |
-| 18 | connection | `"closed by server"` |
+Compare the events exactly as recorded, with nothing merged. They must be identical wherever reads are split. Every event belongs to connection generation 1, and each number is also the sequence number.
 
-Numbers are positions in this merged list, not sequence numbers.
+| # | Kind | Ending | Payload |
+| --- | --- | --- | --- |
+| 1 | connection | | `"open"` |
+| 2 | line | newline | `"Welcome to Fixture."` |
+| 3 | option | | `"remote EOR on"` |
+| 4 | input | | `"tester"` |
+| 5 | option | | `"remote ECHO on"` |
+| 6 | line | ga | `"Name: Password: "` |
+| 7 | input | | body omitted |
+| 8 | option | | `"remote ECHO off"` |
+| 9 | line | newline | `""` |
+| 10 | line | newline | `"Café Square"` |
+| 11 | line | eor | `"> "` |
+| 12 | input | | `"north"` |
+| 13 | line | newline | `"A crow caws."` |
+| 14 | line | newline | `"\u001b[32mNorth Road\u001b[0m"` |
+| 15 | line | eor | `"> "` |
+| 16 | input | | `"look"` |
+| 17 | line | closed | `"North Ro"` |
+| 18 | connection | | `"closed by server"` |
 
-- **Event 4 has no prompt after it.** `Name: ` carries no signal, so it stays text. It must still be published without waiting for more data.
-- **Event 9 is recorded without its body.** The server still receives C2 in full. The string `synthetic-pass` must not appear in any event or journal record.
-- **Event 14 includes unsolicited text.** The kernel does not say which lines answered `north`.
-- **Refused options produce no transcript event.**
+- **Event 6 joins two prompts.** `Name: ` has no prompt mark and no newline follows it, so it stays the tail after `tester` is sent, and `Password: ` continues the same line. It is published as the tail at once. The line's time is when `Name: ` arrived, which is earlier than events 4 and 5.
+- **Event 7 is recorded without its body.** The server still receives C2 in full. The string `synthetic-pass` must not appear in any event or journal record.
+- **Event 9 is the line break the server sends after the hidden password.** It is kept as an empty line.
+- **Event 13 is unsolicited text.** The kernel does not say which lines answered `north`.
+- **Refused options produce no event.**
 
 ## Replay pass
 
 1. After event 18, subscribe from the beginning. Expect the same 18 events, marked as replayed.
-2. Resume from the sequence of event 8. Expect events 9 to 18.
-3. Resume from the sequence of event 18. Expect nothing.
+2. Resume from event 6. Expect events 7 to 18.
+3. Resume from event 18. Expect nothing.
 4. In all three passes, write zero bytes upstream and open no connection.
 
 ## Separate parser cases
 
 Keep these out of the dialogue so each failure points to one cause. Each must give the same result at every split point.
+
+Text below is what the protocol layer decodes, before lines are assembled.
 
 | Input (hex) | Expected |
 | --- | --- |
@@ -84,4 +87,4 @@ Keep these out of the dialogue so each failure points to one cause. Each must gi
 
 ## Verification
 
-A throwaway script checked the dialogue at every two-way split of the server bytes between client commands, and bytewise. Replies, upstream bytes and merged events matched the tables each time. It also checked the parser cases at every split. This checks that the specification is consistent. It does not test Skeria code or the replay pass.
+Skeria's own tests now check this specification: `test/txiki/test-session.ts` for the record and replay, and `test/txiki/test-telnet.ts` for replies and the parser cases. Both cover every two-way split and bytewise delivery.
