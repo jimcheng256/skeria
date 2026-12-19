@@ -31,7 +31,7 @@ The upstream byte stream must equal `K1 C1 K2 C2 K3 C3 C4` exactly.
 
 ## Expected events
 
-Revised on 2026-12-19: history entries are whole lines, and the unfinished tail is not an entry. The original list held text fragments. The bytes above are unchanged.
+Revised on 2026-12-19: history entries are whole lines, and the unfinished tail is not an entry. The original list held text fragments. The bytes above are unchanged. Event 14 was revised again in stage 6, when escape sequences left the text.
 
 Compare the events exactly as recorded, with nothing merged. They must be identical wherever reads are split. Every event belongs to connection generation 1, and each number is also the sequence number.
 
@@ -50,7 +50,7 @@ Compare the events exactly as recorded, with nothing merged. They must be identi
 | 11 | line | eor | `"> "` |
 | 12 | input | | `"north"` |
 | 13 | line | newline | `"A crow caws."` |
-| 14 | line | newline | `"\u001b[32mNorth Road\u001b[0m"` |
+| 14 | line | newline | `"North Road"`, green |
 | 15 | line | eor | `"> "` |
 | 16 | input | | `"look"` |
 | 17 | line | closed | `"North Ro"` |
@@ -60,6 +60,7 @@ Compare the events exactly as recorded, with nothing merged. They must be identi
 - **Event 7 is recorded without its body.** The server still receives C2 in full. The string `synthetic-pass` must not appear in any event or journal record.
 - **Event 9 is the line break the server sends after the hidden password.** It is kept as an empty line.
 - **Event 13 is unsolicited text.** The kernel does not say which lines answered `north`.
+- **Event 14 holds its styling beside the text.** A span covers characters 0 to 10 in palette color 2. Two `style` controls keep the sequences as sent, at positions 0 and 10.
 - **Refused options produce no event.**
 
 ## Replay pass

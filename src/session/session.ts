@@ -16,6 +16,12 @@ import { LineAssembler } from "./lines.ts";
 
 export const maximumCommandBytes = 4 * 1024;
 
+/**
+ * How much of a read is processed before checking for room. Every byte can be a
+ * line of its own, so even this much can become a megabyte of history.
+ */
+const sliceBytes = 4 * 1024;
+
 export interface SessionOptions {
   /** Must be new for every run of the kernel. */
   readonly id: string;
@@ -30,6 +36,11 @@ export interface SessionOptions {
    * must not call back into the session either.
    */
   readonly tail: (tail: Tail) => void;
+  /**
+   * Asked after some output was recorded. A promise holds the server back until
+   * it settles. It must never depend on the server or the player.
+   */
+  readonly room?: () => Promise<void> | undefined;
 }
 
 export type SendResult =
@@ -45,7 +56,7 @@ export type SendResult =
 interface Conversation {
   readonly protocol: TelnetProtocol;
   readonly lines: LineAssembler;
-  publishedTail: string;
+  tail: Tail | undefined;
 }
 
 /**
@@ -57,6 +68,7 @@ export class Session {
   readonly #upstream: Upstream;
   #conversation: Conversation | undefined;
   #seq = 0;
+  #revision = 0;
   /** When the read being processed arrived. */
   #readAt = 0;
   #host = "";
@@ -73,11 +85,7 @@ export class Session {
         },
         data: (bytes, generation) => {
           this.#readAt = this.#options.now();
-          const conversation = this.#conversation;
-          conversation?.protocol.receive(bytes);
-          if (conversation?.protocol.insideCharacter)
-            conversation.lines.begin();
-          this.#publishTail(generation);
+          return this.#receive(bytes, generation);
         },
       },
     });
@@ -89,6 +97,11 @@ export class Session {
 
   get generation(): number {
     return this.#upstream.generation;
+  }
+
+  /** The unfinished line as last published, if it has not ended. */
+  get tail(): Tail | undefined {
+    return this.#conversation?.tail;
   }
 
   /** Start a new connection. Throws unless the last one has closed. */
@@ -137,6 +150,24 @@ export class Session {
     return { accepted: true, seq, outcome };
   }
 
+  /** Runs without pausing unless there is no room. */
+  #receive(bytes: Uint8Array, generation: number): undefined | Promise<void> {
+    const conversation = this.#conversation;
+    for (let at = 0; at < bytes.length; at += sliceBytes) {
+      // The connection can end during a pause.
+      if (conversation === undefined || conversation !== this.#conversation)
+        return undefined;
+      conversation.protocol.receive(bytes.subarray(at, at + sliceBytes));
+      if (conversation.protocol.isHolding) conversation.lines.begin();
+      this.#publishTail(generation);
+      const pause = this.#options.room?.();
+      if (pause === undefined) continue;
+      const rest = bytes.slice(at + sliceBytes);
+      return pause.then(() => this.#receive(rest, generation));
+    }
+    return undefined;
+  }
+
   #connectionChanged(state: UpstreamState, generation: number): void {
     const [host, port] = [this.#host, this.#port];
     if (state.name === "connected") {
@@ -165,27 +196,41 @@ export class Session {
   #publishTail(generation: number): void {
     const conversation = this.#conversation;
     if (conversation === undefined) return;
-    const text = conversation.lines.tail;
-    if (text === conversation.publishedTail) return;
-    conversation.publishedTail = text;
+    const content = conversation.lines.tail;
     // An empty tail needs no notice: the line that ended it was recorded.
-    if (text !== "")
-      this.#options.tail({ session: this.#options.id, generation, text });
+    const last = conversation.tail;
+    if (
+      content.text === "" ||
+      (content.text === last?.text &&
+        content.controls?.length === last.controls?.length)
+    )
+      return;
+    conversation.tail = {
+      session: this.#options.id,
+      generation,
+      revision: ++this.#revision,
+      time: new Date(conversation.lines.started ?? this.#readAt).toISOString(),
+      ...content,
+    };
+    this.#options.tail(conversation.tail);
   }
 
   #converse(generation: number): Conversation {
     const record = (body: EventBody) => this.#record(generation, body);
     const lines = new LineAssembler(
       () => this.#readAt,
-      ({ text, ending, started }) => {
+      ({ content, ending, started }) => {
         if (this.#conversation !== undefined)
-          this.#conversation.publishedTail = "";
-        this.#record(generation, { kind: "line", text, ending }, started);
+          this.#conversation.tail = undefined;
+        this.#record(generation, { kind: "line", ending, ...content }, started);
       },
     );
     const protocol = new TelnetProtocol({
       text: (text) => {
         lines.push(text);
+      },
+      control: (sequence, isWhole) => {
+        lines.control(sequence, isWhole);
       },
       prompt: (signal) => {
         lines.prompt(signal);
@@ -202,7 +247,7 @@ export class Session {
         void this.#upstream.write(generation, bytes);
       },
     });
-    return { protocol, lines, publishedTail: "" };
+    return { protocol, lines, tail: undefined };
   }
 
   #record(

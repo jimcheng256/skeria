@@ -1,4 +1,6 @@
 import type { PromptSignal } from "../telnet/protocol.ts";
+import { applySequence, plain, type Style } from "./style.ts";
+import { StyledBuffer, type StyledText } from "./styled-text.ts";
 
 /** What finished a line. */
 export type LineEnding =
@@ -11,7 +13,7 @@ export type LineEnding =
   | "limit";
 
 export interface Line {
-  readonly text: string;
+  readonly content: StyledText;
   readonly ending: LineEnding;
   /** When its first byte arrived, in milliseconds since the epoch. */
   readonly started: number;
@@ -19,6 +21,8 @@ export interface Line {
 
 /** In UTF-16 units, the way a string's length is counted. */
 export const maximumLineLength = 64 * 1024;
+/** The same for styles and escape sequences, which are counted apart. */
+export const maximumLineMarkup = 64 * 1024;
 
 /** Where to cut an overlong line without dividing a surrogate pair. */
 function cutPoint(text: string): number {
@@ -28,20 +32,15 @@ function cutPoint(text: string): number {
 }
 
 /**
- * Some servers end lines with LF CR or CR CR LF. Once the LF has divided the
- * lines, a CR at either edge means nothing. One inside a line is kept.
- */
-function trimReturns(text: string): string {
-  return text.replace(/^\r+|\r+$/g, "");
-}
-
-/**
- * Joins decoded text into whole lines, however it was divided on arrival. The
- * text after the last line is the tail, which stays here until the server or the
- * end of the connection finishes it. Nothing the player does divides a line.
+ * Joins decoded text into whole lines, however it was divided on arrival, and
+ * works out their styles. The text after the last line is the tail, which stays
+ * here until the server or the end of the connection finishes it. Nothing the
+ * player does divides a line.
  */
 export class LineAssembler {
-  #tail = "";
+  #tail = new StyledBuffer();
+  /** In force now. It carries over from one line to the next. */
+  #style: Style = plain;
   #started: number | undefined;
   readonly #now: () => number;
   readonly #emit: (line: Line) => void;
@@ -52,9 +51,14 @@ export class LineAssembler {
     this.#emit = emit;
   }
 
-  /** The unfinished line, or an empty string. */
-  get tail(): string {
-    return trimReturns(this.#tail);
+  /** The unfinished line. Its text can be empty. */
+  get tail(): StyledText {
+    return this.#tail.finished();
+  }
+
+  /** When the unfinished line started, if there is one. */
+  get started(): number | undefined {
+    return this.#started;
   }
 
   /** Note that a line has started, although none of its text is decoded yet. */
@@ -74,6 +78,17 @@ export class LineAssembler {
     }
   }
 
+  /** Add an escape sequence. A broken one changes nothing but is kept. */
+  control(sequence: string, isWhole: boolean): void {
+    this.begin();
+    if (isWhole) {
+      const { style, understood } = applySequence(this.#style, sequence);
+      this.#style = style;
+      this.#tail.control(sequence, understood ? "style" : "unknown");
+    } else this.#tail.control(sequence, "broken");
+    if (this.#tail.markup > maximumLineMarkup) this.#finish("limit");
+  }
+
   /**
    * The server sent GA or EOR. With no tail this yields an empty line, because
    * the mark still says that the server is waiting.
@@ -84,18 +99,22 @@ export class LineAssembler {
 
   /** The connection ended. Finish the tail, if there is one. */
   close(): void {
-    if (this.tail !== "") this.#finish("closed");
+    // A lone CR is left over from an LF CR ending and is not a line.
+    const { text, controls = [] } = this.tail;
+    if (text !== "" || controls.some(({ meaning }) => meaning !== "return"))
+      this.#finish("closed");
   }
 
   #extend(text: string): void {
     if (text === "") return;
-    this.#tail += text;
+    this.#tail.append(text, this.#style);
     // A CR left over from an LF CR ending does not start the next line.
-    if (this.tail !== "") this.begin();
+    if (this.#started === undefined && !/^\r+$/.test(this.#tail.text))
+      this.begin();
     while (this.#tail.length > maximumLineLength) {
-      const at = cutPoint(this.#tail);
-      const rest = this.#tail.slice(at);
-      this.#tail = this.#tail.slice(0, at);
+      const cut = this.#tail.take(cutPoint(this.#tail.text));
+      const rest = this.#tail;
+      this.#tail = cut;
       this.#finish("limit");
       this.#tail = rest;
       this.begin();
@@ -103,10 +122,10 @@ export class LineAssembler {
   }
 
   #finish(ending: LineEnding): void {
-    const text = trimReturns(this.#tail);
+    const content = this.#tail.finished();
     const started = this.#started ?? this.#now();
-    this.#tail = "";
+    this.#tail = new StyledBuffer();
     this.#started = undefined;
-    this.#emit({ text, ending, started });
+    this.#emit({ content, ending, started });
   }
 }

@@ -1,0 +1,165 @@
+import { parseArguments } from "../../src/cli/arguments.ts";
+import { Renderer } from "../../src/cli/render.ts";
+import { endpointFor } from "../../src/kernel/endpoint.ts";
+import type { Message } from "../../src/service/messages.ts";
+import type { EventBody } from "../../src/session/event.ts";
+import type { StyledText } from "../../src/session/styled-text.ts";
+import { equal, runSuite, test } from "./suite.ts";
+
+function failure(action: () => unknown): string {
+  try {
+    action();
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return "no error";
+}
+
+const parse = (text: string) => parseArguments(text.split(" "), "/here");
+
+test("options may come anywhere and in either form", () => {
+  equal(parse("tail --after 5 demo --json"), {
+    words: ["tail", "demo"],
+    options: { after: 5, json: true },
+  });
+  equal(parse("--last=0 tail").options, { last: 0 });
+  equal(parse("list --history old").options, { history: "/here/old" });
+  equal(parse("list --history=/old").options, { history: "/old" });
+});
+
+test("mistakes are explained", () => {
+  const mistakes = {
+    "--color": "unknown option --color",
+    "--constructor": "unknown option --constructor",
+    "--json=1": "--json takes no value",
+    "--after": "--after needs a value",
+    "--after=": "--after needs a value",
+    "--after -1": '--after must be a whole number, not "-1"',
+    "--last 1.5": '--last must be a whole number, not "1.5"',
+  };
+  for (const [text, wanted] of Object.entries(mistakes))
+    equal(
+      failure(() => parse(text)),
+      wanted,
+    );
+});
+
+test("names that could reach other files or be too long are refused", () => {
+  const locations = { history: "", config: "", logs: "/l", runtime: "/r" };
+  equal(endpointFor("a-B.1", locations), {
+    socket: "/r/a-B.1.sock",
+    lock: "/r/a-B.1.lock",
+    log: "/l/a-B.1.log",
+  });
+  for (const name of ["", ".a", "a/b", "a b", "é", "x".repeat(33)])
+    equal(
+      failure(() => endpointFor(name, locations)).includes("cannot be a name"),
+      true,
+      name,
+    );
+  const at = (length: number) =>
+    failure(() =>
+      endpointFor("a", {
+        ...locations,
+        runtime: `/${"r".repeat(length - 1 - "/a.sock".length)}`,
+      }),
+    );
+  equal(at(103), "no error");
+  equal(at(104).startsWith("the socket path is 104 bytes"), true);
+});
+
+const header = { v: 1, session: "s", seq: 1, time: "", generation: 1 } as const;
+const event = (body: EventBody): Message => ({
+  type: "event",
+  replay: false,
+  event: { ...header, ...body },
+});
+const line = (content: StyledText) =>
+  event({ kind: "line", ending: "newline", ...content });
+const tail = (text: string): Message => ({
+  type: "tail",
+  tail: { session: "s", generation: 1, revision: 1, time: "", text },
+});
+
+function render(unfinished: boolean, color: boolean, ...messages: Message[]) {
+  const renderer = new Renderer({ unfinished, color });
+  return messages.map((message) => renderer.render(message));
+}
+
+test("an unfinished line grows in place", () => {
+  const messages = [tail("Na"), tail("Name: "), line({ text: "Name: ok" })];
+  equal(render(true, false, ...messages), ["Na", "me: ", "ok\n"]);
+  equal(render(false, false, ...messages), ["", "", "Name: ok\n"]);
+  const input = event({ kind: "input", text: "me" });
+  equal(render(true, false, tail("Name: "), input, tail("Name: H")), [
+    "Name: ",
+    "\n> me\n",
+    "Name: H",
+  ]);
+});
+
+test("a new line is not taken for more of the last one", () => {
+  equal(render(true, false, line({ text: "ab" }), tail("abc")), [
+    "ab\n",
+    "abc",
+  ]);
+});
+
+test("styles are shown only in color, and controls never", () => {
+  const styled = line({
+    text: "a\u0007b\tc\u009bd",
+    spans: [
+      { start: 1, end: 3, style: { bold: true, foreground: 208 } },
+      {
+        start: 5,
+        end: 7,
+        style: { underline: "curly", background: "#ff8700" },
+      },
+    ],
+    controls: [{ at: 0, sequence: "\u001b]0;t\u0007", meaning: "unknown" }],
+  });
+  equal(render(true, false, styled), ["ab\tcd\n"]);
+  equal(render(true, true, styled), [
+    "a\u001b[0;1;38;5;208mb\u001b[0m\tc\u001b[0;4:3;48;2;255;135;0md\u001b[0m\n",
+  ]);
+});
+
+test("a style continues where the shown part ended", () => {
+  const spans = [{ start: 0, end: 4, style: { italic: true } }] as const;
+  equal(render(true, true, tail("ab"), line({ text: "abcde", spans })), [
+    "ab",
+    "\u001b[0;3mcd\u001b[0me\n",
+  ]);
+});
+
+test("notices explain what happened", () => {
+  const recording = (
+    state: "recording" | "degraded",
+    lost: number,
+  ): Message => ({
+    type: "recording",
+    recording: { state, lost, ...(state === "degraded" && { reason: "full" }) },
+  });
+  equal(
+    render(
+      true,
+      true,
+      event({ kind: "input", omitted: "echo" }),
+      { type: "gap", from: 2, to: 5, reason: "damaged" },
+      recording("recording", 0),
+      recording("degraded", 0),
+      recording("recording", 7),
+      { type: "bye" },
+    ),
+    [
+      "> (hidden)\n",
+      "-- events 2 to 5 are missing (damaged)\n",
+      "",
+      "-- history is not being saved: full\n",
+      "-- history is being saved again; 7 events lost\n",
+      "-- the kernel has stopped\n",
+    ],
+  );
+});
+
+await runSuite();

@@ -73,6 +73,7 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 - Implement acquire, release, takeover and send. Any client may take over without the holder's cooperation; notify the previous holder. Scope a grant to a client and connection generation. Validate again when dequeuing. Keep kernel negotiation independent of user command ownership.
 - Let a client commit the partial line as a recognized prompt. The request names the generation and revision that the client saw. If more text has arrived or the line has already ended, refuse it, so a late request cannot divide a line. Record a distinct ending for such lines. This needs no command authority, because it sends nothing to the server.
 - Define acknowledgements, duplicate request handling and ambiguous write failures. Reject stale grants and read-only send attempts. Avoid reconnect retries.
+- Add `connect` and `disconnect` requests, so a session can reconnect without restarting its kernel.
 - Build a minimal interactive client. Exercise two contenders, paused writers, explicit takeover, disconnect during write and history replay while a live writer is attached.
 
 **Exit** — The fixture server sees exactly the authorized commands in order during normal operation. Faults yield explicit uncertainty without automatic resends. Replay and revoked clients cannot issue writes through their old grants. A recognized prompt is committed once, ahead of its answer, and a request based on an outdated partial line changes nothing.

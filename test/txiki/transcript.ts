@@ -16,6 +16,11 @@ export class Transcript implements ProtocolObserver {
     else this.events.push(["text", text]);
   }
 
+  /** Put back where it was. Only the line assembler keeps them apart. */
+  control(sequence: string): void {
+    this.text(sequence);
+  }
+
   prompt(signal: string): void {
     this.events.push(["prompt", signal]);
   }

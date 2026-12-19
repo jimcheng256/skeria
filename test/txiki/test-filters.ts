@@ -1,3 +1,4 @@
+import { EscapeFilter, maximumEscapeLength } from "../../src/telnet/escapes.ts";
 import { NewlineFilter } from "../../src/telnet/newlines.ts";
 import { Utf8Filter } from "../../src/telnet/utf8.ts";
 import { equal, runSuite, test } from "./suite.ts";
@@ -64,6 +65,59 @@ test("only a final CR waits for the next character", () => {
   equal(filter.push("\r"), "");
   equal(filter.end(), "\r");
   equal(filter.end(), "");
+});
+
+/** Text as it is released, with broken sequences marked. */
+function escapes(...pieces: string[]): string[] {
+  const released: string[] = [];
+  const filter = new EscapeFilter({
+    text: (text) => released.push(text),
+    control: (sequence, isWhole) =>
+      released.push(isWhole ? sequence : `broken ${sequence.slice(1)}`),
+  });
+  for (const piece of pieces) filter.push(piece);
+  filter.end();
+  equal(filter.isHolding, false);
+  return released;
+}
+
+test("an escape sequence is released only when whole", () => {
+  for (const sequence of [
+    "\u001b[1;38;5;208m",
+    "\u001b[m",
+    "\u001b(B",
+    "\u001b7",
+    "\u001b]0;a title\u0007",
+    "\u001b]8;;http://example.test\u001b\\",
+    "\u001bPq\u001b\\",
+  ]) {
+    equal(
+      escapes(...Array.from(sequence)),
+      [sequence],
+      "one character at a time",
+    );
+    for (let at = 1; at < sequence.length; at++)
+      equal(escapes(`a${sequence.slice(0, at)}`, `${sequence.slice(at)}b`), [
+        "a",
+        sequence,
+        "b",
+      ]);
+  }
+});
+
+test("a broken escape sequence hides nothing after it", () => {
+  equal(escapes("\u001b[1\nnext"), ["broken [1", "\nnext"]);
+  equal(escapes("\u001b]0;title\r\nnext"), ["broken ]0;title", "\r\nnext"]);
+  equal(escapes("\u001b[1\u001b[2mx"), ["broken [1", "\u001b[2m", "x"]);
+  equal(escapes("\u001b]0;t\u001b[2mx"), ["broken ]0;t", "\u001b[2m", "x"]);
+  equal(escapes("\u001b\u001b[2mx"), ["broken ", "\u001b[2m", "x"]);
+  equal(escapes("\u001bé"), ["broken ", "é"]);
+  equal(escapes("a\u001b"), ["a", "broken "]);
+  equal(escapes("\u001b]0;t\u001b"), ["broken ]0;t", "broken "]);
+  const long = `\u001b]${"x".repeat(maximumEscapeLength)}`;
+  const [broken, rest] = escapes(`${long}\nnext`);
+  equal(broken?.length, maximumEscapeLength - 1 + "broken ".length);
+  equal(rest, "xx\nnext");
 });
 
 await runSuite();

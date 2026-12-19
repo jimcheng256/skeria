@@ -1,0 +1,326 @@
+import type { SessionEvent, Tail } from "../session/event.ts";
+import { LineTooLongError, readPieces, splitLines } from "../split-lines.ts";
+import type { RecordingHealth } from "../storage/recorder.ts";
+import type {
+  HistoryItem,
+  HistoryStore,
+  SessionInfo,
+} from "../storage/store.ts";
+import type { ByteStreams } from "../transport/upstream.ts";
+import {
+  encodeMessage,
+  maximumRequestBytes,
+  parseRequest,
+  RequestError,
+  type Message,
+  type Request,
+  type Status,
+} from "./messages.ts";
+
+/** The running session, as far as clients may read it. */
+export interface ServedSession {
+  readonly info: SessionInfo;
+  readonly store: HistoryStore;
+  readonly latest: number;
+  readonly tail: Tail | undefined;
+  readonly recording: RecordingHealth;
+  /** Settles at the next change to any of these. */
+  readonly changed: Promise<undefined>;
+  replay(after: number): AsyncGenerator<HistoryItem>;
+}
+
+export interface ClientOptions {
+  readonly streams: ByteStreams;
+  /** Drop the connection, releasing blocked reads and writes. */
+  readonly close: () => void;
+  readonly session: ServedSession;
+  readonly status: () => Status;
+}
+
+/** How much is encoded before waiting for the client to take it. */
+const batchLength = 64 * 1024;
+/** How many events are looked at before letting other work run. */
+const batchEvents = 500;
+
+type Subscribe = Extract<Request, { op: "subscribe" }>;
+
+interface Subscription {
+  cancelled: boolean;
+  /** Wakes a subscription that is waiting for something new. */
+  readonly wake: PromiseWithResolvers<undefined>;
+  done: Promise<void>;
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/**
+ * One connected client. A subscription is only a position in the history, and
+ * it moves on when the client has taken what came before. So a slow client
+ * costs one batch of memory, misses nothing, and delays no one else.
+ */
+export class Client {
+  readonly #options: ClientOptions;
+  readonly #writer: WritableStreamDefaultWriter<Uint8Array>;
+  readonly #encoder = new TextEncoder();
+  #written: Promise<void> = Promise.resolve();
+  #subscription: Subscription | undefined;
+  #stopping = false;
+
+  constructor(options: ClientOptions) {
+    this.#options = options;
+    this.#writer = options.streams.writable.getWriter();
+  }
+
+  /** Serve the client until it leaves or `stop` has finished. */
+  async run(): Promise<void> {
+    const { info, latest } = this.#options.session;
+    try {
+      await this.#send({
+        type: "hello",
+        session: info.id,
+        name: info.name,
+        latest,
+      });
+      // Each request is answered before the next one is read.
+      const pieces = readPieces(this.#options.streams.readable);
+      for await (const { bytes } of splitLines(pieces, maximumRequestBytes))
+        await this.#answer(bytes);
+    } catch (error) {
+      if (error instanceof LineTooLongError && !this.#stopping)
+        await this.#send({
+          type: "error",
+          code: "bad-request",
+          message: error.message,
+        });
+      else if (!this.#stopping) throw error;
+    } finally {
+      this.#options.close();
+      await this.#unsubscribe().catch(() => undefined);
+    }
+  }
+
+  /**
+   * Send what is left, say goodbye and disconnect. A client that does not read
+   * can make this wait forever, so the caller needs a deadline.
+   */
+  async stop(): Promise<void> {
+    this.#stopping = true;
+    try {
+      this.#subscription?.wake.resolve(undefined);
+      await this.#subscription?.done;
+      await this.#send({ type: "bye" });
+    } finally {
+      this.#options.close();
+    }
+  }
+
+  /** Disconnect at once, releasing anything that waits. */
+  close(): void {
+    this.#options.close();
+  }
+
+  /** Writes go out one at a time, in the order of the calls. */
+  #write(text: string): Promise<void> {
+    const bytes = this.#encoder.encode(text);
+    this.#written = this.#written.then(() => this.#writer.write(bytes));
+    return this.#written;
+  }
+
+  #send(message: Message): Promise<void> {
+    return this.#write(encodeMessage(message));
+  }
+
+  async #answer(bytes: Uint8Array): Promise<void> {
+    try {
+      await this.#perform(parseRequest(bytes));
+    } catch (error) {
+      if (!(error instanceof RequestError)) throw error;
+      const { code, id, message } = error;
+      await this.#send({
+        type: "error",
+        ...(id !== undefined && { id }),
+        code,
+        message,
+      });
+    }
+  }
+
+  async #perform(request: Request): Promise<void> {
+    const { id, op } = request;
+    switch (op) {
+      case "status":
+        await this.#send({ type: op, id, status: this.#options.status() });
+        break;
+      case "sessions":
+        try {
+          const sessions = await this.#options.session.store.sessions();
+          await this.#send({ type: op, id, sessions });
+        } catch (error) {
+          throw storageError(error, id);
+        }
+        break;
+      case "subscribe":
+        await this.#subscribe(request);
+        break;
+      case "unsubscribe":
+        if (!(await this.#unsubscribe()))
+          throw new RequestError("not-subscribed", "nothing to end", id);
+        await this.#send({ type: "unsubscribed", id });
+        break;
+    }
+  }
+
+  async #subscribe(request: Subscribe): Promise<void> {
+    const { id, session: wanted, after } = request;
+    const { session } = this.#options;
+    if (this.#subscription !== undefined)
+      throw new RequestError(
+        "already-subscribed",
+        "one subscription at a time",
+        id,
+      );
+    const isLive = wanted === undefined || wanted === session.info.id;
+    if (
+      !isLive &&
+      !(await session.store.has(wanted).catch((error: unknown) => {
+        throw storageError(error, id);
+      }))
+    )
+      throw new RequestError("unknown-session", `no session ${wanted}`, id);
+    const through = session.latest;
+    if (isLive && after !== undefined && after > through)
+      throw new RequestError(
+        "bad-position",
+        `"after" is past the newest event, ${through}`,
+        id,
+      );
+    const subscription: Subscription = {
+      cancelled: false,
+      wake: Promise.withResolvers<undefined>(),
+      done: Promise.resolve(),
+    };
+    this.#subscription = subscription;
+    void this.#send({
+      type: "subscribed",
+      id,
+      session: wanted ?? session.info.id,
+      through: isLive ? through : null,
+    }).catch(() => undefined);
+    const work = isLive
+      ? this.#follow(subscription, request, after ?? through, through)
+      : this.#replayStored(subscription, request, wanted);
+    subscription.done = work
+      .catch(async (error: unknown) => {
+        if (subscription.cancelled) return;
+        const { code, message } = storageError(error);
+        await this.#send({ type: "error", id, code, message });
+      })
+      // A failed write means that the client has left, which ends its reads.
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.#subscription === subscription) this.#subscription = undefined;
+      });
+  }
+
+  async #unsubscribe(): Promise<boolean> {
+    const subscription = this.#subscription;
+    if (subscription === undefined) return false;
+    subscription.cancelled = true;
+    subscription.wake.resolve(undefined);
+    await subscription.done;
+    return true;
+  }
+
+  async #follow(
+    subscription: Subscription,
+    { kinds }: Subscribe,
+    after: number,
+    through: number,
+  ): Promise<void> {
+    const { session } = this.#options;
+    const isCancelled = () => subscription.cancelled;
+    const wantsLines = kinds === undefined || kinds.has("line");
+    let next = after;
+    let isLive = false;
+    let revision = 0;
+    let recording: RecordingHealth | undefined;
+    for (;;) {
+      let batch = "";
+      let seen = 0;
+      const goLive = () => {
+        if (isLive || next < through) return;
+        isLive = true;
+        batch += encodeMessage({ type: "live" });
+      };
+      goLive();
+      if (next < session.latest)
+        for await (const item of session.replay(next)) {
+          const replay = !isLive;
+          if (item.type === "gap") batch += encodeMessage(item);
+          else if (kinds === undefined || kinds.has(item.event.kind))
+            batch += encodeMessage({ ...item, replay });
+          next = item.type === "gap" ? item.to : item.event.seq;
+          goLive();
+          if (batch.length < batchLength && ++seen < batchEvents) continue;
+          if (batch === "") await nextTurn();
+          else await this.#write(batch);
+          batch = "";
+          seen = 0;
+          if (isCancelled()) return;
+        }
+      // From here to the write nothing else can run, so what is sent agrees
+      // with the events before it, and no change can slip by unnoticed.
+      const isCurrent = next === session.latest;
+      const { changed, tail } = session;
+      if (isCurrent) {
+        if (tail !== undefined && tail.revision !== revision && wantsLines) {
+          revision = tail.revision;
+          batch += encodeMessage({ type: "tail", tail });
+        }
+        if (session.recording !== recording) {
+          recording = session.recording;
+          batch += encodeMessage({ type: "recording", recording });
+        }
+      }
+      if (batch !== "") await this.#write(batch);
+      if (isCancelled()) return;
+      if (!isCurrent) continue;
+      if (this.#stopping) return;
+      await Promise.race([changed, subscription.wake.promise]);
+      if (isCancelled()) return;
+    }
+  }
+
+  async #replayStored(
+    subscription: Subscription,
+    { kinds, after }: Subscribe,
+    wanted: string,
+  ): Promise<void> {
+    let batch = "";
+    let seen = 0;
+    const isWanted = (event: SessionEvent) =>
+      kinds === undefined || kinds.has(event.kind);
+    for await (const item of this.#options.session.store.read(
+      wanted,
+      after ?? 0,
+    )) {
+      if (item.type === "gap") batch += encodeMessage(item);
+      else if (isWanted(item.event))
+        batch += encodeMessage({ ...item, replay: true });
+      if (batch.length < batchLength && ++seen < batchEvents) continue;
+      if (batch === "") await nextTurn();
+      else await this.#write(batch);
+      batch = "";
+      seen = 0;
+      if (subscription.cancelled || this.#stopping) return;
+    }
+    // The client may subscribe again as soon as it reads this.
+    this.#subscription = undefined;
+    await this.#write(batch + encodeMessage({ type: "end" }));
+  }
+}
+
+function storageError(error: unknown, id?: string): RequestError {
+  const message = error instanceof Error ? error.message : String(error);
+  return new RequestError("storage-failed", message, id);
+}

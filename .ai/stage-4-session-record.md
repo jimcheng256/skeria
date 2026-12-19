@@ -26,7 +26,7 @@ The kind implies the direction, so there is no separate direction field. Control
 
 ## Lines and the tail
 
-Server output enters the history only as whole lines. The text after the last line is the tail. It is published live after each read that changes it, each tail replacing the last. It has no sequence number and is not in the history. A `line` event ends it.
+Server output enters the history only as whole lines. The text after the last line is the tail. It is published live after each read that changes it, each tail replacing the last. It has no sequence number and is not in the history. A `line` event ends it. Since stage 6 it also has a `time`, when the line began, and a `revision`, which rises with every change during a connection.
 
 | Ending | Cause |
 | --- | --- |
@@ -67,7 +67,7 @@ An option change or diagnostic does not end the tail, so it can have a lower num
 - A command is limited to 4 KiB on the wire, line ending included. A refused command leaves no event.
 - A command sent while disconnected is refused, not queued.
 - The memory limit is the constant `historyMemoryBytes`, 4 MiB, estimated from text length. With short events, actual use was about 9 MB.
-- A line carries its own styling codes but not a color still in force from an earlier line. A client that starts partway through the history may miss that color.
+- Since stage 6, a line's text has no escape sequences. Its style and the original sequences are stored beside it, and a color still in force from an earlier line is included. See [stage 6](stage-6-read-only-service.md#escape-sequences-and-style).
 
 ## Evidence
 

@@ -73,7 +73,7 @@ export const expectedRecord: readonly (readonly string[])[] = [
   ["line", "eor", "> "],
   ["input", "north"],
   ["line", "newline", "A crow caws."],
-  ["line", "newline", "\u001b[32mNorth Road\u001b[0m"],
+  ["line", "newline", "North Road"],
   ["line", "eor", "> "],
   ["input", "look"],
   ["line", "closed", "North Ro"],

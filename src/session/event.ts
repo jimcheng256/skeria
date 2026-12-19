@@ -1,6 +1,7 @@
 import type { Side } from "../telnet/options.ts";
 import type { CloseCause, WriteOutcome } from "../transport/upstream.ts";
 import type { LineEnding } from "./lines.ts";
+import type { StyledText } from "./styled-text.ts";
 
 export const recordVersion = 1;
 
@@ -22,11 +23,7 @@ export type EventBody =
       readonly cause: CloseCause;
     }
   /** One whole line of server output, or a prompt. It never changes. */
-  | {
-      readonly kind: "line";
-      readonly text: string;
-      readonly ending: LineEnding;
-    }
+  | ({ readonly kind: "line"; readonly ending: LineEnding } & StyledText)
   | {
       readonly kind: "option";
       readonly side: Side;
@@ -69,8 +66,11 @@ export type SessionEvent = EventHeader & EventBody;
  * has no sequence number. Each tail replaces the last, and a `line` event for
  * the same generation ends it.
  */
-export interface Tail {
+export interface Tail extends StyledText {
   readonly session: string;
   readonly generation: number;
-  readonly text: string;
+  /** Higher for every tail in the session, so it names this exact one. */
+  readonly revision: number;
+  /** When its first byte arrived. The finished line will have the same time. */
+  readonly time: string;
 }

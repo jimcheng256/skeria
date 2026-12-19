@@ -24,7 +24,7 @@ Server input passes through a fixed sequence of state machines. Each one holds b
 | --- | --- | --- |
 | 1 | Telnet controls, `tokenizer.ts` | An unfinished command or subnegotiation, up to 64 KiB |
 | 2 | UTF-8, `utf8.ts` | An unfinished character, up to three bytes |
-| 3 | Escape sequences, planned for [stage 6](workplan.md#6-deliver-read-only-jsonl) | An unfinished sequence, up to a limit |
+| 3 | Escape sequences, added in [stage 6](stage-6-read-only-service.md#escape-sequences-and-style) | An unfinished sequence, up to 4,096 characters |
 | 4 | Line endings, `newlines.ts` | A final CR |
 | 5 | Lines, `src/session/lines.ts` | The unfinished line, published live as the tail |
 

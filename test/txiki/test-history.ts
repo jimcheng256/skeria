@@ -157,6 +157,42 @@ test("a full disk loses nothing if it recovers soon", async () => {
   equal(harness.clock.pending, 0);
 });
 
+test("the server is held back only while saving can catch up", async () => {
+  const harness = new Harness();
+  const isHeld = () => harness.history.room() !== undefined;
+  harness.record(5);
+  equal(isHeld(), false, "half of memory is free");
+  harness.record(1);
+  equal(isHeld(), true);
+  await within(Promise.resolve(harness.history.room()), "room");
+  equal([harness.history.written, isHeld()], [6, false]);
+
+  // Once saving fails, play matters more.
+  harness.files.room = 0;
+  harness.record(6);
+  await within(Promise.resolve(harness.history.room()), "the failure");
+  equal(harness.health, ["degraded: no space left, lost 0"]);
+  harness.record(6);
+  equal(isHeld(), false);
+  harness.files.room = 1e6;
+  harness.clock.advance(retryMilliseconds);
+  await settle();
+  equal(harness.history.written, 18);
+  harness.record(5);
+  equal(isHeld(), false, "lost events are not counted for ever");
+});
+
+test("storage that hangs holds the server back only briefly", async () => {
+  const harness = new Harness();
+  harness.files.before = (operation) =>
+    operation === "write" ? new Promise(() => undefined) : undefined;
+  harness.record(6);
+  const room = Promise.resolve(harness.history.room());
+  await settle();
+  harness.clock.advance(stallMilliseconds);
+  await within(room, "room");
+});
+
 test("a long failure leaves an exact gap", async () => {
   const harness = new Harness();
   harness.record(2);

@@ -2,16 +2,14 @@ import { systemClock } from "../../src/clock.ts";
 import { dialTcp } from "../../src/runtime/tcp.ts";
 import type { SessionEvent } from "../../src/session/event.ts";
 import { newSessionId } from "../../src/session/identity.ts";
+import { originalText } from "../../src/session/styled-text.ts";
 import { MemoryJournal } from "../../src/session/journal.ts";
 import { maximumCommandBytes, Session } from "../../src/session/session.ts";
-import type {
-  ByteStreams,
-  Dial,
-  Dialer,
-} from "../../src/transport/upstream.ts";
+import type { Dialer } from "../../src/transport/upstream.ts";
 import { JsonlStore } from "../../src/storage/jsonl.ts";
 import { dialogue, expectedRecord } from "./dialogue.ts";
 import { FixtureServer, type FixtureConnection } from "./fixture-server.ts";
+import { scriptedDial } from "./scripted-dial.ts";
 import { MemoryFiles } from "./memory-files.ts";
 import { equal, runSuite, test, within } from "./suite.ts";
 
@@ -152,32 +150,6 @@ function readyForInput(harness: Harness, input: number): boolean {
   return JSON.stringify(summarize(harness.events())) === JSON.stringify(before);
 }
 
-/** A connection that delivers exactly the reads it is given. */
-function scriptedDial() {
-  const closed = Promise.withResolvers<undefined>();
-  let incoming: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const streams: ByteStreams = {
-    readable: new ReadableStream({
-      start: (controller) => {
-        incoming = controller;
-      },
-    }),
-    writable: new WritableStream(),
-  };
-  const dial = (): Dial => ({
-    opened: Promise.resolve(streams),
-    closed: closed.promise,
-    close: () => {
-      closed.resolve(undefined);
-    },
-  });
-  return {
-    dial,
-    deliver: (piece: Uint8Array) => incoming?.enqueue(piece),
-    finish: () => incoming?.close(),
-  };
-}
-
 /** Let every read that is already due be processed. */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -293,6 +265,39 @@ test("a command never divides a line, whose time shows it came first", async () 
   await server.close();
 });
 
+test("the tail never ends inside an escape sequence", async () => {
+  const scripted = scriptedDial();
+  const harness = new Harness(scripted.dial);
+  harness.session.connect("fixture", 1);
+  await settle();
+  harness.time = 1_000;
+  for (const piece of ["\u001b[3", "2mNa", "me:\u001b[", "0m \u001b[1\n"]) {
+    scripted.deliver(bytes(piece));
+    await settle();
+  }
+  equal(harness.tails, ["Na", "Name:"]);
+  equal(summarize(harness.events(1)), [["line", "newline", "Name: "]]);
+  const [line] = harness.events(1);
+  equal(
+    line?.kind === "line" && originalText(line),
+    "\u001b[32mName:\u001b[0m \u001b[1",
+  );
+  equal(line?.time, new Date(1_000).toISOString(), "dated by the first byte");
+  equal(harness.session.tail, undefined);
+  scripted.deliver(bytes("> "));
+  await settle();
+  const {
+    session,
+    generation,
+    revision,
+    text: last,
+  } = harness.session.tail ?? {};
+  equal([session, generation, revision, last], ["run-1", 1, 3, "> "]);
+  scripted.finish();
+  await harness.closed();
+  equal(harness.session.tail, undefined);
+});
+
 test("a line is dated by its first byte, even part of a character", async () => {
   const scripted = scriptedDial();
   const harness = new Harness(scripted.dial);
@@ -335,6 +340,16 @@ test("the synthetic session is recorded as specified", async () => {
   await harness.closed();
   const events = harness.events();
   equal(summarize(events), expectedRecord);
+  const styled = events.find(
+    (it) => it.kind === "line" && it.text === "North Road",
+  );
+  equal(styled?.kind === "line" && styled.spans, [
+    { start: 0, end: 10, style: { foreground: 2 } },
+  ]);
+  equal(
+    styled?.kind === "line" && originalText(styled),
+    "\u001b[32mNorth Road\u001b[0m",
+  );
 
   // It reads back from storage as the same events.
   const id = newSessionId(0);

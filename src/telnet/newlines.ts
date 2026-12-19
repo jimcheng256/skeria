@@ -16,7 +16,7 @@ export class NewlineFilter {
     return text.replace(/\r[\n\0]/g, (pair) => (pair === "\r\n" ? "\n" : CR));
   }
 
-  /** The stream ended, so a waiting CR stands alone. */
+  /** Something other than text follows, so a waiting CR stands alone. */
   end(): string {
     const text = this.#heldReturn ? CR : "";
     this.#heldReturn = false;

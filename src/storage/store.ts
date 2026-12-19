@@ -51,6 +51,7 @@ export interface HistoryStore {
   create(session: SessionInfo): HistoryWriter;
   /** Every stored session, oldest first. */
   sessions(): Promise<StoredSession[]>;
+  has(session: string): Promise<boolean>;
   /**
    * Read the events numbered above `after` in order, up to `through` if given.
    * Whatever cannot be returned appears as a gap.

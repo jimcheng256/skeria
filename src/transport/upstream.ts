@@ -45,8 +45,11 @@ export type WriteOutcome = "written" | "discarded" | "uncertain";
 /** Callbacks run synchronously, in the order things happened. */
 export interface UpstreamObserver {
   state(state: UpstreamState, generation: number): void;
-  /** The next read starts only after this returns. */
-  data(bytes: Uint8Array, generation: number): void;
+  /**
+   * The next read starts only when this has finished, so a promise holds the
+   * server back.
+   */
+  data(bytes: Uint8Array, generation: number): undefined | Promise<void>;
 }
 
 export interface UpstreamOptions {
@@ -208,7 +211,10 @@ export class Upstream {
         // close() can end the link during the read.
         if (this.#hasEnded(link)) return;
         if (done) break;
-        this.#observer.data(value, link.generation);
+        const pause = this.#observer.data(value, link.generation);
+        if (pause === undefined) continue;
+        await pause;
+        if (this.#hasEnded(link)) return;
       }
       this.#end(link, {
         kind: this.#state.name === "closing" ? "requested" : "remote",

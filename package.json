@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tjs bundle probe/main.ts dist/probe.js && tjs compile dist/probe.js dist/skeria-probe",
+    "build": "sh scripts/build.sh",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier . --write",

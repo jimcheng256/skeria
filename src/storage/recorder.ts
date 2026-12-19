@@ -28,6 +28,8 @@ export interface RecorderOptions {
   readonly writer: HistoryWriter;
   readonly clock: Clock;
   readonly health: (health: RecordingHealth) => void;
+  /** Some events were written. `bytes` is what they cost in memory. */
+  readonly progress: (bytes: number) => void;
 }
 
 /**
@@ -95,7 +97,7 @@ export class Recorder {
     const { clock, journal, writer } = this.#options;
     try {
       while (this.#written < journal.latest) {
-        const { items, through, lost } = this.#batch();
+        const { items, through, lost, bytes } = this.#batch();
         const cancelStall = clock.schedule(stallMilliseconds, () => {
           this.#degrade("storage is not responding");
         });
@@ -105,6 +107,7 @@ export class Recorder {
           cancelStall();
         }
         this.#written = through;
+        this.#options.progress(bytes);
         if (this.#health.state === "degraded" || lost > 0)
           this.#setHealth({
             state: "recording",
@@ -123,7 +126,7 @@ export class Recorder {
     }
   }
 
-  #batch(): { items: HistoryItem[]; through: number; lost: number } {
+  #batch() {
     const items: HistoryItem[] = [];
     let through = this.#written;
     let lost = 0;
@@ -140,7 +143,7 @@ export class Recorder {
       }
       if (bytes >= batchBytes) break;
     }
-    return { items, through, lost };
+    return { items, through, lost, bytes };
   }
 
   #degrade(reason: string): void {

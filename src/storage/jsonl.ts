@@ -1,3 +1,4 @@
+import { splitLines } from "../split-lines.ts";
 import { recordVersion, type SessionEvent } from "../session/event.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
 import type { Files, OutputFile } from "./files.ts";
@@ -22,7 +23,6 @@ const formatVersion = 1;
 /** A file this large is full, and the next append starts another. */
 export const historyFileBytes = 1024 * 1024;
 
-const LF = 10;
 const sessionName = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const fileName = /^\d{12}\.jsonl$/;
 const nameFor = (first: number) => `${String(first).padStart(12, "0")}.jsonl`;
@@ -76,37 +76,6 @@ function parseLine(bytes: Uint8Array, session: string): Line {
   return isCount(record["seq"])
     ? { type: "event", event: value as SessionEvent }
     : damaged;
-}
-
-/** Split a file into lines. `whole` is false for a last line with no newline. */
-async function* readLines(
-  files: Files,
-  path: string,
-): AsyncGenerator<{ bytes: Uint8Array; whole: boolean }> {
-  let held: Uint8Array[] = [];
-  const join = (last: Uint8Array) => {
-    if (held.length === 0) return last;
-    const parts = [...held, last];
-    const line = new Uint8Array(parts.reduce((sum, it) => sum + it.length, 0));
-    let at = 0;
-    for (const part of parts) {
-      line.set(part, at);
-      at += part.length;
-    }
-    held = [];
-    return line;
-  };
-  for await (const piece of files.read(path)) {
-    let start = 0;
-    for (;;) {
-      const end = piece.indexOf(LF, start);
-      if (end === -1) break;
-      yield { bytes: join(piece.subarray(start, end)), whole: true };
-      start = end + 1;
-    }
-    if (start < piece.length) held.push(piece.slice(start));
-  }
-  if (held.length > 0) yield { bytes: join(new Uint8Array()), whole: false };
 }
 
 class JsonlWriter implements HistoryWriter {
@@ -225,12 +194,16 @@ export class JsonlStore implements HistoryStore {
     return found;
   }
 
+  async has(session: string): Promise<boolean> {
+    if (!sessionName.test(session)) return false;
+    return (await this.#files.list(this.#root)).includes(session);
+  }
+
   async #details(id: string): Promise<Partial<SessionInfo>> {
     const [first] = await this.#fileNames(id);
     if (first === undefined) return {};
-    for await (const { bytes } of readLines(
-      this.#files,
-      `${this.#root}/${id}/${first}`,
+    for await (const { bytes } of splitLines(
+      this.#files.read(`${this.#root}/${id}/${first}`),
     )) {
       const line = parseLine(bytes, id);
       if (line.type !== "header") break;
@@ -277,7 +250,7 @@ export class JsonlStore implements HistoryStore {
     for (const [index, name] of names.entries()) {
       if (index < start) continue;
       const path = `${this.#root}/${session}/${name}`;
-      for await (const { bytes, whole } of readLines(this.#files, path)) {
+      for await (const { bytes, whole } of splitLines(this.#files.read(path))) {
         if (next > through) return;
         if (!whole && index === names.length - 1) {
           if (unreadable > 0) yield* missing(next + unreadable - 1, "damaged");

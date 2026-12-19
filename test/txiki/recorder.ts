@@ -31,6 +31,7 @@ export class Recorder {
           for (const byte of bytes) all.push(byte);
           this.received.set(generation, all);
           this.#notify();
+          return undefined;
         },
       },
       ...options,

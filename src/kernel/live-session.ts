@@ -1,0 +1,141 @@
+import type { Clock } from "../clock.ts";
+import type { Status } from "../service/messages.ts";
+import type { ServedSession } from "../service/client.ts";
+import type { SessionEvent, Tail } from "../session/event.ts";
+import { Session } from "../session/session.ts";
+import { History } from "../storage/history.ts";
+import type { RecordingHealth } from "../storage/recorder.ts";
+import type {
+  HistoryItem,
+  HistoryStore,
+  SessionInfo,
+} from "../storage/store.ts";
+import type { Dialer, UpstreamState } from "../transport/upstream.ts";
+
+export interface LiveSessionOptions {
+  readonly info: SessionInfo;
+  readonly store: HistoryStore;
+  readonly dial: Dialer;
+  readonly clock: Clock;
+  readonly now: () => number;
+  /** For the kernel's own log. It must not call back into the session. */
+  readonly log: (line: string) => void;
+  readonly memoryBytes?: number;
+}
+
+/** The running session and its history, as clients see them. */
+export class LiveSession implements ServedSession {
+  readonly info: SessionInfo;
+  readonly store: HistoryStore;
+  readonly #history: History;
+  readonly #session: Session;
+  readonly #log: (line: string) => void;
+  #changed = Promise.withResolvers<undefined>();
+  #host = "";
+  #port = 0;
+
+  constructor(options: LiveSessionOptions) {
+    const { info, store, dial, clock, now, log, memoryBytes } = options;
+    this.info = info;
+    this.store = store;
+    this.#log = log;
+    this.#history = new History({
+      store,
+      session: info,
+      clock,
+      health: ({ state, reason, lost }) => {
+        log(`history ${state}: ${reason ?? `${lost} events lost so far`}`);
+        this.#notify();
+      },
+      ...(memoryBytes !== undefined && { memoryBytes }),
+    });
+    this.#session = new Session({
+      id: info.id,
+      dial,
+      clock,
+      now,
+      record: (event) => {
+        this.#history.record(event);
+        this.#logConnection(event);
+        this.#notify();
+      },
+      tail: () => {
+        this.#notify();
+      },
+      room: () => this.#history.room(),
+    });
+  }
+
+  get latest(): number {
+    return this.#history.latest;
+  }
+
+  get tail(): Tail | undefined {
+    return this.#session.tail;
+  }
+
+  get recording(): RecordingHealth {
+    return this.#history.health;
+  }
+
+  get connection(): UpstreamState {
+    return this.#session.state;
+  }
+
+  /** Settles at the next event, tail, or change of recording health. */
+  get changed(): Promise<undefined> {
+    return this.#changed.promise;
+  }
+
+  status(): Omit<Status, "clients" | "pid"> {
+    return {
+      session: this.info.id,
+      name: this.info.name,
+      started: this.info.started,
+      host: this.#host,
+      port: this.#port,
+      connection: this.#session.state,
+      generation: this.#session.generation,
+      latest: this.latest,
+      written: this.#history.written,
+      recording: this.recording,
+    };
+  }
+
+  replay(after: number): AsyncGenerator<HistoryItem> {
+    return this.#history.replay(after);
+  }
+
+  connect(host: string, port: number): void {
+    this.#session.connect(host, port);
+    this.#host = host;
+    this.#port = port;
+  }
+
+  /**
+   * End the connection, record that, and write out the history. Returns whether
+   * all of it was written.
+   */
+  async close(): Promise<boolean> {
+    this.#session.disconnect();
+    for (;;) {
+      const { name } = this.#session.state;
+      if (name === "closed" || name === "idle") break;
+      await this.changed;
+    }
+    return this.#history.close();
+  }
+
+  #logConnection(event: SessionEvent): void {
+    if (event.kind !== "connection") return;
+    const { state, host, port } = event;
+    const cause = state === "closed" ? `: ${JSON.stringify(event.cause)}` : "";
+    this.#log(`connection ${state} ${host}:${port}${cause}`);
+  }
+
+  #notify(): void {
+    const { resolve } = this.#changed;
+    this.#changed = Promise.withResolvers<undefined>();
+    resolve(undefined);
+  }
+}

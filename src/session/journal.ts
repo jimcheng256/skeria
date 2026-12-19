@@ -13,6 +13,8 @@ export const historyMemoryBytes = 4 * 1024 * 1024;
 
 /** Rough memory cost of an event beyond its text. */
 const overheadBytes = 256;
+/** The same for one styled range or escape sequence in a line. */
+const markBytes = 200;
 
 export function eventCost(event: SessionEvent): number {
   const text =
@@ -21,7 +23,11 @@ export function eventCost(event: SessionEvent): number {
       : "text" in event
         ? event.text
         : "";
-  return overheadBytes + 2 * text.length;
+  const marks =
+    event.kind === "line"
+      ? (event.spans?.length ?? 0) + (event.controls?.length ?? 0)
+      : 0;
+  return overheadBytes + 2 * text.length + marks * markBytes;
 }
 
 /**

@@ -1,6 +1,10 @@
 import type { Clock } from "../clock.ts";
 import type { SessionEvent } from "../session/event.ts";
-import { MemoryJournal } from "../session/journal.ts";
+import {
+  eventCost,
+  historyMemoryBytes,
+  MemoryJournal,
+} from "../session/journal.ts";
 import { Recorder, type RecordingHealth } from "./recorder.ts";
 import type { HistoryItem, HistoryStore, SessionInfo } from "./store.ts";
 
@@ -18,9 +22,17 @@ export class History {
   readonly #session: string;
   readonly #journal: MemoryJournal;
   readonly #recorder: Recorder;
+  readonly #memoryBytes: number;
+  /** Roughly the memory taken by events that are not written yet. */
+  #unwritten = 0;
+  /** Settles when some are written, or when there is no point in waiting. */
+  #progress = Promise.withResolvers<undefined>();
+  #closing = false;
 
   constructor(options: HistoryOptions) {
-    const { store, session, clock, health, memoryBytes } = options;
+    const { store, session, clock, health } = options;
+    const { memoryBytes = historyMemoryBytes } = options;
+    this.#memoryBytes = memoryBytes;
     this.#store = store;
     this.#session = session.id;
     this.#journal = new MemoryJournal(memoryBytes);
@@ -28,7 +40,15 @@ export class History {
       journal: this.#journal,
       writer: store.create(session),
       clock,
-      health,
+      health: (changed) => {
+        health(changed);
+        this.#notifyProgress();
+      },
+      progress: (bytes) => {
+        const isDone = this.#recorder.written === this.#journal.latest;
+        this.#unwritten = isDone ? 0 : Math.max(0, this.#unwritten - bytes);
+        this.#notifyProgress();
+      },
     });
   }
 
@@ -48,7 +68,35 @@ export class History {
   /** Never waits for storage. */
   record(event: SessionEvent): void {
     this.#journal.append(event);
+    this.#unwritten += eventCost(event);
     this.#recorder.wake();
+  }
+
+  /**
+   * A burst of output can fill memory faster than storage takes it. This gives
+   * a promise to wait for if more output now could push out events that are not
+   * written yet. It never waits for storage that is failing.
+   */
+  room(): Promise<void> | undefined {
+    return this.#isCrowded() ? this.#waitForRoom() : undefined;
+  }
+
+  #isCrowded(): boolean {
+    return (
+      this.#unwritten > this.#memoryBytes / 2 &&
+      this.health.state === "recording" &&
+      !this.#closing
+    );
+  }
+
+  async #waitForRoom(): Promise<void> {
+    while (this.#isCrowded()) await this.#progress.promise;
+  }
+
+  #notifyProgress(): void {
+    const { resolve } = this.#progress;
+    this.#progress = Promise.withResolvers<undefined>();
+    resolve(undefined);
   }
 
   /**
@@ -84,6 +132,8 @@ export class History {
 
   /** Write what remains and stop. Returns whether everything was written. */
   close(): Promise<boolean> {
+    this.#closing = true;
+    this.#notifyProgress();
     return this.#recorder.close();
   }
 }

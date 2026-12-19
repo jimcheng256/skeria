@@ -1,9 +1,7 @@
+import { hasCode } from "./errors.ts";
 import type { Files } from "../storage/files.ts";
 
 const readBytes = 64 * 1024;
-
-const hasCode = (error: unknown, code: string) =>
-  error instanceof Error && "code" in error && error.code === code;
 
 /** Files on disk, readable only by their owner. */
 export const systemFiles: Files = {
