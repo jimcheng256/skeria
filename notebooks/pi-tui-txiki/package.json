@@ -1,0 +1,11 @@
+{
+  "name": "pi-tui-txiki",
+  "version": "0.0.0",
+  "description": "A spike: Pi TUI's scroll area and composer on txiki.js",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@earendil-works/pi-tui": "1.10.0",
+    "unicode-segmenter": "0.17.3"
+  }
+}

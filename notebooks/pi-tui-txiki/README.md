@@ -1,0 +1,10 @@
+# Pi TUI on txiki.js
+
+A spike, not part of Skeria. It asks whether the scroll area and composer of [Pi TUI](https://github.com/earendil-works/pi) can run in txiki.js, and what can stand in for `Intl.Segmenter`, which txiki.js does not have.
+
+It has its own packages and never goes into `ske`. `ske play` stays as it is. See the [workplan](.ai/workplan.md).
+
+```sh
+npm ci --ignore-scripts      # in this folder
+sh scripts/compare.sh        # the same session in Node and txiki.js
+```
