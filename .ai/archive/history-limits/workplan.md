@@ -1,12 +1,21 @@
 # Workplan: limits on saved history and logs
 
-2026-12-19. The user has agreed to the decisions below. Stage 1 is complete, as `98a3122`. Stage 2 is complete. Stage 3 is under way. [Overview](overview.md) · [Architecture](architecture.md) · [Decisions](decisions.md)
+Complete, archived 2026-12-19 · [Overview](../../overview.md) · [Architecture](../../architecture.md) · [Decisions](../../decisions.md)
+
+## Commits
+
+| Stage | Commits |
+| --- | --- |
+| Plan | `dd0101b` |
+| 1. See and remove sessions | `98a3122` |
+| 2. Remove by age or total size | `32f7764` |
+| 3. Logs and a full disk | `4c77d68` |
 
 ## Goal
 
 The user can see how much space saved sessions take and remove them safely. Skeria's files do not grow without a way to limit them, and a full disk never ends a game.
 
-## What was found
+## What was found before the work
 
 - **History grows slowly.** In the 13 sessions saved so far, an event takes about 200 bytes, or about 1 KB when most text is in true color. At an assumed 100 lines a minute, plain text takes about 1.2 MB an hour, so 1 GB holds over 800 hours.
 - **Logs grow very slowly.** A normal session adds about five short lines. Each session name has one log, which is appended to forever.
@@ -55,6 +64,14 @@ Each stage is left uncommitted for review.
 
 **Exit**: the game goes on in every case, the user is told, and the saved history replays with its gaps marked.
 
+**What the real disk showed.** The simulated failures had missed three things, all now fixed:
+
+- Skeria reported `no such file or directory` instead of a full disk, because of how the runtime makes nested folders.
+- `ske stop` did not say that the end of a session was lost. The `bye` message now counts the events, and every command that ends or follows a session shows it.
+- Such a session replayed as if it were complete. `ske replay` now says when the saved history ends before the session did.
+
+With sockets and logs on a full disk, a new session is refused with the reason, because it cannot make its files. One that is running goes on.
+
 ## Left out
 
-Automatic removal, settings in a file and compression, which has a [draft design](history-compression.md) of its own. Tools that export sessions are separate programs. They can already read one with `ske replay SESSION --json`, without knowing the format on disk.
+Automatic removal, settings in a file and compression, which has a [draft design](../../history-compression.md) of its own. Tools that export sessions are separate programs. They can already read one with `ske replay SESSION --json`, without knowing the format on disk.

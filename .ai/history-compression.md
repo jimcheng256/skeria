@@ -1,6 +1,6 @@
 # Compressing saved history
 
-Draft, 2026-12-19. The user prefers this design for later. It is not part of the [current workplan](workplan.md), and nothing here is approved to build.
+Draft, 2026-12-19. The user prefers this design for later. Nothing here is approved to build.
 
 ## Design
 

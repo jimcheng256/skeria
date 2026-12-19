@@ -55,7 +55,6 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 Not to be addressed now.
 
 - Policies set by the user for removing sessions and rotating logs. These need the configuration file.
-- Limits on disk use, removing sessions, log size and a full disk. The [workplan](workplan.md) covers these.
 - How the history limit is configured.
 
 ## Toolchain observations, 2026-12-19
