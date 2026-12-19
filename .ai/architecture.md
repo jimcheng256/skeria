@@ -51,7 +51,6 @@ Separate requests and replies from transcript events. Start clients read-only. A
 
 ## Decisions still open
 
-- Whether self-detachment adds enough value over a supervisor to justify platform-specific code.
 - Which Telnet options and character sets belong in the first compatibility target.
 - Whether to favor transcript completeness over continued play on storage failure. Choose retention and durability limits with measured costs.
 - Whether future remote clients need WSS once remote terminal access has been tried.

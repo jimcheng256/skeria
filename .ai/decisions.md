@@ -13,9 +13,10 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 7. **History survives a kernel restart.** Each kernel run gets a unique session ID, separate from its friendly name. Cursors are scoped to that ID. Clients may read earlier sessions' history read-only.
 8. **Skeria's plans are definitive.** Knit, Loupe, Atlantis and Atelier are precursors from which Skeria intends to diverge. Where their code or plans conflict with Skeria's, follow Skeria's. Use them as evidence, not as requirements.
 9. **Prettier and ESLint are the code quality checks.** Add both with the first code in stage 1, as local dev dependencies, alongside the strict type-check. Run all three before handoff.
+10. **The kernel runs as `serve` or `start`.** `serve` stays in the foreground. `start` launches the same command detached with `setsid` and returns once it is ready or has failed. `flock` prevents duplicates. The macOS calls stay in `src/runtime/darwin.ts`. See [stage 1](stage-1-runtime.md#launch-model).
 
 ## Toolchain observations, 2026-12-19
 
 - Lodo declares `typescript` ^6.0.3 and `@txikijs/types` ^26.4.0 as dev dependencies, and bundles with `tjs bundle src/main.ts dist/bundle.js`. No global `tsc` is needed.
 - The installed `tjs` reports v26.11.0. Check that the types version chosen for Skeria matches this pinned runtime.
-- Lodo's scripts do not include a type-check or a standalone executable build. Stage 1 must establish both.
+- Skeria pins `typescript` 6.0.3, because `typescript-eslint` 8.76.0 does not support TypeScript 7, and `@txikijs/types` 26.11.0, which matches the runtime. See [stage 1](stage-1-runtime.md).

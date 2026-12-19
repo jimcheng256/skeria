@@ -1,0 +1,6 @@
+dist/
+package-lock.json
+# Planning documents and agent instructions keep their own layout.
+.ai/
+AGENTS.md
+README.md

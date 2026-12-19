@@ -1,0 +1,25 @@
+{
+  "name": "skeria",
+  "version": "0.0.0",
+  "description": "A persistent, game-agnostic MUD session kernel",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tjs bundle probe/main.ts dist/probe.js && tjs compile dist/probe.js dist/skeria-probe",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "lint": "eslint .",
+    "format": "prettier . --write",
+    "format:check": "prettier . --check",
+    "test": "node --test 'test/**/*.test.ts'",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@txikijs/types": "26.11.0",
+    "@types/node": "22.20.8",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
+  }
+}
