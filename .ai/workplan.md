@@ -15,6 +15,7 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 ## 1. Prove the runtime and lifecycle
 
 - Build a minimal strict TypeScript to ESM pipeline with TypeScript and `@txikijs/types` as local dev dependencies. Run the same probe from source and as a txiki.js executable on this machine, with Node and development tools removed from the PATH.
+- Add Prettier and ESLint with TypeScript rules as local dev dependencies. Provide scripts for formatting, linting and type-checking, and run them before every handoff.
 - Exercise TCP connect, read, write, cancellation, half-close, signal handling, file append and flush, clock access and local IPC. Measure behavior with a blocked peer. Check which Web Streams features actually work in this build.
 - Compare foreground execution under a supervisor with detached child launch. Test terminal closure, inherited descriptors, log destination, startup acknowledgement, duplicate starts and stale endpoint cleanup. Document unsupported operations and adapter choices.
 

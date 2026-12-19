@@ -11,6 +11,8 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 5. **macOS on this machine is the only target.** Pin txiki.js (`tjs`) 26.11.0. Linux comes later.
 6. **All clients are trusted.** Skeria is single-user and local-only. One client holds command authority at a time, and any client may take it without the holder's cooperation. Notify the previous holder and reject its stale grant. A reconnect also clears the grant.
 7. **History survives a kernel restart.** Each kernel run gets a unique session ID, separate from its friendly name. Cursors are scoped to that ID. Clients may read earlier sessions' history read-only.
+8. **Skeria's plans are definitive.** Knit, Loupe, Atlantis and Atelier are precursors from which Skeria intends to diverge. Where their code or plans conflict with Skeria's, follow Skeria's. Use them as evidence, not as requirements.
+9. **Prettier and ESLint are the code quality checks.** Add both with the first code in stage 1, as local dev dependencies, alongside the strict type-check. Run all three before handoff.
 
 ## Toolchain observations, 2026-12-19
 

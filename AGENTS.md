@@ -8,7 +8,7 @@ These instructions apply throughout this repository.
 - Inspect `git status` before changes; preserve existing user work. Stage explicit files, inspect the staged diff, and report checks run or omitted.
 - Keep AI working documents (plans, notes, research drafts and handoffs) in `/.ai/`.
 - Record decisions and invariants established during agentic coding in `/.ai/`. Mark proposals as drafts. Reserve `/docs/` for documentation intended for human readers.
-- Refer to related projects (knit, Atlantis, loupe and atelier) without modifying them unless asked.
+- Refer to related projects (knit, Atlantis, loupe and atelier) without modifying them unless asked. They are precursors from which Skeria intends to diverge; Skeria's plans are definitive where they conflict.
 - Never commit generated artifacts, dependency caches, credentials, private session data, or unsanitized captures.
 
 ## Implementation

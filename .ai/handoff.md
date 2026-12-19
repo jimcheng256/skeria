@@ -2,7 +2,7 @@
 
 Planning baseline [f7bf14e](https://github.com/jimcheng256/skeria/commit/f7bf14e787b313e9286ff57fd8bc3e6aa279ee47) · 2026-12-19
 
-Read [AGENTS.md](../AGENTS.md), then the [decision record](decisions.md), [overview](overview.md), [architecture](architecture.md) and [workplan](workplan.md). This note preserves the reasoning behind those drafts. At this baseline the repository contains planning material only. No runtime probe, parser, package or test suite has been delivered. Start with stage 0 unless later commits show progress.
+Read [AGENTS.md](../AGENTS.md), then the [decision record](decisions.md), the stage 0 [baseline](stage-0-baseline.md) and [fixture](stage-0-fixture.md), [overview](overview.md), [architecture](architecture.md) and [workplan](workplan.md). This note preserves the reasoning behind those drafts. At this baseline the repository contains planning material only. No runtime probe, parser, package or test suite has been delivered. Start with stage 0 unless later commits show progress.
 
 ## Decisions to carry forward
 
