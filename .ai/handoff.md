@@ -9,7 +9,7 @@ The [first workplan](archive/first-release/workplan.md), stages 0 to 9, is compl
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/first-release/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
 - Run `npm run check` before every handoff. `npm run measure` takes a few minutes and needs a quiet computer.
-- The first workplan is merged into local `main`, which has not been pushed. The old stage branches are still there and can be deleted.
+- The first workplan is merged into `main` and pushed.
 - Connecting to a live game needs the user's approval each time. Scripts for particular games stay outside this repository.
 
 ## Possible next steps
