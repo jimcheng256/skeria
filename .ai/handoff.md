@@ -25,6 +25,7 @@ Smaller items and ideas left over from the first workplan:
 - Window size and wrapping, including clients of different widths
 - A full terminal client, in which output does not interrupt typing. Pi TUI in a separate process was one candidate
 - Richer observers, mappers and script hosts, one at a time
+- A Telnet interface, so that traditional MUD clients can use a session
 - Access from another computer, first by way of a remote terminal session
 - Encodings other than UTF-8 and US-ASCII, each with its own filter
 - The launch code that `probe/` still duplicates from stage 1

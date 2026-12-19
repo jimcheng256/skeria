@@ -42,6 +42,8 @@ These are influences. Where they conflict with Skeria's plans, Skeria's are defi
 
 ## Outside the scope
 
-TLS to the game, privacy handling beyond ECHO, platforms other than macOS, a Telnet server for other clients, automation inside the kernel, window management and a public network endpoint.
+TLS to the game, privacy handling beyond ECHO, platforms other than macOS, automation inside the kernel, window management and a public network endpoint.
+
+A Telnet interface for traditional MUD clients is not planned yet, but may come later.
 
 A multiplexer such as rex or Zellij can arrange the panes, and a remote terminal session can give access from elsewhere. The kernel must never require a particular multiplexer, interface library or private network. Anything specific to one game stays out of this repository.
