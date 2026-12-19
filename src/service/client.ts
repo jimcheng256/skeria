@@ -133,7 +133,9 @@ export class Client {
     try {
       this.#subscription?.wake.resolve(undefined);
       await this.#subscription?.done;
-      await this.#send({ type: "bye" });
+      const { latest, written } = this.#options.status();
+      const unsaved = latest - written;
+      await this.#send({ type: "bye", ...(unsaved > 0 && { unsaved }) });
     } finally {
       this.#options.close();
     }

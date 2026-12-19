@@ -167,7 +167,11 @@ export type Message =
   /** An earlier session has been replayed to its end. */
   | { readonly type: "end" }
   /** The session has ended, and the kernel is stopping. */
-  | { readonly type: "bye" };
+  | {
+      readonly type: "bye";
+      /** How many of the last events could not be saved, if any. */
+      readonly unsaved?: number;
+    };
 
 export const encodeMessage = (message: Message): string =>
   `${JSON.stringify({ v: serviceVersion, ...message })}\n`;

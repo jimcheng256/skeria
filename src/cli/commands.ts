@@ -13,6 +13,7 @@ import {
 } from "../service/messages.ts";
 import { JsonlStore } from "../storage/jsonl.ts";
 import type {
+  HistoryItem,
   HistoryStore,
   SessionClaim,
   StoredSession,
@@ -21,7 +22,7 @@ import { parsePort, UsageError, type Options } from "./arguments.ts";
 import { KernelClient, KernelError } from "./kernel-client.ts";
 import { play as playSession } from "./play.ts";
 import { chooseSessions } from "./prune.ts";
-import { readableKinds, Renderer } from "./render.ts";
+import { describeUnsaved, readableKinds, Renderer } from "./render.ts";
 import { matchingIds, shortId } from "./session-ids.ts";
 import { describeSize } from "./size.ts";
 
@@ -106,23 +107,40 @@ export async function serve(context: Context): Promise<void> {
   }
 }
 
-/** Stop a kernel, and wait until it has saved and said goodbye. */
-async function stopKernel(name: string, client: KernelClient, pid: number) {
+/**
+ * Stop a kernel, and wait until it has saved and said goodbye. Returns what to
+ * tell the user.
+ */
+async function stopKernel(
+  name: string,
+  client: KernelClient,
+  pid: number,
+): Promise<string> {
   tjs.kill(pid, "SIGTERM");
   // The kernel disconnects its clients last, when all is saved.
   const ended = async () => {
-    while ((await client.next()) !== undefined);
+    let unsaved: number | undefined;
+    for (;;) {
+      const message = await client.next();
+      if (message === undefined) return unsaved;
+      if (message.type === "bye") ({ unsaved } = message);
+    }
   };
-  await withDeadline(ended(), stopMilliseconds, `stopping "${name}"`);
+  const unsaved = await withDeadline(
+    ended(),
+    stopMilliseconds,
+    `stopping "${name}"`,
+  );
+  return `stopped "${name}"${describeUnsaved(unsaved)}\n`;
 }
 
 export async function stop(context: Context): Promise<void> {
   const [name = ""] = take(context, "NAME");
   const client = await connect(name, context.locations);
   const { pid } = await statusOf(client);
-  await stopKernel(name, client, pid);
+  const result = await stopKernel(name, client, pid);
   client.close();
-  await context.output.write(`stopped "${name}"\n`);
+  await context.output.write(result);
 }
 
 /** Stop every kernel. Unless forced, stop none if any is in use. */
@@ -145,8 +163,7 @@ export async function shutdown(context: Context): Promise<void> {
       kernels.map(async ({ name, client, status, problem }) => {
         try {
           if (status === undefined) throw new Error(problem);
-          await stopKernel(name, client, status.pid);
-          await output.write(`stopped "${name}"\n`);
+          await output.write(await stopKernel(name, client, status.pid));
           return [];
         } catch (error) {
           return [`  ${name}  ${messageOf(error)}`];
@@ -578,6 +595,19 @@ export async function replay(context: Context): Promise<void> {
   });
   if (session === undefined) throw new Error(`no saved session ${text}`);
   const print = printer(context);
-  for await (const item of store.read(session, context.options.after ?? 0))
+  let last: HistoryItem | undefined;
+  for await (const item of store.read(session, context.options.after ?? 0)) {
     await print(item.type === "gap" ? item : { ...item, replay: true });
+    last = item;
+  }
+  // The last event of a session is that its connection closed. Without it, the
+  // session is still running, or its end was lost to a crash or a full disk.
+  if (
+    last?.type === "event" &&
+    !(last.event.kind === "connection" && last.event.state === "closed") &&
+    !context.options.json
+  )
+    await context.output.write(
+      "-- the saved history ends here, before the session did\n",
+    );
 }

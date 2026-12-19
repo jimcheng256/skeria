@@ -142,7 +142,9 @@ Skeria follows the XDG layout. Only you can read these files.
 
 A variable must hold an absolute path, or it is ignored. Use the same values for every command, or the commands will not find each other.
 
-Nothing is ever deleted automatically. To delete a saved session, use `ske remove` with its ID from `ske list --all`. It refuses while the session is being recorded. To delete many, see what `ske prune` would choose, then add `--delete`:
+A log over 1 MB is renamed to `NAME.log.old` at the next start, replacing the one before. Logs are only for finding problems with Skeria and hold none of your play.
+
+Saved sessions are never deleted automatically. To delete a saved session, use `ske remove` with its ID from `ske list --all`. It refuses while the session is being recorded. To delete many, see what `ske prune` would choose, then add `--delete`:
 
 ```sh
 ske prune --older-than 90d              # those that started more than 90 days ago
@@ -161,6 +163,7 @@ txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 - **`it is being recorded or removed`**: the session is still running, so stop it first. Otherwise, another `ske remove` is deleting it.
 - **`another client has control`**: leave the other client, or add `--take`.
 - **`that command may not have been sent`**: the connection ended while it was being sent. Skeria never sends a command twice, so look at the game before you repeat it.
-- **`history is not being saved`**: the disk is full or cannot be written. The session goes on and tries again every 5 seconds. Events are lost only if they no longer fit in memory, about 4 MB, before saving works again, or if the session ends first.
+- **`history is not being saved`**: the disk is full or cannot be written. The session goes on and tries again every 5 seconds. Events are lost only if they no longer fit in memory, about 4 MB, before saving works again, or if the session ends first. `ske stop` says how many were lost at the end.
+- **`the saved history ends here, before the session did`**: the session is still running, or its end was lost because Skeria crashed or the disk was full.
 
 A command exits with 0 if it worked, 1 if it failed and 64 if it was typed wrongly.

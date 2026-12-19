@@ -88,6 +88,7 @@ Input from the game passes through a fixed sequence of state machines. Each has 
 - **Control is a numbered grant.** One client has it at a time, and any client may take it. Numbers are never reused, so a client that was suspended during a takeover cannot send with its old one. A takeover discards what the last holder had queued.
 - **Nothing is ever sent twice.** The outcome of a command is written, discarded or uncertain. A client that lost the answer looks for its request ID in the history.
 - **A session in storage is whole or gone.** Whoever records or removes it holds a lock in its folder. Removal renames the folder before deleting it, and the next removal finishes one that was interrupted.
+- **A complete session ends with the event that its connection closed.** If that is missing from storage, the end was lost or the session is still running. `bye` counts the events at the end that could not be saved.
 - **Replay cannot send,** because the history has no path to the connection. A client must itself avoid acting on replayed events.
 
 ## Rules learned from the runtime
@@ -115,7 +116,7 @@ These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks th
 
 ## Known limits
 
-- Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
+- Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. A log is set aside when a kernel starts and finds it over 1 MB, so one long session can still exceed that. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
 - Output that arrives while a player types in `ske play` appears in the middle of the line.
 - A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.

@@ -68,17 +68,17 @@ A client can have one subscription at a time.
 
 ## Messages
 
-| `type`      | Meaning                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------- |
-| `hello`     | Sent first, with the `session` ID, its `name` and the number of its `latest` event                  |
-| `event`     | One `event`. `replay` is true if it happened before you subscribed                                  |
-| `gap`       | Events `from` to `to` cannot be returned. `reason` is `not-recorded`, `damaged` or `truncated`      |
-| `live`      | The replay is complete. What follows is new                                                         |
-| `tail`      | The unfinished line at the end of the output. Replaces the last one                                 |
-| `recording` | Whether history is being saved: `state` is `recording` or `degraded`, and `lost` counts lost events |
-| `end`       | An earlier session has been sent to its end. You can subscribe again                                |
-| `error`     | A request failed, with a `code` and a `message`                                                     |
-| `bye`       | The session has ended, because its connection did or someone stopped it                             |
+| `type`      | Meaning                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | Sent first, with the `session` ID, its `name` and the number of its `latest` event                                                    |
+| `event`     | One `event`. `replay` is true if it happened before you subscribed                                                                    |
+| `gap`       | Events `from` to `to` cannot be returned. `reason` is `not-recorded`, `damaged` or `truncated`                                        |
+| `live`      | The replay is complete. What follows is new                                                                                           |
+| `tail`      | The unfinished line at the end of the output. Replaces the last one                                                                   |
+| `recording` | Whether history is being saved: `state` is `recording` or `degraded`, and `lost` counts lost events                                   |
+| `end`       | An earlier session has been sent to its end. You can subscribe again                                                                  |
+| `error`     | A request failed, with a `code` and a `message`                                                                                       |
+| `bye`       | The session has ended, because its connection did or someone stopped it. If the last events could not be saved, `unsaved` counts them |
 
 ```jsonl
 {"v":1,"type":"subscribed","id":"1","session":"01a28d88-…","through":2}
@@ -131,6 +131,7 @@ Every message that arrives becomes an event, whether or not anyone asked for it.
 
 - Save the `session` and `seq` of the last event you handled. After a restart, subscribe with that `seq` as `after`. If `hello` shows another session, that one has ended, so read the rest of it with `session`.
 - Read at your own pace. A slow or suspended client misses nothing and delays nobody.
+- A complete session ends with a `connection` event whose `state` is `closed`. A saved one without it is still running, or its end was lost to a crash or a full disk.
 - While catching up, do not act on events with `replay` true, or you will react to the past.
 - Act on whole lines. Use a `tail` only to recognize a prompt that the game does not mark.
 - Give every `send` a new `id` that no other client would use. If you lose the connection before the answer, do not send again. Read the events after your last `seq` and look for an `input` with your `request`. If it is there, the command was accepted.

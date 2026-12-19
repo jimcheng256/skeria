@@ -76,6 +76,12 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
   }
 }
 
+/** What to add when the end of a session was lost, as on a full disk. */
+export const describeUnsaved = (unsaved = 0): string =>
+  unsaved === 0
+    ? ""
+    : `, but its last ${unsaved === 1 ? "event" : `${unsaved} events`} could not be saved`;
+
 /** Turns what the kernel sends into text for people. */
 export class Renderer {
   readonly #options: RenderOptions;
@@ -109,7 +115,9 @@ export class Renderer {
       case "recording":
         return this.#recording(message.recording);
       case "bye":
-        return this.notice("-- the session has ended");
+        return this.notice(
+          `-- the session has ended${describeUnsaved(message.unsaved)}`,
+        );
       default:
         return "";
     }

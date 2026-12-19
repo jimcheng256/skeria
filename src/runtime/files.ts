@@ -4,11 +4,32 @@ import type { Files } from "../storage/files.ts";
 
 const readBytes = 64 * 1024;
 
+/**
+ * Make a directory, and its parents if they are missing. The runtime can do
+ * this itself, but when the disk is full it reports only that the parent does
+ * not exist.
+ */
+async function ensureDirectory(path: string): Promise<void> {
+  const make = async () => {
+    try {
+      await tjs.makeDir(path, { mode: 0o700 });
+    } catch (error) {
+      if (!hasCode(error, "EEXIST")) throw error;
+    }
+  };
+  try {
+    await make();
+  } catch (error) {
+    const parent = path.slice(0, path.lastIndexOf("/"));
+    if (parent === "" || !hasCode(error, "ENOENT")) throw error;
+    await ensureDirectory(parent);
+    await make();
+  }
+}
+
 /** Files on disk, readable only by their owner. */
 export const systemFiles: Files = {
-  async ensureDirectory(path) {
-    await tjs.makeDir(path, { mode: 0o700, recursive: true });
-  },
+  ensureDirectory,
 
   async createDirectory(path) {
     await tjs.makeDir(path, { mode: 0o700 });

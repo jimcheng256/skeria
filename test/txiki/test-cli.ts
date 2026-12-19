@@ -71,6 +71,19 @@ test("sizes are rounded to a number that is easy to read", () => {
     equal(describeSize(Number(bytes)), wanted);
 });
 
+test("the end of a session says what could not be saved", () => {
+  const render = (unsaved?: number) =>
+    new Renderer({ unfinished: false, color: false }).render({
+      type: "bye",
+      ...(unsaved !== undefined && { unsaved }),
+    });
+  equal(render(), "-- the session has ended\n");
+  const wanted = (events: string) =>
+    `-- the session has ended, but its last ${events} could not be saved\n`;
+  equal(render(1), wanted("event"));
+  equal(render(2), wanted("2 events"));
+});
+
 test("ages and sizes need a unit", () => {
   const ages = { "12h": 43_200_000, "90d": 7_776_000_000, "1.5W": 907_200_000 };
   for (const [text, wanted] of Object.entries({ ...ages, "0d": 0 }))
