@@ -1,6 +1,7 @@
 import { systemClock } from "../../src/clock.ts";
 import { dialTcp } from "../../src/runtime/tcp.ts";
 import type { SessionEvent } from "../../src/session/event.ts";
+import { newSessionId } from "../../src/session/identity.ts";
 import { MemoryJournal } from "../../src/session/journal.ts";
 import { maximumCommandBytes, Session } from "../../src/session/session.ts";
 import type {
@@ -8,8 +9,10 @@ import type {
   Dial,
   Dialer,
 } from "../../src/transport/upstream.ts";
+import { JsonlStore } from "../../src/storage/jsonl.ts";
 import { dialogue, expectedRecord } from "./dialogue.ts";
 import { FixtureServer, type FixtureConnection } from "./fixture-server.ts";
+import { MemoryFiles } from "./memory-files.ts";
 import { equal, runSuite, test, within } from "./suite.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -332,6 +335,20 @@ test("the synthetic session is recorded as specified", async () => {
   await harness.closed();
   const events = harness.events();
   equal(summarize(events), expectedRecord);
+
+  // It reads back from storage as the same events.
+  const id = newSessionId(0);
+  const store = new JsonlStore(new MemoryFiles(), "/history");
+  const own = events.map((event) => ({ ...event, session: id }));
+  await store
+    .create({ id, name: "fixture", started: "" })
+    .append(own.map((event) => ({ type: "event", event })));
+  const stored: unknown[] = [];
+  for await (const item of store.read(id, 0)) stored.push(item);
+  equal(
+    stored,
+    own.map((event) => ({ type: "event", event })),
+  );
   equal(
     events.map(({ seq }) => seq),
     events.map((_, index) => index + 1),

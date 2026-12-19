@@ -14,7 +14,7 @@ export const historyMemoryBytes = 4 * 1024 * 1024;
 /** Rough memory cost of an event beyond its text. */
 const overheadBytes = 256;
 
-function cost(event: SessionEvent): number {
+export function eventCost(event: SessionEvent): number {
   const text =
     event.kind === "diagnostic"
       ? event.message
@@ -51,18 +51,24 @@ export class MemoryJournal {
     return this.#latest - (this.#events.length - this.#head) + 1;
   }
 
+  /** The event with this number, if it is still kept. */
+  get(seq: number): SessionEvent | undefined {
+    // The slots of dropped events are empty.
+    return this.#events[this.#head + seq - this.earliest];
+  }
+
   append(event: SessionEvent): void {
     if (event.seq !== this.#latest + 1)
       throw new Error(`expected event ${this.#latest + 1}, got ${event.seq}`);
     this.#events.push(event);
     this.#latest = event.seq;
-    this.#bytes += cost(event);
+    this.#bytes += eventCost(event);
     while (
       this.#bytes > this.#maximumBytes &&
       this.#head < this.#events.length - 1
     ) {
       const oldest = this.#events[this.#head];
-      if (oldest !== undefined) this.#bytes -= cost(oldest);
+      if (oldest !== undefined) this.#bytes -= eventCost(oldest);
       this.#events[this.#head] = undefined;
       this.#head++;
     }
@@ -94,7 +100,7 @@ export class MemoryJournal {
         next = to + 1;
         continue;
       }
-      const event = this.#events[this.#head + next - this.earliest];
+      const event = this.get(next);
       if (event === undefined) throw new Error(`event ${next} is missing`);
       yield { type: "event", event };
       next++;

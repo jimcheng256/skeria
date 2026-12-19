@@ -58,7 +58,7 @@ An option change or diagnostic does not end the tail, so it can have a lower num
 4. **Nothing crosses a connection.** Protocol state starts fresh, and the tail is recorded before `closed`.
 5. **Replay cannot send.** The journal has no reference to the session or connection.
 6. **A replay stops at the newest event when it began.** Events dropped before they are reached appear as an explicit gap.
-7. **An entry never changes, and its session ID and sequence number name it for good.** Numbers are not reused after entries are dropped. The kernel does not create session IDs yet.
+7. **An entry never changes, and its session ID and sequence number name it for good.** Numbers are not reused after entries are dropped. `newSessionId` in `src/session/identity.ts` creates the session ID.
 8. **Input under ECHO is recorded without its text.** The server still receives it.
 
 ## Choices worth knowing

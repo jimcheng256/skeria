@@ -1,0 +1,58 @@
+import type { Files } from "../storage/files.ts";
+
+const readBytes = 64 * 1024;
+
+const hasCode = (error: unknown, code: string) =>
+  error instanceof Error && "code" in error && error.code === code;
+
+/** Files on disk, readable only by their owner. */
+export const systemFiles: Files = {
+  async ensureDirectory(path) {
+    await tjs.makeDir(path, { mode: 0o700, recursive: true });
+  },
+
+  async createDirectory(path) {
+    await tjs.makeDir(path, { mode: 0o700 });
+  },
+
+  async createFile(path) {
+    const file = await tjs.open(path, "wx", 0o600);
+    return {
+      async write(bytes, offset) {
+        let written = 0;
+        while (written < bytes.length)
+          written += await file.write(
+            bytes.subarray(written),
+            offset + written,
+          );
+      },
+      truncate: (size) => file.truncate(size),
+      close: () => file.close(),
+    };
+  },
+
+  async list(path) {
+    const names: string[] = [];
+    try {
+      for await (const { name } of await tjs.readDir(path)) names.push(name);
+    } catch (error) {
+      if (!hasCode(error, "ENOENT")) throw error;
+    }
+    return names;
+  },
+
+  async *read(path) {
+    const file = await tjs.open(path, "r");
+    try {
+      const buffer = new Uint8Array(readBytes);
+      for (let offset = 0; ;) {
+        const count = await file.read(buffer, offset);
+        if (count === null || count === 0) return;
+        offset += count;
+        yield buffer.subarray(0, count);
+      }
+    } finally {
+      await file.close();
+    }
+  },
+};

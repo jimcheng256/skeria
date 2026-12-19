@@ -57,7 +57,7 @@ UTF-8 is the only encoding. The filter does not use the runtime's `TextDecoder`,
 - Knit's two Last Outpost login tapes, read in place, decode without replacement characters or diagnostics. The shorter one was cut at every position and the longer at every seventh. Both contain no prompt signal.
 - Fourteen deliberate faults were tried one at a time. Thirteen were caught at once. The other, payload unescaping, led to a new test that catches it.
 - The UTF-8 filter matches Node's standard decoder for all 1,112,064 code points, bytewise, and for every four-byte combination of 24 boundary values, whole and bytewise.
-- The UTF-8 filter ran at about 2 MiB/s in one informal run while other checks were running. The runtime's native decoder is far faster, but this is ample for MUD text.
+- The UTF-8 filter was rewritten in stage 5 to copy runs of ASCII at once. It ran at about 4 MiB/s on text dense with accents and emoji, and faster on plain text.
 
 ## Options evaluated and left off
 

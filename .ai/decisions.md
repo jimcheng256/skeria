@@ -24,6 +24,7 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 18. **Clients can watch the partial line and end it.** The kernel will publish an event whenever more of an unfinished line arrives. A client that recognizes an unterminated prompt can ask the kernel to finish and commit that line. Planned for [stage 6](workplan.md#6-deliver-read-only-jsonl) and [stage 7](workplan.md#7-add-controlled-input).
 19. **Input passes through a sequence of filters, as in Atlantis.** Each is a state machine with its own buffer: Telnet, UTF-8, escape sequences, line endings, then lines. UTF-8 is the only encoding, and only complete code points are ever emitted. Partial-line events carry decoded text, so half a character produces none. The escape-sequence filter is planned, not built. See [stage 3](stage-3-telnet.md#filter-chain).
 20. **Never decode external bytes with the runtime's `TextDecoder`.** In txiki.js 26.11.0 one truncated character can corrupt all the non-ASCII text after it. Use `Utf8Filter` in `src/telnet/utf8.ts` for anything from a server, a client or disk. Reconsider only when a pinned runtime passes the comparison in `test/utf8.test.ts`. The [draft bug report](../etc/txiki-textdecoder-bug.md) has the evidence; the user will edit and file it.
+21. **Files follow the XDG Base Directory layout, on macOS too.** History is data, because it cannot be recreated: `$XDG_DATA_HOME/skeria/history`, by default `~/.local/share/skeria/history`. Logs go in `$XDG_STATE_HOME/skeria/log`. Sockets and locks go in `$XDG_RUNTIME_DIR/skeria`, or in `$XDG_STATE_HOME/skeria/run` when that is not set. Settings go in `$XDG_CONFIG_HOME/skeria`. See `src/runtime/locations.ts`.
 
 ## Future concerns
 
@@ -31,6 +32,7 @@ Not to be addressed now.
 
 - When to flush to disk, how much a crash may lose, and flushing early as the in-memory history nears its limit.
 - Limits on disk use, retention and running out of disk space.
+- Rotation of the kernel's own logs.
 - How the history limit is configured.
 
 ## Toolchain observations, 2026-12-19
