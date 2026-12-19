@@ -32,6 +32,15 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 26. **The project is Skeria and its program is `ske`.** Files, folders and XDG locations keep the project's name.
 27. **A session ends when its connection does.** The kernel saves the history, tells its clients and stops. There is no reconnecting within a session. `ske list` shows only current sessions; saved ones need `--all`.
 
+### Optional protocols
+
+28. **Skeria asks for GMCP when it connects,** and also accepts it whenever the server offers it. Once on, the kernel sends `Core.Hello` with its name and version. Accept every message, including packages nobody requested, and pass each on as its own event. Sending GMCP requires control. Choosing packages comes later.
+29. **Terminal type (with MTTS) and CHARSET work as in Atlantis,** except that the client names itself Skeria.
+30. **The window size is Knit's fixed 100 × 24.** It can be set in code before connecting, for later configuration, but has no command-line option. Wrapping is to be revisited after this first pass.
+31. **MCCP2 stays refused.** This replaces its place in decision 11.
+32. **Stage 9 is reviewed as a plan before any code is written.** See the [plan](stage-9-optional-protocols.md).
+33. **Each Telnet option has its own TypeScript file.** Shared negotiation code knows no option by name, so options can be added and maintained separately.
+
 ## Future concerns
 
 Not to be addressed now.

@@ -90,10 +90,13 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 
 Likely the next work after the first release, and before any experiments with live remote servers.
 
-- Start with GMCP. Decide who chooses the packages to request and how clients receive the data. Keep its meaning out of the kernel.
-- Then consider CHARSET, TTYPE, NAWS and MCCP2, one at a time. Decide what terminal type and width to report when clients differ or none is attached.
+The [approved plan](stage-9-optional-protocols.md) has the details.
+
+- 9a: accept TTYPE with MTTS, CHARSET and NAWS. Describe Skeria from one set of defaults that code can replace before connecting.
+- 9b: ask for GMCP on connecting, and send `Core.Hello` once it is on. Record every message as an event. Let the client in control send messages. Keep their meaning out of the kernel.
+- Keep MCCP2 refused.
 - With CHARSET negotiation, add a bytes-to-code-point filter for every other multibyte encoding we choose to support. Each takes the UTF-8 filter's place in the [filter chain](stage-3-telnet.md#filter-chain), keeps its own buffer and emits only complete code points. Accept only encodings that have such a filter, and define what happens to held bytes when the encoding changes mid-stream. Encode outgoing commands to match, including escaping any 0xFF byte as IAC IAC.
-- Define a size policy and local fixture tests for each before enabling it. A compression transition must handle trailing bytes in the same read.
+- Define a size policy and local fixture tests for each before enabling it.
 
 **Exit** — Each enabled option passes the stage 3 split tests and can be refused or turned off without disturbing the session.
 
