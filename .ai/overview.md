@@ -1,6 +1,6 @@
 # Skeria project overview
 
-Draft for review · [Architecture](architecture.md) · [Implementation plan](workplan.md)
+Draft for review · [Architecture](architecture.md) · [Implementation plan](workplan.md) · [Decisions](decisions.md)
 
 Skeria keeps a MUD session alive while the programs using it come and go. A player can close a terminal, restart a mapper under a debugger, and attach again without logging back into the game. Persistence here means independence from clients. A daemon crash or network failure can still end the upstream connection.
 
@@ -22,4 +22,4 @@ These are design influences. Compatibility with their code or wire formats is ou
 
 Demonstrate a packaged txiki.js process, one upstream Telnet connection, a replayable transcript, and two local JSONL clients. One client sends commands and the other can disconnect and catch up. Prove this against a scripted local server with no real credentials.
 
-A full downstream Telnet server, embedded automation, a window manager and a public network endpoint are outside this milestone. A multiplexer such as rex or Zellij can arrange the panes. Remote access can initially reuse a remote terminal session. A particular multiplexer, UI library or private network should never be required by the kernel.
+Upstream TLS, privacy filtering beyond ECHO, platforms other than macOS, a full downstream Telnet server, embedded automation, a window manager and a public network endpoint are outside this milestone. A multiplexer such as rex or Zellij can arrange the panes. Remote access can initially reuse a remote terminal session. A particular multiplexer, UI library or private network should never be required by the kernel.

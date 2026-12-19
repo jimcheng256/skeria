@@ -13,11 +13,14 @@ These instructions apply throughout this repository.
 
 ## Implementation
 
-- Target txiki.js first. Use strict TypeScript, ESM, Web-standard APIs and `Uint8Array`; isolate runtime-specific code. Node.js may be used for tooling and tests.
+- Target txiki.js 26.11.0 on macOS, on this machine only; Linux comes later. Use strict TypeScript, ESM, Web-standard APIs and `Uint8Array`; isolate runtime-specific code. Node.js may be used for tooling and tests.
 - Keep the kernel focused on transport, protocol processing, journal, IPC and command authority. Keep UI, game-specific interpretation, mapping and scripting out of process.
-- Preserve ordering, bounded queues, cancellation, backpressure, privacy and explicit control transfer. Replay must never send upstream commands.
+- Preserve ordering, bounded queues, cancellation, backpressure and explicit control transfer. Replay must never send upstream commands.
+- Limit privacy handling to Telnet ECHO: omit the body of input sent while the server has ECHO enabled. Privacy is not a major concern now; do not raise further questions about potentially sensitive data in the journal.
+- Treat all clients as trusted: Skeria is single-user and local-only. Any client may take command authority.
 - Use deterministic parser tests and local fixture servers; do not connect to live MUDs without explicit approval. Run the relevant checks before handoff.
 
 ## Git
 
-- Use concise `type(scope): subject` commit messages. Do not add AI attribution, agent author identities or generated-by trailers.
+- Use concise `type(scope): subject` commit messages.
+- Do not attribute work to an AI agent. Leave out agent `Co-Authored-By` trailers, "Generated with" footers, and other agent or tool credits from commit messages and from pull request titles, descriptions, and comments. Do not set an AI agent as the commit author or committer.

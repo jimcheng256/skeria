@@ -2,7 +2,7 @@
 
 Planning baseline [f7bf14e](https://github.com/jimcheng256/skeria/commit/f7bf14e787b313e9286ff57fd8bc3e6aa279ee47) · 2026-12-19
 
-Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), [architecture](architecture.md) and [workplan](workplan.md). This note preserves the reasoning behind those drafts. At this baseline the repository contains planning material only. No runtime probe, parser, package or test suite has been delivered. Start with stage 0 unless later commits show progress.
+Read [AGENTS.md](../AGENTS.md), then the [decision record](decisions.md), [overview](overview.md), [architecture](architecture.md) and [workplan](workplan.md). This note preserves the reasoning behind those drafts. At this baseline the repository contains planning material only. No runtime probe, parser, package or test suite has been delivered. Start with stage 0 unless later commits show progress.
 
 ## Decisions to carry forward
 
@@ -30,7 +30,7 @@ These are design takeaways. Verify current reference code during stage 0 before 
 3. **Paused consumer.** Stop an observer long enough to exhaust its queue. Continue answering Telnet negotiation and accepting authorized input. Bound memory per client, allow disconnection and resume from the last processed cursor. Surface missing history explicitly so a mapper can mark its state stale.
 4. **Catch-up races.** While replaying through a captured high-water mark, retain subsequent live events within a bound. Test the exact transition with a new arrival. Handle duplicates after reconnect. Rebuilding state must never repeat a movement command. Exercise this both in the kernel and in an external script host.
 5. **Lost command acknowledgement.** A write can reach the server before a client sees its acknowledgement. Report uncertainty and avoid automatic resends. Invalidate queued work on control transfer or connection replacement. A paused former writer must not regain authority just by resuming.
-6. **Sensitive traffic.** A password may appear in an outbound command, a server echo or a diagnostic dump. Decide what may enter each sink before persistence. Use synthetic secrets to test the policy. Do not assume Telnet ECHO negotiation identifies every secret.
+6. **Sensitive traffic.** A password may appear in an outbound command, a server echo or a diagnostic dump. The only handling planned is to omit the body of input sent while the server has ECHO enabled. Telnet ECHO does not identify every secret; that limitation is accepted.
 
 ## Draft choices and evidence needed
 
@@ -47,7 +47,7 @@ These are design takeaways. Verify current reference code during stage 0 before 
 ## First coding session
 
 1. Inspect the checkout, branch, working tree and newer notes. Confirm the authorized increment under AGENTS.md. This handoff records context and grants no new implementation or push permissions.
-2. For stage 0, inventory reference fixtures and document gaps. Choose a runtime version, initial OS and measurable limits. Record these decisions and their evidence under /.ai/. Reserve /docs/ for human-facing material.
-3. Write a synthetic dialogue with negotiation, a split character, a prompt without LF, a command, interleaved unsolicited output and a disconnect. Specify expected protocol replies as bytes separately from expected transcript events. Include a replay pass with zero upstream writes.
+2. For stage 0, inventory reference fixtures and document gaps. Use macOS with txiki.js 26.11.0 and choose measurable limits. Record these decisions and their evidence under /.ai/. Reserve /docs/ for human-facing material.
+3. Write a synthetic dialogue with negotiation, a split character, prompts without LF both with and without GA or EOR, a command, interleaved unsolicited output and a disconnect. Specify expected protocol replies as bytes separately from expected transcript events. Include a replay pass with zero upstream writes.
 4. Review the fixture and targets against the stage 0 exit criteria before proceeding to the packaged runtime probe. Use local fixture servers only unless the user explicitly approves live access.
 5. At handoff, record the last completed stage, exact checks and outcomes, unresolved risks and next reproducible step. Distinguish measured results from proposals.
