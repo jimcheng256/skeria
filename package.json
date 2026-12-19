@@ -10,8 +10,10 @@
     "lint": "eslint .",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
-    "test": "node --test 'test/**/*.test.ts'",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm test"
+    "test": "npm run test:runtime && npm run test:packaged",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm test",
+    "test:runtime": "sh scripts/test-runtime.sh",
+    "test:packaged": "node --test 'test/*.test.ts'"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -4,5 +4,5 @@
     "lib": ["ES2024", "DOM", "DOM.AsyncIterable", "ESNext.Disposable"],
     "types": ["@txikijs/types"]
   },
-  "include": ["src", "probe"]
+  "include": ["src", "probe", "test/txiki"]
 }

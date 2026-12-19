@@ -1,0 +1,36 @@
+/** The synthetic session specified in .ai/stage-0-fixture.md. */
+export interface Step {
+  /** Server text, an automatic kernel reply, or a client command. */
+  readonly from: "server" | "kernel" | "client";
+  readonly bytes: Uint8Array;
+}
+
+const step = (from: Step["from"], hex: string): Step => ({
+  from,
+  bytes: Uint8Array.from(hex.split(" "), (byte) => Number.parseInt(byte, 16)),
+});
+
+export const dialogue: readonly Step[] = [
+  step(
+    "server",
+    "57 65 6c 63 6f 6d 65 20 74 6f 20 46 69 78 74 75 72 65 2e 0d 0a",
+  ),
+  step("server", "ff fb 19 ff fb 03 ff fd 1f ff fb c9"),
+  step("kernel", "ff fd 19 ff fe 03 ff fc 1f ff fe c9"),
+  step("server", "4e 61 6d 65 3a 20"),
+  step("client", "74 65 73 74 65 72 0d 0a"),
+  step("server", "50 61 73 73 77 6f 72 64 3a 20 ff fb 01 ff f9"),
+  step("kernel", "ff fd 01"),
+  step("client", "73 79 6e 74 68 65 74 69 63 2d 70 61 73 73 0d 0a"),
+  step("server", "ff fc 01 0d 0a 43 61 66 c3"),
+  step("kernel", "ff fe 01"),
+  step("server", "a9 20 53 71 75 61 72 65 0d 0a 3e 20 ff ef"),
+  step("client", "6e 6f 72 74 68 0d 0a"),
+  step("server", "41 20 63 72 6f 77 20 63 61 77 73 2e 0d 0a"),
+  step(
+    "server",
+    "1b 5b 33 32 6d 4e 6f 72 74 68 20 52 6f 61 64 1b 5b 30 6d 0d 0a 3e 20 ff ef",
+  ),
+  step("client", "6c 6f 6f 6b 0d 0a"),
+  step("server", "4e 6f 72 74 68 20 52 6f"),
+];
