@@ -6,8 +6,9 @@ These instructions apply throughout this repository.
 
 - Skeria is a greenfield, game-agnostic MUD session kernel. Keep work to the agreed increment; confirm the next increment and review boundary before implementing, committing, or pushing.
 - Inspect `git status` before changes; preserve existing user work. Stage explicit files, inspect the staged diff, and report checks run or omitted.
-- Keep AI working documents (plans, notes, research drafts and handoffs) in `/.ai/`. Keep project-facing documentation separate.
-- Document decisions and invariants under `docs/`; mark proposals as drafts. Refer to related projects (knit, Atlantis, loupe and atelier) without modifying them unless asked.
+- Keep AI working documents (plans, notes, research drafts and handoffs) in `/.ai/`.
+- Record decisions and invariants established during agentic coding in `/.ai/`. Mark proposals as drafts. Reserve `/docs/` for documentation intended for human readers.
+- Refer to related projects (knit, Atlantis, loupe and atelier) without modifying them unless asked.
 - Never commit generated artifacts, dependency caches, credentials, private session data, or unsanitized captures.
 
 ## Implementation
