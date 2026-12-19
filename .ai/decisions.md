@@ -8,7 +8,7 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 2. **Prompts need an explicit signal.** Mark a line as a prompt only for GA or negotiated EOR. Publish unterminated text promptly as the tail (see 12), with no timeout or pattern heuristic in the kernel. Observers may infer prompts. Fixtures cover both signalled and unsignalled prompts.
 3. **Upstream TLS is out of scope.** Support plain TCP only. Do not probe TLS or let it influence runtime or adapter choices.
 4. **Lodo is a toolchain reference only.** Its `package.json` (`../lodo/package.json`) shows how txiki.js types and TypeScript are installed. Do not consult the project for code examples or direction.
-5. **macOS on this machine is the only target.** Pin txiki.js (`tjs`) 26.11.0. Linux comes later.
+5. **macOS on this machine is the only target.** Pin txiki.js (`tjs`) 26.11.0. Linux and Windows come later. Keep them in mind when abstracting runtime-specific code, but do not let them block current work.
 6. **All clients are trusted.** Skeria is single-user and local-only. One client holds command authority at a time, and any client may take it without the holder's cooperation. Notify the previous holder and reject its stale grant. A reconnect also clears the grant.
 7. **History survives a kernel restart.** Each kernel run gets a unique session ID, separate from its friendly name. Cursors are scoped to that ID. Clients may read earlier sessions' history read-only.
 8. **Skeria's plans are definitive.** Knit, Loupe, Atlantis and Atelier are precursors from which Skeria intends to diverge. Where their code or plans conflict with Skeria's, follow Skeria's. Use them as evidence, not as requirements.

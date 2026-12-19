@@ -4,6 +4,21 @@ Complete, archived 2026-12-19 · [Overview](../../overview.md) · [Architecture]
 
 Each stage ends with a demonstrable result. Record evidence, decisions and invariants in /.ai/. Keep sanitized test fixtures alongside tests. Use local servers throughout. The first release ends at stage 8.
 
+## Commits
+
+| Stage | Commits |
+| --- | --- |
+| 0 | `c263b10`, `87bad0b` |
+| 1 | `8c858a8` |
+| 2 | `e47572a` |
+| 3 | `109259e`, and `30d24a9` for the txiki.js bug report |
+| 4 | `5c9c1a4` |
+| 5 | `f088128` |
+| 6 | `2fc5a40` |
+| 7 | `06e9462` |
+| 8 | `06d4621` |
+| 9 | `2baafe1` for the plan, `4f0e0d3` (9a), `8e2b93d` (9b), and `ec4f0e1` after the first live test |
+
 ## 0. Establish the baseline
 
 - Review Knit parser tests, Loupe records, Atlantis client requirements and Atelier process conventions. Inventory reusable fixtures, assumptions tied to Node and behaviors that should deliberately change.
