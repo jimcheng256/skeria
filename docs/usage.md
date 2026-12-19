@@ -91,6 +91,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder              |
 | `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                     |
 | `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                  |
+| `prune`                | Lists the saved sessions chosen by `--older-than`, `--keep` or both. With `--delete`, deletes them for good. Never chooses one that is being recorded                             |
 | `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                            |
 | `help`                 | Shows a summary                                                                                                                                                                   |
 
@@ -98,15 +99,20 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ## Options
 
-| Option          | Commands                                     | Meaning                                                                                                |
-| --------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `--all`         | `list`                                       | List every saved session                                                                               |
-| `--force`       | `shutdown`                                   | Disconnect and stop connected sessions, too                                                            |
-| `--take`        | `play`, `send`                               | Take control from another client                                                                       |
-| `--last N`      | `tail`, `play`                               | Begin N events back. The default is 20. GMCP counts only with `--json`                                 |
-| `--after N`     | `tail`, `replay`                             | Begin after event N. `--after 0` begins at the start                                                   |
-| `--json`        | `start`, `status`, `tail`, `list`, `replay`  | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md) |
-| `--history DIR` | `start`, `serve`, `list`, `replay`, `remove` | Keep or find history in another folder. `list` also needs `--all`                                      |
+| Option             | Commands                                              | Meaning                                                                                                |
+| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `--all`            | `list`                                                | List every saved session                                                                               |
+| `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                            |
+| `--take`           | `play`, `send`                                        | Take control from another client                                                                       |
+| `--last N`         | `tail`, `play`                                        | Begin N events back. The default is 20. GMCP counts only with `--json`                                 |
+| `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                   |
+| `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md) |
+| `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                      |
+| `--keep SIZE`      | `prune`                                               | Choose the oldest sessions, until the rest fit in this much space                                      |
+| `--delete`         | `prune`                                               | Delete what would otherwise only be listed                                                             |
+| `--history DIR`    | `start`, `serve`, `list`, `replay`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                      |
+
+`AGE` is in hours, days or weeks, such as `12h`, `90d` or `8w`. `SIZE` needs a unit, too, such as `500M` or `1.5G`. With both options, `prune` first chooses by age, and then by size if the rest do not fit.
 
 ## Who can send
 
@@ -136,7 +142,13 @@ Skeria follows the XDG layout. Only you can read these files.
 
 A variable must hold an absolute path, or it is ignored. Use the same values for every command, or the commands will not find each other.
 
-Nothing is ever deleted automatically. To delete a saved session, use `ske remove` with its ID from `ske list --all`. It refuses while the session is being recorded.
+Nothing is ever deleted automatically. To delete a saved session, use `ske remove` with its ID from `ske list --all`. It refuses while the session is being recorded. To delete many, see what `ske prune` would choose, then add `--delete`:
+
+```sh
+ske prune --older-than 90d              # those that started more than 90 days ago
+ske prune --keep 1G                     # the oldest, until the rest fit in 1 GB
+ske prune --keep 1G --delete            # delete them
+```
 
 txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 

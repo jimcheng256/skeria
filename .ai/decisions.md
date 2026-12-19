@@ -46,7 +46,7 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 37. **A saved session is kept or removed as a whole.** History is also for reviewing offline, and for separate tools that turn it into something easier to read, such as plain text, ANSI text or HTML. This is a main reason for Skeria to support a collection of small tools instead of being one large client.
 38. **A power failure may lose the last moments of a session.** Events are handed to the operating system as they arrive, and are not forced to the physical disk.
 39. **A session being recorded cannot be removed.** The kernel holds a lock in the session's folder while it records.
-40. **`ske remove` deletes the sessions it is given. `ske prune` selects them by a rule and only lists them,** unless `--force` is added.
+40. **`ske remove` deletes the sessions it is given. `ske prune` selects them by a rule and only lists them,** unless `--delete` is added. It needs a rule and has no default one. `--force` is for overriding a refusal, as in `ske shutdown`.
 41. **The kernel's logs are for debugging and may be trimmed.** They are not play history. They are files because `console` calls can block the kernel.
 42. **`ske list --all` shows the last 8 characters of a session's ID, and commands accept them.** The beginning is the time, so it does not tell sessions apart. If it fits several sessions, refuse and list them. `--json` always has the full ID.
 

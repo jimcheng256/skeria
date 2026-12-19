@@ -3,6 +3,7 @@ import {
   disconnect,
   list,
   play,
+  prune,
   remove,
   replay,
   send,
@@ -36,6 +37,7 @@ const usage = `Usage: ske COMMAND [OPTIONS]
   list                   list current sessions, or with --all, saved ones
   replay SESSION         print a saved session
   remove SESSION...      delete saved sessions for good
+  prune                  list old sessions, or with --delete, delete them
   version                show the version and the commit it was built from
 
 SESSION is an ID from list --all. The full ID works, too.
@@ -44,6 +46,9 @@ Options:
   --json                 one JSON object per line (start, status, tail, list, replay)
   --all                  list: every saved session
   --force                shutdown: stop connected sessions, too
+  --older-than AGE       prune: sessions that started longer ago, such as 90d
+  --keep SIZE            prune: the oldest, until the rest fit in SIZE, such as 1G
+  --delete               prune: delete what would otherwise only be listed
   --take                 play, send: take control from another client
   --last N               tail, play: begin N events back (20 if not given)
   --after N              tail, replay: begin after event N
@@ -73,6 +78,10 @@ const commands = new Map<string, Command>([
   ["tail", { run: tail, options: ["json", "last", "after"] }],
   ["list", { run: list, options: ["all", "json", "history"] }],
   ["remove", { run: remove, options: ["history"] }],
+  [
+    "prune",
+    { run: prune, options: ["older-than", "keep", "delete", "history"] },
+  ],
   ["replay", { run: replay, options: ["json", "after", "history"] }],
 ]);
 

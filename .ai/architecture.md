@@ -115,7 +115,7 @@ These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks th
 
 ## Known limits
 
-- Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove`. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
+- Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
 - Output that arrives while a player types in `ske play` appears in the middle of the line.
 - A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.

@@ -3,8 +3,12 @@ export class UsageError extends Error {
   override name = "UsageError";
 }
 
-/** What an option takes. A `count` is a whole number, 0 or more. */
-type OptionKind = "flag" | "count" | "directory";
+/**
+ * What an option takes. A `count` is a whole number, 0 or more. An `age` is
+ * given like 90d and kept in milliseconds. A `size` is given like 1.5G and kept
+ * in bytes.
+ */
+type OptionKind = "flag" | "count" | "directory" | "age" | "size";
 
 const options = {
   json: "flag",
@@ -15,6 +19,9 @@ const options = {
   take: "flag",
   force: "flag",
   all: "flag",
+  "older-than": "age",
+  keep: "size",
+  delete: "flag",
 } as const satisfies Record<string, OptionKind>;
 
 export interface Options {
@@ -26,6 +33,9 @@ export interface Options {
   take?: true;
   force?: true;
   all?: true;
+  "older-than"?: number;
+  keep?: number;
+  delete?: true;
 }
 
 export interface Arguments {
@@ -40,6 +50,41 @@ export function parseCount(text: string, what: string): number {
   const value = /^\d+$/.test(text) ? Number(text) : Number.NaN;
   if (!Number.isSafeInteger(value))
     throw new UsageError(`${what} must be a whole number, not "${text}"`);
+  return value;
+}
+
+const hour = 60 * 60 * 1000;
+const ages = { h: hour, d: 24 * hour, w: 7 * 24 * hour };
+const sizes = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
+
+/** A number with a unit. The unit is required, so that none is assumed. */
+function parseQuantity(
+  text: string,
+  units: Readonly<Record<string, number>>,
+): number | undefined {
+  const [, number, unit = ""] = /^(\d+(?:\.\d+)?)([A-Za-z])$/.exec(text) ?? [];
+  const scale = Object.hasOwn(units, unit) ? units[unit] : undefined;
+  if (number === undefined || scale === undefined) return undefined;
+  const value = Math.round(Number(number) * scale);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+function parseAge(text: string, what: string): number {
+  const value = parseQuantity(text.toLowerCase(), ages);
+  if (value === undefined)
+    throw new UsageError(
+      `${what} must be a number of hours, days or weeks, such as 12h, 90d or 8w, not "${text}"`,
+    );
+  return value;
+}
+
+function parseSize(text: string, what: string): number {
+  // Both 1G and 1GB.
+  const value = parseQuantity(text.toUpperCase().replace(/B$/, ""), sizes);
+  if (value === undefined)
+    throw new UsageError(
+      `${what} must be a size with its unit, such as 500M or 1.5G, not "${text}"`,
+    );
   return value;
 }
 
@@ -80,6 +125,8 @@ export function parseArguments(
     if (value === undefined || value === "")
       throw new UsageError(`--${name} needs a value`);
     if (kind === "count") found[name] = parseCount(value, `--${name}`);
+    else if (kind === "age") found[name] = parseAge(value, `--${name}`);
+    else if (kind === "size") found[name] = parseSize(value, `--${name}`);
     else found[name] = value.startsWith("/") ? value : `${directory}/${value}`;
   }
   return { words, options: found };

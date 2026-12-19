@@ -1,6 +1,7 @@
 import { parseArguments } from "../../src/cli/arguments.ts";
 import { Renderer } from "../../src/cli/render.ts";
 import { endpointFor } from "../../src/kernel/endpoint.ts";
+import { chooseSessions, type PruneRule } from "../../src/cli/prune.ts";
 import { matchingIds, shortId } from "../../src/cli/session-ids.ts";
 import { describeSize } from "../../src/cli/size.ts";
 import { Typing } from "../../src/cli/typing.ts";
@@ -68,6 +69,69 @@ test("sizes are rounded to a number that is easy to read", () => {
   };
   for (const [bytes, wanted] of Object.entries(sizes))
     equal(describeSize(Number(bytes)), wanted);
+});
+
+test("ages and sizes need a unit", () => {
+  const ages = { "12h": 43_200_000, "90d": 7_776_000_000, "1.5W": 907_200_000 };
+  for (const [text, wanted] of Object.entries({ ...ages, "0d": 0 }))
+    equal(parse(`prune --older-than ${text}`).options, {
+      "older-than": wanted,
+    });
+  const sizes = { "1G": 1e9, "1.5gb": 1.5e9, "500M": 5e8, "2K": 2e3, "0M": 0 };
+  for (const [text, wanted] of Object.entries(sizes))
+    equal(parse(`prune --keep=${text}`).options, { keep: wanted });
+  for (const text of ["90", "d", "-1d", "1y", "1 d", ".5d", "1dd", "1e9d"])
+    equal(
+      failure(() => parseArguments(["--older-than", text], "/")),
+      `--older-than must be a number of hours, days or weeks, such as 12h, 90d or 8w, not "${text}"`,
+    );
+  for (const text of ["10", "B", "10B", "1d", "-1G", "1GBB", "99999999T"])
+    equal(
+      failure(() => parse(`--keep ${text}`)),
+      `--keep must be a size with its unit, such as 500M or 1.5G, not "${text}"`,
+    );
+});
+
+/** Sessions of 10 bytes each, started on 1 to 5 January. C is in use. */
+const saved = ["a", "b", "c", "d", "e"].map((id, index) => ({
+  id,
+  started: `2026-01-0${index + 1}T00:00:00.000Z`,
+  bytes: 10,
+  inUse: id === "c",
+}));
+const day = 24 * 60 * 60 * 1000;
+
+function chosen(rule: PruneRule, sessions = saved) {
+  const now = Date.parse("2026-01-06T00:00:00.000Z");
+  const found = chooseSessions(sessions, rule, now);
+  return `${found.chosen.map(({ id }) => id).join("")} ${found.remaining}`;
+}
+
+test("sessions are chosen by age, up to the exact limit", () => {
+  equal(chosen({ olderThan: 5 * day }), " 50", "exactly that old");
+  equal(chosen({ olderThan: 5 * day - 1 }), "a 40");
+  equal(chosen({ olderThan: 1 }), "abde 10", "never one in use");
+  const unknown = saved.map((it) => ({ ...it, started: "long ago" }));
+  equal(chosen({ olderThan: 0 }, unknown), " 50");
+  const missing = saved.map(({ id, bytes, inUse }) => ({ id, bytes, inUse }));
+  equal(chooseSessions(missing, { olderThan: 0 }, Date.now()).chosen, []);
+});
+
+test("sessions are chosen by size, oldest first", () => {
+  equal(chosen({ keep: 50 }), " 50", "exactly enough room");
+  equal(chosen({ keep: 49 }), "a 40");
+  equal(chosen({ keep: 40 }), "a 40");
+  equal(chosen({ keep: 39 }), "ab 30");
+  equal(chosen({ keep: 29 }), "abd 20", "past the one in use");
+  equal(chosen({ keep: 5 }), "abde 10", "the one in use is too large");
+  equal(chosen({ keep: 0 }, []), " 0");
+  equal(chosen({}), " 50", "no rule chooses nothing");
+});
+
+test("with both rules, size counts what age has left", () => {
+  equal(chosen({ olderThan: 4 * day, keep: 40 }), "a 40");
+  equal(chosen({ olderThan: 4 * day, keep: 30 }), "ab 30");
+  equal(chosen({ olderThan: 2 * day, keep: 50 }), "ab 30");
 });
 
 test("a session is found by the end of its ID", () => {

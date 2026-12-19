@@ -12,10 +12,15 @@ import {
   type Status,
 } from "../service/messages.ts";
 import { JsonlStore } from "../storage/jsonl.ts";
-import type { HistoryStore, SessionClaim } from "../storage/store.ts";
+import type {
+  HistoryStore,
+  SessionClaim,
+  StoredSession,
+} from "../storage/store.ts";
 import { parsePort, UsageError, type Options } from "./arguments.ts";
 import { KernelClient, KernelError } from "./kernel-client.ts";
 import { play as playSession } from "./play.ts";
+import { chooseSessions } from "./prune.ts";
 import { readableKinds, Renderer } from "./render.ts";
 import { matchingIds, shortId } from "./session-ids.ts";
 import { describeSize } from "./size.ts";
@@ -301,6 +306,12 @@ async function listCurrent(context: Context): Promise<void> {
     await output.write("no current sessions\n");
 }
 
+const describeSaved = ({ id, started, name }: StoredSession, bytes: number) =>
+  `${shortId(id)}  ${(started ?? "unknown start").padEnd(24)}  ${describeSize(bytes).padStart(6)}  ${name ?? "?"}`;
+
+const describeTotal = (count: number, bytes: number) =>
+  `${count} ${count === 1 ? "session" : "sessions"}, ${describeSize(bytes)}`;
+
 /** Every session in the history. */
 async function listSaved(context: Context): Promise<void> {
   const { locations, options, output } = context;
@@ -317,13 +328,11 @@ async function listSaved(context: Context): Promise<void> {
       await printJson(context, { ...session, bytes, running: isRunning });
     else
       await output.write(
-        `${shortId(session.id)}  ${(session.started ?? "unknown start").padEnd(24)}  ${describeSize(bytes).padStart(6)}  ${session.name ?? "?"}${isRunning ? "  (running)" : ""}\n`,
+        `${describeSaved(session, bytes)}${isRunning ? "  (running)" : ""}\n`,
       );
   }
   if (count > 0 && !options.json)
-    await output.write(
-      `${count} ${count === 1 ? "session" : "sessions"}, ${describeSize(total)}\n`,
-    );
+    await output.write(`${describeTotal(count, total)}\n`);
 }
 
 /**
@@ -397,6 +406,72 @@ export async function remove(context: Context): Promise<void> {
   } finally {
     for (const claim of claims.values()) claim.release();
   }
+}
+
+/** List the saved sessions that a rule chooses, and delete them if asked to. */
+export async function prune(context: Context): Promise<void> {
+  take(context, "");
+  const { locations, options, output } = context;
+  const { "older-than": olderThan, keep } = options;
+  if (olderThan === undefined && keep === undefined)
+    throw new UsageError(
+      "say which sessions to choose, with --older-than 90d, --keep 1G or both",
+    );
+  const store = new JsonlStore(systemFiles, locations.history);
+  const sessions = [];
+  for (const session of await store.sessions()) {
+    // Hold one claim at a time. There may be more sessions than a process can
+    // have open files.
+    const claim = await store.claim(session.id);
+    if (claim === "unknown") continue;
+    if (claim !== "in-use") claim.release();
+    const bytes = await store.size(session.id);
+    sessions.push({ ...session, bytes, inUse: claim === "in-use" });
+  }
+  const { chosen, remaining } = chooseSessions(
+    sessions,
+    {
+      ...(olderThan !== undefined && { olderThan }),
+      ...(keep !== undefined && { keep }),
+    },
+    Date.now(),
+  );
+
+  const problems: string[] = [];
+  let count = 0;
+  let total = 0;
+  for (const session of chosen) {
+    const { id, bytes } = session;
+    if (options.delete)
+      try {
+        const claim = await store.claim(id);
+        // Another command may have deleted it first.
+        if (claim === "unknown") continue;
+        if (claim === "in-use") throw new Error("it is being removed");
+        await claim.remove();
+      } catch (error) {
+        problems.push(`  ${id}  ${messageOf(error)}`);
+        continue;
+      }
+    count++;
+    total += bytes;
+    await output.write(
+      `${options.delete ? "deleted " : ""}${describeSaved(session, bytes)}\n`,
+    );
+  }
+  if (count > 0)
+    await output.write(
+      options.delete
+        ? `${describeTotal(count, total)} deleted\n`
+        : `${describeTotal(count, total)}. Nothing was deleted. Add --delete to delete ${count === 1 ? "it" : "them"}.\n`,
+    );
+  else if (problems.length === 0) await output.write("nothing to delete\n");
+  if (keep !== undefined && remaining > keep)
+    await output.write(
+      `Sessions being recorded are never deleted, so ${describeSize(remaining)} ${options.delete ? "remains" : "would remain"}.\n`,
+    );
+  if (problems.length > 0)
+    throw new Error(["could not delete:", ...problems].join("\n"));
 }
 
 /** Where the output goes: as the kernel sends it, or made readable. */

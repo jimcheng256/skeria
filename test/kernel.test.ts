@@ -464,6 +464,57 @@ test("part of an ID that fits several sessions is refused", async (t) => {
   assert.match(await ok("remove", "06209225"), /^removed 06209225, /);
 });
 
+test("prune lists what it would delete, and deletes only if told to", async (t) => {
+  const { root, start, connection, status, ok, run } = await world(t);
+  const history = join(root, "data/skeria/history");
+  assert.equal(await ok("prune", "--keep", "0M"), "nothing to delete\n");
+  const { session: current } = await start();
+  (await connection()).write("Hello\r\n");
+  while ((await status()).written < 2) await sleep(10);
+  const old = [1, 2, 3].map(
+    (day) => `0000000${day}-0000-7000-8000-00000000000${day}`,
+  );
+  for (const [index, session] of old.entries()) {
+    const started = `2020-01-0${index + 1}T00:00:00.000Z`;
+    const header = { format: "skeria-history", v: 1, session, started };
+    const line = `${JSON.stringify({ ...header, name: "old" })}\n`;
+    await mkdir(join(history, session));
+    await writeFile(
+      join(history, session, "000000000001.jsonl"),
+      line.padEnd(500_000, " "),
+    );
+  }
+  const everything = [...old, current].sort();
+  const left = async () => (await readdir(history)).sort();
+
+  for (const args of [[], ["--delete"], ["old", "--keep", "1G"]])
+    assert.equal((await run("prune", ...args)).code, 64);
+  assert.match((await run("prune")).stderr, /^ske: say which sessions to /);
+  assert.match(
+    await ok("prune", "--older-than", "1d"),
+    /^(0000000[123] {2}2020-.* 500 KB {2}old\n){3}3 sessions, 1\.5 MB\. Nothing was deleted\. Add --delete to delete them\.\n$/,
+  );
+  assert.deepEqual(await left(), everything);
+
+  assert.match(
+    await ok("prune", "--keep", "1.1M", "--delete"),
+    /^deleted 00000001 {2}2020-.*\n1 session, 500 KB deleted\n$/,
+  );
+  assert.deepEqual(await left(), everything.slice(1));
+  // The running session is too large for the limit, and stays.
+  assert.match(
+    await ok("prune", "--keep", "0M"),
+    /\n2 sessions, .*\nSessions being recorded are never deleted, so .*B would remain\.\n$/,
+  );
+  // Two at once share the work and do not fail on each other's behalf.
+  await Promise.all([
+    run("prune", "--older-than", "0d", "--delete"),
+    run("prune", "--older-than", "0d", "--delete"),
+  ]);
+  assert.deepEqual(await left(), [current]);
+  assert.match(await ok("replay", current), /\nHello\n/);
+});
+
 test("a session asked for by several removals goes once", async (t) => {
   const { root, start, connection, ok, run } = await world(t);
   const { session } = await start();

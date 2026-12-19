@@ -1,6 +1,6 @@
 # Workplan: limits on saved history and logs
 
-2026-12-19. The user has agreed to the decisions below. Stage 1 is complete. Stages 2 and 3 have not been approved to start. [Overview](overview.md) · [Architecture](architecture.md) · [Decisions](decisions.md)
+2026-12-19. The user has agreed to the decisions below. Stage 1 is complete, as `98a3122`. Stage 2 is complete. Stage 3 is under way. [Overview](overview.md) · [Architecture](architecture.md) · [Decisions](decisions.md)
 
 ## Goal
 
@@ -20,7 +20,7 @@ The user can see how much space saved sessions take and remove them safely. Sker
 2. **Whole sessions only.** The start of a session is never trimmed to make room for the rest. Separate tools can then rely on a saved session being complete, apart from marked gaps, when they review it or turn it into plain text, ANSI text or HTML.
 3. **No forced flush to the physical disk.** A power failure may lose the last moments, as now.
 4. **A session being recorded cannot be removed.** The kernel holds a lock in the session's folder while it records. This works for any `--history` folder and after a crash, because macOS releases the lock when the process ends.
-5. **Naming a session removes it at once; selecting by a rule only lists.** `ske remove` deletes what it is given. `ske prune` shows what it would delete, and needs `--force` to do it.
+5. **Naming a session removes it at once; selecting by a rule only lists.** `ske remove` deletes what it is given. `ske prune` shows what it would delete, and needs `--delete` to do it.
 6. **Logs are limited by size, and old lines may be lost.** They are for debugging and are not play history. When a kernel starts and its log is over 1 MB, the log becomes `NAME.log.old`, replacing any earlier one. The limit is a constant.
 
 ## Proposed design
@@ -44,7 +44,7 @@ Each stage is left uncommitted for review.
 
 - `ske prune --older-than 90d` selects sessions that started longer ago than that.
 - `ske prune --keep 1G` selects the oldest sessions until the rest fit. Sessions being recorded count towards the total but are never selected.
-- It only lists what it would remove. Adding `--force` removes it.
+- It only lists what it would remove. Adding `--delete` removes it. Without a rule, it explains what is missing.
 
 **Exit**: tests cover the exact limits, sessions without a readable date (never selected by age), both options together, and a running session larger than the limit.
 

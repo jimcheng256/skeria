@@ -4,7 +4,7 @@ Updated 2026-12-19
 
 ## Where things stand
 
-The [first workplan](archive/first-release/workplan.md), stages 0 to 9, is complete and archived. A [second workplan](workplan.md), for limits on saved history and logs, has been planned. Stage 1, which adds sizes, the recording lock and `ske remove`, is complete. Stage 2 has not been approved to start.
+The [first workplan](archive/first-release/workplan.md), stages 0 to 9, is complete and archived. A [second workplan](workplan.md), for limits on saved history and logs, has been planned. Stage 1, which adds sizes, the recording lock and `ske remove`, is complete. Stage 2, `ske prune`, is complete. Stage 3, log size and a full disk, is under way.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/first-release/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
