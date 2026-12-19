@@ -98,6 +98,7 @@ These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks th
 - Never decode outside bytes with `TextDecoder`. One damaged character can corrupt the text after it. Use `Utf8Filter`. The [draft bug report](../etc/txiki-textdecoder-bug.md) has the evidence.
 - A client that disconnects before it is accepted would end the process. `local-server.ts` overrides an internal method to prevent that, and refuses to start if the method is missing.
 - `DecompressionStream` dropped the bytes after the end of a compressed stream in a quick check. This matters if MCCP2 is ever added.
+- The only built-in compression is DEFLATE, as `gzip`, `deflate` and `deflate-raw`. Brotli, Zstandard and LZ4 are refused. Gzip made 511 KB of saved history 10.8 times smaller in 8 ms, but that history was mostly repetitive test pages, so expect less from real play. If history is ever compressed, compress only finished files, each as a single stream.
 
 ## Targets
 

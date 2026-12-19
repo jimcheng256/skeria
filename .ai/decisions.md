@@ -42,14 +42,19 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 33. **Each Telnet option has its own TypeScript file.** Shared negotiation code knows no option by name, so options can be added and maintained separately.
 34. **Skeria announces what it supports when it connects, as Knit does.** That is window size, SUPPRESS-GO-AHEAD, terminal type, character set, EOR and GMCP.
 35. **Anything specific to one game stays out of this repository,** including scripts for testing against it.
+36. **Nothing is removed from the history unless the user asks.** Once there is a configuration file, users may set their own policy for removing sessions and rotating logs.
+37. **A saved session is kept or removed as a whole.** History is also for reviewing offline, and for separate tools that turn it into something easier to read, such as plain text, ANSI text or HTML. This is a main reason for Skeria to support a collection of small tools instead of being one large client.
+38. **A power failure may lose the last moments of a session.** Events are handed to the operating system as they arrive, and are not forced to the physical disk.
+39. **A session being recorded cannot be removed.** The kernel holds a lock in the session's folder while it records.
+40. **`ske remove` deletes the sessions it is given. `ske prune` selects them by a rule and only lists them,** unless `--force` is added.
+41. **The kernel's logs are for debugging and may be trimmed.** They are not play history. They are files because `console` calls can block the kernel.
 
 ## Future concerns
 
 Not to be addressed now.
 
-- When to flush to disk, how much a crash may lose, and flushing early as the in-memory history nears its limit.
-- Limits on disk use, retention and running out of disk space.
-- Rotation of the kernel's own logs.
+- Policies set by the user for removing sessions and rotating logs. These need the configuration file.
+- Limits on disk use, removing sessions, log size and a full disk. The [workplan](workplan.md) covers these.
 - How the history limit is configured.
 
 ## Toolchain observations, 2026-12-19
