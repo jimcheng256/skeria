@@ -41,6 +41,8 @@ dist/ske tail demo --json
 node examples/room-observer.ts ~/.local/state/skeria/run/demo.sock /tmp/demo-map.json
 ```
 
+The same example in the [Rex](https://www.superlogical.com/rex) multiplexer:
+
 ![Three panes sharing one session: ske play on the left, with the room observer's map above the raw event feed on the right](docs/images/screenshot.jpg)
 
 ## Write a client
