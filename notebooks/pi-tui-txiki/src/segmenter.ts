@@ -5,9 +5,21 @@ import { graphemeSegments } from "unicode-segmenter/grapheme";
  * segment(), and goes through the result with for...of or spread.
  */
 
-/** A run of letters, digits and marks, one space or line break, or any other character. */
-const wordPattern =
-  /[\p{L}\p{N}\p{M}_]+(?:['’.][\p{L}\p{N}\p{M}_]+)*|\s|\P{L}/gu;
+/*
+ * Close to the Unicode rules for words, without a dictionary, so text in
+ * Chinese, Japanese or Thai is not divided. A dot or an apostrophe joins two
+ * letters, and a dot or a comma joins two digits: "all.coin", "don't", "1,000",
+ * but not "2.orc".
+ */
+const letters = String.raw`[\p{L}\p{N}\p{M}_]+`;
+const betweenLetters = String.raw`(?<=\p{L}\p{M}*)['’.](?=\p{L})`;
+const betweenDigits = String.raw`(?<=\p{N})['.,](?=\p{N})`;
+/** Any other character, with what changes or joins it, as in emoji. */
+const other = String.raw`[^](?:[\p{M}\p{Emoji_Modifier}]|\u200d\p{Extended_Pictographic})*`;
+const wordPattern = new RegExp(
+  `${letters}(?:(?:${betweenLetters}|${betweenDigits})${letters})*|\\s+|${other}`,
+  "gu",
+);
 const wordLike = /[\p{L}\p{N}]/u;
 
 function* words(input: string): Generator<Intl.SegmentData> {
