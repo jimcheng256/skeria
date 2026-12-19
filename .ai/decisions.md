@@ -14,6 +14,7 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 8. **Skeria's plans are definitive.** Knit, Loupe, Atlantis and Atelier are precursors from which Skeria intends to diverge. Where their code or plans conflict with Skeria's, follow Skeria's. Use them as evidence, not as requirements.
 9. **Prettier and ESLint are the code quality checks.** Add both with the first code in stage 1, as local dev dependencies, alongside the strict type-check. Run all three before handoff.
 10. **The kernel runs as `serve` or `start`.** `serve` stays in the foreground. `start` launches the same command detached with `setsid` and returns once it is ready or has failed. `flock` prevents duplicates. The macOS calls stay in `src/runtime/darwin.ts`. See [stage 1](stage-1-runtime.md#launch-model).
+11. **Optional Telnet protocols come right after the first release.** GMCP, CHARSET, TTYPE, NAWS and MCCP2 stay refused through stage 8. They are the likely next work after it, before any further experiments with live remote servers. See [stage 3](stage-3-telnet.md#options-evaluated-and-left-off) and [stage 9](workplan.md#9-add-optional-protocols).
 
 ## Toolchain observations, 2026-12-19
 

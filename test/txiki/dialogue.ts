@@ -34,3 +34,26 @@ export const dialogue: readonly Step[] = [
   step("client", "6c 6f 6f 6b 0d 0a"),
   step("server", "4e 6f 72 74 68 20 52 6f"),
 ];
+
+/**
+ * The events specified for the session, without the connection events. Adjacent
+ * text is merged. Input sent under ECHO has no body.
+ */
+export const expectedEvents: readonly (readonly string[])[] = [
+  ["text", "Welcome to Fixture.\n"],
+  ["option", "remote 25 on"],
+  ["text", "Name: "],
+  ["input", "tester"],
+  ["text", "Password: "],
+  ["option", "remote 1 on"],
+  ["prompt", "ga"],
+  ["input"],
+  ["option", "remote 1 off"],
+  ["text", "\nCafé Square\n> "],
+  ["prompt", "eor"],
+  ["input", "north"],
+  ["text", "A crow caws.\n\u001b[32mNorth Road\u001b[0m\n> "],
+  ["prompt", "eor"],
+  ["input", "look"],
+  ["text", "North Ro"],
+];

@@ -1,7 +1,7 @@
 /** The smallest runner that names each case. `tjs test` runs each file. */
-const cases: { name: string; run: () => Promise<void> }[] = [];
+const cases: { name: string; run: () => void | Promise<void> }[] = [];
 
-export function test(name: string, run: () => Promise<void>): void {
+export function test(name: string, run: () => void | Promise<void>): void {
   cases.push({ name, run });
 }
 
@@ -35,7 +35,7 @@ export async function runSuite(): Promise<never> {
     try {
       // The timer also keeps the process alive. Without it, txiki.js exits with
       // status 0 when a case waits for something that never happens.
-      await within(run(), "the whole case", 20_000);
+      await within(Promise.resolve(run()), "the whole case", 20_000);
     } catch (error) {
       failures++;
       const reason = error instanceof Error ? error.message : String(error);

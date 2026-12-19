@@ -34,7 +34,7 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 - Start with a pure incremental Telnet tokenizer. Test literal IAC, incomplete commands, option negotiation, bounded subnegotiation and malformed input.
 - Add independent local and remote option state, refusal of unsupported options and loop prevention. Exercise ECHO, SGA and prompt markers as candidate first options.
 - Handle NVT line endings, streaming UTF-8 decoding and outbound escaping. Preserve partial lines and ANSI data. Treat GA and negotiated EOR as distinct signals, and emit prompt events only for them. Avoid waiting for a newline before publishing text.
-- Evaluate NAWS, TTYPE, CHARSET, GMCP and compression separately. Define a size policy and a test for each before enabling it. A compression transition must handle trailing bytes in the same read.
+- Evaluate NAWS, TTYPE, CHARSET, GMCP and compression, and refuse them for the first release. Stage 9 adds them.
 
 **Exit** — Every single split point and randomized multi-split runs produce equivalent content and controls after adjacent text fragments are combined. Negotiation replies match expected bytes.
 
@@ -78,6 +78,18 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 
 **Exit** — From a clean installation, reproduce the overview scenario with one upstream login, uninterrupted negotiation, recoverable history and no duplicate movement. Publish measurements with the tested platform and runtime version.
 
+## 9. Add optional protocols
+
+Likely the next work after the first release, and before any experiments with live remote servers.
+
+- Start with GMCP. Decide who chooses the packages to request and how clients receive the data. Keep its meaning out of the kernel.
+- Then consider CHARSET, TTYPE, NAWS and MCCP2, one at a time. Decide what terminal type and width to report when clients differ or none is attached.
+- Define a size policy and local fixture tests for each before enabling it. A compression transition must handle trailing bytes in the same read.
+
+**Exit** — Each enabled option passes the stage 3 split tests and can be refused or turned off without disturbing the session.
+
 ## Follow-up experiments
+
+Start experiments with live remote servers only after stage 9, and only with the user's explicit approval.
 
 Evaluate pi-tui in a separate frontend process, including a Node-hosted option if necessary. Try a multiplexer over a private remote terminal connection before designing WSS. Add richer observer, mapper and scripting protocols one consumer at a time. Revisit multi-session supervision only after measuring the cost of one process per session.
