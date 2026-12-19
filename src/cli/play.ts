@@ -4,7 +4,7 @@ import {
   maximumCommandBytes,
 } from "../session/session.ts";
 import { readPieces } from "../split-lines.ts";
-import { ECHO } from "../telnet/options.ts";
+import { ECHO } from "../telnet/options/echo.ts";
 import type { KernelClient } from "./kernel-client.ts";
 import type { Renderer } from "./render.ts";
 import { Typing } from "./typing.ts";

@@ -84,6 +84,19 @@ test("clients come and go while one login lasts", async (t) => {
     await until(() => player.lines.length === sent.length, text);
   };
 
+  // The program describes itself before anyone has logged in.
+  await until(() => player.described.size === 3, "the description");
+  await until(
+    () => player.described.get(codes.TERMINAL_TYPE)?.length === 3,
+    "the terminal types",
+  );
+  assert.deepEqual(
+    [codes.TERMINAL_TYPE, codes.WINDOW_SIZE, codes.CHARSET].map((it) =>
+      player.described.get(it),
+    ),
+    [["Skeria", "xterm-256color", "MTTS 269"], ["100 by 24"], ["UTF-8"]],
+  );
+
   let terminal = follow("play", "demo");
   let observer = observe(t, socket, checkpoint);
   await type(terminal, "tester");
@@ -95,9 +108,9 @@ test("clients come and go while one login lasts", async (t) => {
   // At a breakpoint, the observer holds up neither play nor negotiation.
   observer.child.kill("SIGSTOP");
   const before = player.answers.length;
-  player.command(codes.DO, 31);
+  player.command(codes.DO, 32);
   await until(() => player.answers.length > before, "negotiation");
-  assert.deepEqual(player.answers.at(-1), [codes.WONT, 31]);
+  assert.deepEqual(player.answers.at(-1), [codes.WONT, 32]);
   await type(terminal, "north");
   player.announce("A crow caws.");
   await terminal.until("City Gate");

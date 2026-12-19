@@ -15,6 +15,15 @@ export type Verb = typeof WILL | typeof WONT | typeof DO | typeof DONT;
 
 export const maximumSubnegotiationBytes = 64 * 1024;
 
+/** Frame a payload, escaping every IAC in it. */
+export function encodeSubnegotiation(
+  option: number,
+  payload: readonly number[],
+): Uint8Array {
+  const escaped = payload.flatMap((byte) => (byte === IAC ? [IAC, IAC] : byte));
+  return new Uint8Array([IAC, SB, option, ...escaped, IAC, SE]);
+}
+
 /** Calls arrive synchronously and in stream order. */
 export interface TokenHandler {
   /** Application bytes, unescaped. A view that is valid only during the call. */

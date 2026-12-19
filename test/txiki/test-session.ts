@@ -1,6 +1,7 @@
 import { ManualClock } from "./manual-clock.ts";
 import { systemClock } from "../../src/clock.ts";
 import { dialTcp } from "../../src/runtime/tcp.ts";
+import { defaultDescription } from "../../src/telnet/description.ts";
 import type { SessionEvent } from "../../src/session/event.ts";
 import { newSessionId } from "../../src/session/identity.ts";
 import { originalText } from "../../src/session/styled-text.ts";
@@ -12,6 +13,7 @@ import { dialogue, expectedRecord } from "./dialogue.ts";
 import { FixtureServer, type FixtureConnection } from "./fixture-server.ts";
 import { scriptedDial } from "./scripted-dial.ts";
 import { MemoryFiles } from "./memory-files.ts";
+import { wire } from "./transcript.ts";
 import { equal, runSuite, test, within } from "./suite.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -27,8 +29,9 @@ class Harness {
   time = Date.UTC(2026, 0, 1);
   #changed = Promise.withResolvers<undefined>();
 
-  constructor(dial: Dialer = dialTcp) {
+  constructor(dial: Dialer = dialTcp, description = defaultDescription) {
     this.session = new Session({
+      description,
       id: "run-1",
       clock: systemClock,
       now: () => this.time++,
@@ -109,6 +112,8 @@ function brief(event: SessionEvent): string[] {
       return ["connection", event.state === "open" ? "open" : event.cause.kind];
     case "input-failed":
       return ["input-failed", `${event.input} ${event.outcome}`];
+    case "charset":
+      return ["charset", event.charset];
     case "control":
       return ["control", `${event.state} ${event.grant}`];
     case "diagnostic":
@@ -607,6 +612,73 @@ test("commands are limited in length and to one line", async () => {
     "refused commands leave no event",
   );
   await connection.close();
+  await harness.closed();
+  await server.close();
+});
+
+test("another description can be set before connecting", async () => {
+  const description = { ...defaultDescription, columns: 80, rows: 50 };
+  const { harness, server, connection } = await connected(
+    new Harness(dialTcp, description),
+  );
+  await connection.send(new Uint8Array([255, 253, 31]));
+  equal(
+    [...(await connection.receive(12))],
+    [255, 251, 31, 255, 250, 31, 0, 80, 0, 50, 255, 240],
+  );
+  await connection.close();
+  await harness.closed();
+  await server.close();
+});
+
+test("a game that chose US-ASCII gets nothing else", async () => {
+  const { harness, server, connection } = await connected();
+  const { session } = harness;
+  const request = (name: string) =>
+    Uint8Array.from(wire(255, 251, 42, 255, 250, 42, 1, ";", name, 255, 240));
+  const refuses = () => {
+    try {
+      session.send("café");
+      return false;
+    } catch (error) {
+      return error instanceof RangeError;
+    }
+  };
+  const chosen = (count: number) =>
+    harness.until(
+      () =>
+        harness.events().filter(({ kind }) => kind === "charset").length ===
+        count,
+      "the choice",
+    );
+  await connection.send(request("US-ASCII"));
+  await chosen(1);
+  equal(refuses(), true);
+  equal(
+    summarize(harness.events()).slice(1),
+    [
+      ["option", "remote 42 on"],
+      ["charset", "US-ASCII"],
+    ],
+    "a refused command leaves no event",
+  );
+  equal(session.send("cafe").accepted, true);
+
+  // The game can change its mind, and a new connection starts afresh.
+  await connection.send(request("UTF-8"));
+  await chosen(2);
+  equal(refuses(), false);
+  await connection.send(request("US-ASCII"));
+  await chosen(3);
+  equal(refuses(), true);
+  await connection.close();
+  await harness.closed();
+  session.connect("127.0.0.1", server.port);
+  const second = await server.accept();
+  await harness.until(() => session.state.name === "connected", "connected");
+  equal(refuses(), false);
+  equal(text(await second.receive(7)), "café\r\n");
+  await second.close();
   await harness.closed();
   await server.close();
 });

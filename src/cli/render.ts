@@ -64,6 +64,7 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
       return `-- ${event.message}`;
     case "control":
     case "option":
+    case "charset":
       return undefined;
   }
 }

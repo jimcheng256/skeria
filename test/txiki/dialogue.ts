@@ -16,7 +16,10 @@ export const dialogue: readonly Step[] = [
     "57 65 6c 63 6f 6d 65 20 74 6f 20 46 69 78 74 75 72 65 2e 0d 0a",
   ),
   step("server", "ff fb 19 ff fb 03 ff fd 1f ff fb c9"),
-  step("kernel", "ff fd 19 ff fe 03 ff fc 1f ff fe c9"),
+  step(
+    "kernel",
+    "ff fd 19 ff fe 03 ff fb 1f ff fa 1f 00 64 00 18 ff f0 ff fe c9",
+  ),
   step("server", "4e 61 6d 65 3a 20"),
   step("client", "74 65 73 74 65 72 0d 0a"),
   step("server", "50 61 73 73 77 6f 72 64 3a 20 ff fb 01 ff f9"),
@@ -42,6 +45,7 @@ export const dialogue: readonly Step[] = [
 export const expectedProtocol: readonly (readonly string[])[] = [
   ["text", "Welcome to Fixture.\n"],
   ["option", "remote 25 on"],
+  ["option", "local 31 on"],
   ["text", "Name: "],
   ["input", "tester"],
   ["text", "Password: "],
@@ -63,6 +67,7 @@ export const expectedRecord: readonly (readonly string[])[] = [
   ["connection", "open"],
   ["line", "newline", "Welcome to Fixture."],
   ["option", "remote 25 on"],
+  ["option", "local 31 on"],
   ["input", "tester"],
   ["option", "remote 1 on"],
   ["line", "ga", "Name: Password: "],

@@ -21,6 +21,7 @@ const eventKinds = [
   "connection",
   "line",
   "option",
+  "charset",
   "input",
   "input-failed",
   "control",

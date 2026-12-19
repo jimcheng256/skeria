@@ -45,7 +45,7 @@ The kernel sends no negotiation of its own at first; it only answers.
 | EOR (25) | Accept with `DO` | Refuse with `WONT` |
 | All others | Refuse with `DONT` | Refuse with `WONT` |
 
-GA produces a prompt whenever it arrives. EOR produces one only while enabled. Text is UTF-8, with invalid bytes replaced by U+FFFD. NAWS, TTYPE, CHARSET, BINARY, GMCP and compression stay refused until stage 3 evaluates them.
+GA produces a prompt whenever it arrives. EOR produces one only while enabled. Text is UTF-8, with invalid bytes replaced by U+FFFD. BINARY, GMCP and compression are refused. [Stage 9](stage-9-optional-protocols.md) added NAWS, TTYPE and CHARSET.
 
 First limits, taken from knit where it has one: 64 KiB of subnegotiation payload, 4 KiB per command, 64 KiB of queued upstream writes, and 10 s to connect. If the server stops reading and the write queue fills, close the connection and report it.
 

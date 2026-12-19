@@ -95,6 +95,7 @@ A client can have one subscription at a time.
 | `input-failed` | `input`, the `seq` of the command, and `outcome`: `discarded` or `uncertain`                                             |
 | `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause`                                             |
 | `option`       | A Telnet option that changed: `side`, `option` and `enabled`                                                             |
+| `charset`      | `charset`: `UTF-8` or `US-ASCII`, agreed with the game. After `US-ASCII`, commands with other characters are refused     |
 | `diagnostic`   | `message`: something the game sent that Skeria could not use                                                             |
 
 A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `committed` if a client recognized a prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.

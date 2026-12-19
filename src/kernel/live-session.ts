@@ -3,6 +3,7 @@ import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
 import type { Control } from "../session/control.ts";
+import type { ClientDescription } from "../telnet/description.ts";
 import { Session, type Sender, type SendResult } from "../session/session.ts";
 import { History } from "../storage/history.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
@@ -21,6 +22,8 @@ export interface LiveSessionOptions {
   readonly info: SessionInfo;
   readonly store: HistoryStore;
   readonly dial: Dialer;
+  /** What to tell the server about this client, if not the usual. */
+  readonly description?: ClientDescription;
   readonly clock: Clock;
   readonly now: () => number;
   /** For the kernel's own log. It must not call back into the session. */
@@ -40,7 +43,8 @@ export class LiveSession implements ServedSession {
   #port = 0;
 
   constructor(options: LiveSessionOptions) {
-    const { info, store, dial, clock, now, log, memoryBytes } = options;
+    const { info, store, dial, description, clock, now, log, memoryBytes } =
+      options;
     this.info = info;
     this.store = store;
     this.#log = log;
@@ -57,6 +61,7 @@ export class LiveSession implements ServedSession {
     this.#session = new Session({
       id: info.id,
       dial,
+      ...(description !== undefined && { description }),
       clock,
       now,
       record: (event) => {

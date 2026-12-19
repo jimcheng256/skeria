@@ -2,7 +2,9 @@
 
 Approved plan · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Stage 3](stage-3-telnet.md)
 
-No code has been written. Decisions 28 to 33 are the user's. The user approved the rest of this plan on 2026-12-19.
+Decisions 28 to 33 are the user's. The user approved the rest of this plan on 2026-12-19.
+
+**Progress:** 9a is written and awaits review. 9b has not been started.
 
 ## Scope
 
@@ -76,6 +78,14 @@ Follow Atlantis: answer the server's REQUEST, and send none. Choose UTF-8 wherev
 Send 100 columns and 24 rows, Knit's values, as soon as the server asks for the option. Double any 255 byte. No client's size changes it.
 
 A game may wrap its text to this width, and those line breaks would be permanent in the history. Revisit this after the first pass.
+
+### As built
+
+- The kernel passes `defaultDescription` from `src/telnet/description.ts` to the session. A configuration file would replace it in `src/kernel/serve.ts`.
+- What an option finds out, beyond being on or off, is listed in `src/telnet/options/reports.ts`. Character set is the first. GMCP messages will be the second.
+- The character set also matches the common names `utf8`, `ascii` and `ANSI_X3.4-1968`. A choice is recorded only when it changes.
+- The practice game asks for all three, and its `client` command shows the answers.
+- Deliberate faults in 18 places were each caught by a test.
 
 ## 9b. GMCP
 

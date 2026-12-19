@@ -1,5 +1,11 @@
 import type { Clock } from "../clock.ts";
-import { encodeLine, TelnetProtocol } from "../telnet/protocol.ts";
+import type { ClientDescription } from "../telnet/description.ts";
+import type { Charset } from "../telnet/options/reports.ts";
+import {
+  encodeLine,
+  TelnetProtocol,
+  type ProtocolObserver,
+} from "../telnet/protocol.ts";
 import {
   Upstream,
   type Dialer,
@@ -33,6 +39,8 @@ export interface SessionOptions {
   /** Must be new for every run of the kernel. */
   readonly id: string;
   readonly dial: Dialer;
+  /** What to tell the server about this client, if not the usual. */
+  readonly description?: ClientDescription;
   readonly clock: Clock;
   /** Milliseconds since the Unix epoch. */
   readonly now: () => number;
@@ -69,6 +77,8 @@ interface Conversation {
   readonly protocol: TelnetProtocol;
   readonly lines: LineAssembler;
   tail: Tail | undefined;
+  /** Agreed with the server, if it asked. */
+  charset: Charset | undefined;
 }
 
 /**
@@ -150,6 +160,12 @@ export class Session {
       throw new RangeError(
         `a command is limited to ${maximumCommandBytes} bytes`,
       );
+    // Changing the command into something else would be worse than refusing it.
+    if (
+      this.#conversation?.charset === "US-ASCII" &&
+      bytes.some((byte) => byte > 127)
+    )
+      throw new RangeError("this game accepts only US-ASCII characters");
     if (this.#upstream.state.name !== "connected")
       return { accepted: false, reason: "not-connected" };
     if (this.#upstream.queuedBytes + bytes.length > maximumCommandBacklog)
@@ -282,7 +298,11 @@ export class Session {
         this.#record(generation, { kind: "line", ending, ...content }, started);
       },
     );
-    const protocol = new TelnetProtocol({
+    const conversation: Pick<Conversation, "tail" | "charset"> = {
+      tail: undefined,
+      charset: undefined,
+    };
+    const observer: ProtocolObserver = {
       text: (text) => {
         lines.push(text);
       },
@@ -295,6 +315,10 @@ export class Session {
       option: (side, option, enabled) => {
         record({ kind: "option", side, option, enabled });
       },
+      report: (report) => {
+        conversation.charset = report.charset;
+        record(report);
+      },
       diagnostic: (message) => {
         record({ kind: "diagnostic", message });
       },
@@ -303,8 +327,9 @@ export class Session {
       reply: (bytes) => {
         void this.#upstream.write(generation, bytes);
       },
-    });
-    return { protocol, lines, tail: undefined };
+    };
+    const protocol = new TelnetProtocol(observer, this.#options.description);
+    return Object.assign(conversation, { protocol, lines });
   }
 
   #record(

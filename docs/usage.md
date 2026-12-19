@@ -55,6 +55,8 @@ node examples/room-observer.ts ~/.local/state/skeria/run/demo.sock /tmp/demo-map
 
 Stop it, walk on, and start it again: it catches up from where it was.
 
+Type `client` in the practice game to see [what Skeria tells a game about itself](#what-the-game-is-told).
+
 ## Leaving and coming back
 
 - **You close a client or its terminal.** The session goes on. Run `ske play demo` again.
@@ -62,6 +64,14 @@ Stop it, walk on, and start it again: it catches up from where it was.
 - **Skeria crashes, or the computer restarts.** The connection to the game is lost, but not the history, except perhaps its last moments. `ske list --all` shows the session, and `ske replay` marks anything missing.
 
 The history holds everything the game sent and everything you typed, with one exception: what you type while the game hides it, as for a password.
+
+## What the game is told
+
+Skeria answers if the game asks, and says the same whichever clients are connected:
+
+- **Client and terminal:** `Skeria`, then `xterm-256color`, then `MTTS 269`, which means ANSI, 256 colors, true color and UTF-8.
+- **Window size:** 100 columns by 24 rows. A game may wrap its text to fit.
+- **Character set:** UTF-8, or US-ASCII if the game does not have it. Commands with other characters are then refused.
 
 ## Commands
 

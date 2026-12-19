@@ -149,6 +149,7 @@ function receive(pieces: Iterable<string>): Line[] {
     },
     prompt: ignore,
     option: ignore,
+    report: ignore,
     reply: ignore,
     diagnostic: ignore,
   });

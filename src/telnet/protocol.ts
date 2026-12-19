@@ -1,10 +1,15 @@
+import { defaultDescription, type ClientDescription } from "./description.ts";
 import { EscapeFilter } from "./escapes.ts";
 import { NewlineFilter } from "./newlines.ts";
-import { ECHO, END_OF_RECORD, OptionStates, type Side } from "./options.ts";
+import { Negotiation } from "./negotiation.ts";
+import { ECHO } from "./options/echo.ts";
+import { END_OF_RECORD } from "./options/end-of-record.ts";
+import { supportedOptions } from "./options/index.ts";
+import type { Side } from "./options/option.ts";
+import type { OptionReport } from "./options/reports.ts";
 import {
   EOR,
   GA,
-  IAC,
   Tokenizer,
   type TokenHandler,
   type Verb,
@@ -25,6 +30,8 @@ export interface ProtocolObserver {
   /** The server marked the preceding text as a prompt. */
   prompt(signal: PromptSignal): void;
   option(side: Side, option: number, enabled: boolean): void;
+  /** An option that is on found something out. */
+  report(report: OptionReport): void;
   /** Bytes to send now, ahead of anything written after this call. */
   reply(bytes: Uint8Array): void;
   /** Input was dropped or cut short. */
@@ -42,7 +49,7 @@ export interface ProtocolObserver {
 export class TelnetProtocol implements TokenHandler {
   readonly #observer: ProtocolObserver;
   readonly #tokenizer = new Tokenizer(this);
-  readonly #options = new OptionStates();
+  readonly #options: Negotiation;
   readonly #utf8 = new Utf8Filter();
   readonly #escapes = new EscapeFilter({
     text: (text) => {
@@ -57,8 +64,27 @@ export class TelnetProtocol implements TokenHandler {
   readonly #newlines = new NewlineFilter();
   #text = "";
 
-  constructor(observer: ProtocolObserver) {
+  constructor(
+    observer: ProtocolObserver,
+    description: ClientDescription = defaultDescription,
+  ) {
     this.#observer = observer;
+    this.#options = new Negotiation(supportedOptions, description, {
+      reply: (bytes) => {
+        observer.reply(bytes);
+      },
+      option: (side, option, enabled) => {
+        this.#flush();
+        observer.option(side, option, enabled);
+      },
+      report: (report) => {
+        this.#flush();
+        observer.report(report);
+      },
+      diagnostic: (message) => {
+        this.malformed(message);
+      },
+    });
   }
 
   /** True while the server says it handles echo, as it does for passwords. */
@@ -99,17 +125,11 @@ export class TelnetProtocol implements TokenHandler {
   }
 
   negotiation(verb: Verb, option: number): void {
-    const { reply, change } = this.#options.receive(verb, option);
-    if (reply !== undefined)
-      this.#observer.reply(new Uint8Array([IAC, ...reply]));
-    if (change === undefined) return;
-    this.#flush();
-    this.#observer.option(change.side, change.option, change.enabled);
+    this.#options.receive(verb, option);
   }
 
-  /** No accepted option uses subnegotiation yet. */
-  subnegotiation(option: number): void {
-    this.malformed(`ignored subnegotiation for option ${option}`);
+  subnegotiation(option: number, payload: Uint8Array): void {
+    this.#options.subnegotiation(option, payload);
   }
 
   malformed(message: string): void {

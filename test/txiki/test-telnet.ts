@@ -5,17 +5,7 @@ import {
 } from "../../src/telnet/tokenizer.ts";
 import { dialogue, expectedProtocol } from "./dialogue.ts";
 import { equal, runSuite, test } from "./suite.ts";
-import { Transcript } from "./transcript.ts";
-
-const hex = (text: string) =>
-  Uint8Array.from(text.split(" "), (byte) => Number.parseInt(byte, 16));
-
-/** Every way to cut the bytes in two, plus one byte at a time. */
-function* divisions(bytes: Uint8Array): Generator<Uint8Array[]> {
-  for (let at = 0; at <= bytes.length; at++)
-    yield [bytes.subarray(0, at), bytes.subarray(at)];
-  yield Array.from(bytes, (byte) => new Uint8Array([byte]));
-}
+import { divisions, hex, parse, Transcript } from "./transcript.ts";
 
 /** A small seeded generator, so a failure can be repeated. */
 function random(seed: number): (below: number) => number {
@@ -34,14 +24,6 @@ function cut(bytes: Uint8Array, next: (below: number) => number) {
     at += length;
   }
   return pieces;
-}
-
-function parse(pieces: Uint8Array[]) {
-  const transcript = new Transcript();
-  for (const piece of pieces) transcript.protocol.receive(piece);
-  transcript.protocol.end();
-  const { events, diagnostics, replies } = transcript;
-  return { events, diagnostics, replies };
 }
 
 /** The dialogue as runs of server bytes, each followed by a client command. */
@@ -140,9 +122,9 @@ const cases: Case[] = [
   },
   {
     name: "unknown options are refused",
-    input: "ff fb 56 ff fd 18 ff fb ff",
+    input: "ff fb 56 ff fd 17 ff fb ff",
     events: [],
-    replies: "ff fe 56 ff fc 18 ff fe ff",
+    replies: "ff fe 56 ff fc 17 ff fe ff",
   },
   {
     name: "a subnegotiation is dropped without touching the text",
@@ -265,7 +247,7 @@ test("a subnegotiation is limited to exactly 64 KiB", () => {
 test("hostile input never throws and reads the same in any pieces", () => {
   // Mostly Telnet and line-ending bytes, to reach unlikely sequences.
   const alphabet = hex(
-    "ff ff ff fb fc fd fe fa f0 f9 ef 01 03 19 c9 0d 0a 00 c3 a9 e2 98 83 61",
+    "ff ff ff fb fc fd fe fa f0 f9 ef 01 03 19 18 1f 2a c9 0d 0a 00 c3 a9 e2 98 83 61",
   );
   for (let seed = 1; seed <= 1_500; seed++) {
     const next = random(seed);

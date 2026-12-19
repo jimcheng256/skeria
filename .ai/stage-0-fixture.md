@@ -12,7 +12,7 @@ A made-up login and short walk against a local scripted server. It contains no r
 | --- | --- | --- |
 | S1 | `57 65 6c 63 6f 6d 65 20 74 6f 20 46 69 78 74 75 72 65 2e 0d 0a` | `Welcome to Fixture.` CRLF |
 | S2 | `ff fb 19 ff fb 03 ff fd 1f ff fb c9` | WILL EOR, WILL SGA, DO NAWS, WILL GMCP |
-| K1 | `ff fd 19 ff fe 03 ff fc 1f ff fe c9` | DO EOR, DONT SGA, WONT NAWS, DONT GMCP |
+| K1 | `ff fd 19 ff fe 03 ff fb 1f ff fa 1f 00 64 00 18 ff f0 ff fe c9` | DO EOR, DONT SGA, WILL NAWS, 100 × 24, DONT GMCP |
 | S3 | `4e 61 6d 65 3a 20` | `Name: ` with no prompt signal |
 | C1 | `74 65 73 74 65 72 0d 0a` | `tester` |
 | S4 | `50 61 73 73 77 6f 72 64 3a 20 ff fb 01 ff f9` | `Password: `, WILL ECHO, GA |
@@ -31,7 +31,7 @@ The upstream byte stream must equal `K1 C1 K2 C2 K3 C3 C4` exactly.
 
 ## Expected events
 
-Revised on 2026-12-19: history entries are whole lines, and the unfinished tail is not an entry. The original list held text fragments. The bytes above are unchanged. Event 14 was revised again in stage 6, when escape sequences left the text.
+Revised on 2026-12-19: history entries are whole lines, and the unfinished tail is not an entry. The original list held text fragments. The line `North Road` was revised again in stage 6, when escape sequences left the text. Stage 9 turned on NAWS, which changed K1 and added event 4.
 
 Compare the events exactly as recorded, with nothing merged. They must be identical wherever reads are split. Every event belongs to connection generation 1, and each number is also the sequence number.
 
@@ -40,34 +40,35 @@ Compare the events exactly as recorded, with nothing merged. They must be identi
 | 1 | connection | | `"open"` |
 | 2 | line | newline | `"Welcome to Fixture."` |
 | 3 | option | | `"remote EOR on"` |
-| 4 | input | | `"tester"` |
-| 5 | option | | `"remote ECHO on"` |
-| 6 | line | ga | `"Name: Password: "` |
-| 7 | input | | body omitted |
-| 8 | option | | `"remote ECHO off"` |
-| 9 | line | newline | `""` |
-| 10 | line | newline | `"Café Square"` |
-| 11 | line | eor | `"> "` |
-| 12 | input | | `"north"` |
-| 13 | line | newline | `"A crow caws."` |
-| 14 | line | newline | `"North Road"`, green |
-| 15 | line | eor | `"> "` |
-| 16 | input | | `"look"` |
-| 17 | line | closed | `"North Ro"` |
-| 18 | connection | | `"closed by server"` |
+| 4 | option | | `"local NAWS on"` |
+| 5 | input | | `"tester"` |
+| 6 | option | | `"remote ECHO on"` |
+| 7 | line | ga | `"Name: Password: "` |
+| 8 | input | | body omitted |
+| 9 | option | | `"remote ECHO off"` |
+| 10 | line | newline | `""` |
+| 11 | line | newline | `"Café Square"` |
+| 12 | line | eor | `"> "` |
+| 13 | input | | `"north"` |
+| 14 | line | newline | `"A crow caws."` |
+| 15 | line | newline | `"North Road"`, green |
+| 16 | line | eor | `"> "` |
+| 17 | input | | `"look"` |
+| 18 | line | closed | `"North Ro"` |
+| 19 | connection | | `"closed by server"` |
 
-- **Event 6 joins two prompts.** `Name: ` has no prompt mark and no newline follows it, so it stays the tail after `tester` is sent, and `Password: ` continues the same line. It is published as the tail at once. The line's time is when `Name: ` arrived, which is earlier than events 4 and 5.
-- **Event 7 is recorded without its body.** The server still receives C2 in full. The string `synthetic-pass` must not appear in any event or journal record.
-- **Event 9 is the line break the server sends after the hidden password.** It is kept as an empty line.
-- **Event 13 is unsolicited text.** The kernel does not say which lines answered `north`.
-- **Event 14 holds its styling beside the text.** A span covers characters 0 to 10 in palette color 2. Two `style` controls keep the sequences as sent, at positions 0 and 10.
+- **Event 7 joins two prompts.** `Name: ` has no prompt mark and no newline follows it, so it stays the tail after `tester` is sent, and `Password: ` continues the same line. It is published as the tail at once. The line's time is when `Name: ` arrived, which is earlier than events 5 and 6.
+- **Event 8 is recorded without its body.** The server still receives C2 in full. The string `synthetic-pass` must not appear in any event or journal record.
+- **Event 10 is the line break the server sends after the hidden password.** It is kept as an empty line.
+- **Event 14 is unsolicited text.** The kernel does not say which lines answered `north`.
+- **Event 15 holds its styling beside the text.** A span covers characters 0 to 10 in palette color 2. Two `style` controls keep the sequences as sent, at positions 0 and 10.
 - **Refused options produce no event.**
 
 ## Replay pass
 
-1. After event 18, subscribe from the beginning. Expect the same 18 events, marked as replayed.
-2. Resume from event 6. Expect events 7 to 18.
-3. Resume from event 18. Expect nothing.
+1. After event 19, subscribe from the beginning. Expect the same 19 events, marked as replayed.
+2. Resume from event 7. Expect events 8 to 19.
+3. Resume from event 19. Expect nothing.
 4. In all three passes, write zero bytes upstream and open no connection.
 
 ## Separate parser cases

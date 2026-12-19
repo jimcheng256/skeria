@@ -1,4 +1,5 @@
-import type { Side } from "../telnet/options.ts";
+import type { Side } from "../telnet/options/option.ts";
+import type { OptionReport } from "../telnet/options/reports.ts";
 import type { CloseCause, WriteOutcome } from "../transport/upstream.ts";
 import type { LineEnding } from "./lines.ts";
 import type { StyledText } from "./styled-text.ts";
@@ -30,6 +31,8 @@ export type EventBody =
       readonly option: number;
       readonly enabled: boolean;
     }
+  /** What an option that is on found out. */
+  | OptionReport
   /** A command was queued for the server, which may not have received it. */
   | ({ readonly kind: "input"; readonly text: string } & InputSource)
   /** The same, sent while the server had ECHO on, so the text is left out. */

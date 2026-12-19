@@ -9,6 +9,7 @@ import { dialTcp } from "../runtime/tcp.ts";
 import { closeReason } from "../transport/upstream.ts";
 import { Service } from "../service/server.ts";
 import { newSessionId } from "../session/identity.ts";
+import { defaultDescription } from "../telnet/description.ts";
 import { JsonlStore } from "../storage/jsonl.ts";
 import { endpointFor } from "./endpoint.ts";
 import { LiveSession } from "./live-session.ts";
@@ -71,6 +72,7 @@ export async function serve(
     },
     store: new JsonlStore(systemFiles, locations.history),
     dial: dialTcp,
+    description: defaultDescription,
     clock: systemClock,
     now: () => Date.now(),
     log: (line) => {

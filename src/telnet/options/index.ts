@@ -1,0 +1,17 @@
+import { charset } from "./charset.ts";
+import { echo } from "./echo.ts";
+import { endOfRecord } from "./end-of-record.ts";
+import type { TelnetOption } from "./option.ts";
+import { suppressGoAhead } from "./suppress-go-ahead.ts";
+import { terminalType } from "./terminal-type.ts";
+import { windowSize } from "./window-size.ts";
+
+/** Every option that Skeria supports. All others are refused. */
+export const supportedOptions: readonly TelnetOption[] = [
+  echo,
+  suppressGoAhead,
+  endOfRecord,
+  terminalType,
+  windowSize,
+  charset,
+];
