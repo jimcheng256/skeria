@@ -164,19 +164,19 @@ const cases: Case[] = [
   },
   {
     name: "a subnegotiation is dropped without touching the text",
-    input: "61 ff fa c9 78 ff ff ff f0 62",
+    input: "61 ff fa c8 78 ff ff ff f0 62",
     events: [["text", "ab"]],
     diagnostics: 1,
   },
   {
     name: "prompt bytes inside a subnegotiation are payload",
-    input: "ff fa c9 f9 ef ff f0 61",
+    input: "ff fa c8 f9 ef ff f0 61",
     events: [["text", "a"]],
     diagnostics: 1,
   },
   {
     name: "a subnegotiation missing its end does not swallow what follows",
-    input: "61 ff fa c9 78 ff f9 62 ff fa c9 ff fb 01 63",
+    input: "61 ff fa c8 78 ff f9 62 ff fa c8 ff fb 01 63",
     events: [
       ["text", "a"],
       ["prompt", "ga"],
@@ -267,12 +267,12 @@ test("subnegotiation payloads are unescaped", () => {
 
 test("a subnegotiation is limited to exactly 64 KiB", () => {
   for (const [extra, message] of [
-    [0, "ignored subnegotiation for option 201"],
-    [1, "subnegotiation 201 exceeded 65536 bytes"],
+    [0, "ignored subnegotiation for option 200"],
+    [1, "subnegotiation 200 exceeded 65536 bytes"],
   ] as const) {
     const wire = new Uint8Array(maximumSubnegotiationBytes + extra + 6);
     wire.fill(0x78);
-    wire.set([255, 250, 201]);
+    wire.set([255, 250, 200]);
     wire.set([255, 240, 0x61], wire.length - 3);
     const result = parse(cut(wire, () => 4_000));
     equal(result.events, [["text", "a"]]);

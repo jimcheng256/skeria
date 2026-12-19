@@ -1,5 +1,5 @@
 import { equal, runSuite, test } from "./suite.ts";
-import { divisions, parse, wire } from "./transcript.ts";
+import { divisions, parse, Transcript, wire } from "./transcript.ts";
 
 const on = [255, 253, 24];
 const off = [255, 254, 24];
@@ -40,6 +40,19 @@ test("turning it off and on starts the list again", () => {
       is("Skeria"),
     ].flat(),
   );
+});
+
+test("a request before the server agrees is answered, and counts", () => {
+  const input = Uint8Array.from([send, on, send].flat());
+  for (const pieces of divisions(input)) {
+    const transcript = new Transcript();
+    transcript.protocol.start();
+    transcript.replies.length = 0;
+    for (const piece of pieces) transcript.protocol.receive(piece);
+    equal(transcript.replies, [...is("Skeria"), ...is("xterm-256color")]);
+    equal(transcript.events, [["option", "local 24 on"]]);
+    equal(transcript.diagnostics, []);
+  }
 });
 
 test("nothing is said unasked, or in answer to nonsense", () => {

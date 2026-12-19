@@ -103,6 +103,79 @@ test("a subnegotiation reaches an option only while it is on", () => {
   equal(taken(), ["ignored subnegotiation for option 201"]);
 });
 
+test("everything is announced at once, in order", () => {
+  const { negotiation, taken } = negotiate(() => [
+    { code: 202, accepts: ["local", "remote"], asks: "local" },
+    { code: 200, accepts: ["local"] },
+    { code: 201, accepts: ["remote"], asks: "remote" },
+  ]);
+  negotiation.start();
+  equal(taken(), [["reply", 255, WILL, 202, 255, DO, 201]]);
+  // The answer to one side says nothing about the other.
+  negotiation.receive(WILL, 202);
+  negotiation.receive(DO, 202);
+  equal(taken(), [
+    ["reply", 255, DO, 202],
+    ["remote", 202, true],
+    ["local", 202, true],
+  ]);
+});
+
+test("an option listens from the offer until a refusal", () => {
+  const begin = () => {
+    const { negotiation, taken } = negotiate((log) => [
+      {
+        code: 200,
+        accepts: ["local"],
+        asks: "local",
+        open: () => ({
+          receive: (payload) => {
+            log.push([...payload]);
+          },
+        }),
+      },
+    ]);
+    const hears = () => {
+      taken();
+      negotiation.subnegotiation(200, new Uint8Array([7]));
+      return JSON.stringify(taken()) === "[[7]]";
+    };
+    return { negotiation, hears };
+  };
+  const { negotiation, hears } = begin();
+  equal(hears(), false, "before the offer");
+  negotiation.start();
+  equal(hears(), true, "before the answer");
+  negotiation.receive(DO, 200);
+  equal(hears(), true, "while on");
+  negotiation.receive(DONT, 200);
+  equal(hears(), false, "once off");
+
+  const refused = begin();
+  refused.negotiation.start();
+  refused.negotiation.receive(DONT, 200);
+  equal(refused.hears(), false, "once refused");
+});
+
+test("an option can listen while it is off", () => {
+  const { negotiation, taken } = negotiate((log) => [
+    {
+      code: 200,
+      accepts: ["remote"],
+      alwaysListens: true,
+      open: () => ({
+        receive: (payload) => {
+          log.push([...payload]);
+        },
+      }),
+    },
+  ]);
+  negotiation.subnegotiation(200, new Uint8Array([7]));
+  negotiation.receive(WONT, 200);
+  negotiation.subnegotiation(200, new Uint8Array([8]));
+  equal(taken(), [[7], [8]]);
+});
+
 test("an option can be asked for, once", () => {
   for (const [side, ask, yes, no, refusal] of [
     ["remote", DO, WILL, WONT, DONT],

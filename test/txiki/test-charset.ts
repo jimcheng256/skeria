@@ -7,6 +7,7 @@ const frame = (...payload: (number | string)[]) =>
   wire(255, 250, 42, ...payload, 255, 240);
 const accepted = (name: string) => frame(2, name);
 const rejected = frame(3);
+const request = frame(1, ";UTF-8;US-ASCII");
 
 const requests: [
   request: (number | string)[],
@@ -60,8 +61,40 @@ test("the server may ask for the option instead of offering it", () => {
   const { replies, events } = parse([
     Uint8Array.from([255, 253, 42, ...frame(1, ";UTF-8")]),
   ]);
-  equal(replies, [255, 251, 42, ...accepted("UTF-8")]);
-  equal(events[0], ["option", "local 42 on"]);
+  // Skeria makes its own request then, and still answers the server's.
+  equal(replies, [255, 251, 42, ...request, ...accepted("UTF-8")]);
+  equal(events, [
+    ["option", "local 42 on"],
+    ["charset", "UTF-8"],
+  ]);
+});
+
+test("the server can answer Skeria's request", () => {
+  const ask = [255, 253, 42];
+  for (const [answer, charset] of [
+    ["UTF-8", "UTF-8"],
+    ["utf-8", "UTF-8"],
+    ["us-ascii", "US-ASCII"],
+  ] as const) {
+    const input = Uint8Array.from([...ask, ...frame(2, answer)]);
+    for (const pieces of divisions(input)) {
+      const { replies, events, diagnostics } = parse(pieces);
+      equal(replies, [255, 251, 42, ...request]);
+      equal(events[1], ["charset", charset]);
+      equal(diagnostics, []);
+    }
+  }
+  const refused = parse([Uint8Array.from([...ask, ...frame(3)])]);
+  equal(refused.events.length, 1, "a refusal changes nothing");
+  equal(refused.diagnostics, []);
+  // One answer is expected, and only to what was asked.
+  for (const answers of [
+    [...frame(2, "Big5")],
+    [...frame(2, "UTF-8"), ...frame(2, "US-ASCII")],
+    [...frame(3), ...frame(2, "UTF-8")],
+    [255, 254, 42, ...on, ...frame(2, "UTF-8")],
+  ])
+    equal(parse([Uint8Array.from([...ask, ...answers])]).diagnostics.length, 1);
 });
 
 test("only a new choice is reported", () => {

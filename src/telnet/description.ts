@@ -11,6 +11,8 @@ export interface ClientDescription {
   /** The size of a screen, from 0 to 65535 each. No client's window changes it. */
   readonly columns: number;
   readonly rows: number;
+  /** GMCP packages to ask for, each with a version, such as "Room 1". */
+  readonly gmcpPackages: readonly string[];
 }
 
 /** From the Mud Terminal Type Standard. */
@@ -29,4 +31,5 @@ export const defaultDescription: ClientDescription = {
   terminalFeatures: mtts.ansi + mtts.utf8 + mtts.colors256 + mtts.trueColor,
   columns: 100,
   rows: 24,
+  gmcpPackages: ["Char 1", "Room 1"],
 };

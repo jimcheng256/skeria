@@ -16,6 +16,10 @@ export const everyOption: readonly number[] = [
   [255, 250, 42, 1],
   ";Big5;UTF-8",
   [255, 240],
+  [255, 253, 42],
+  [255, 250, 42, 2],
+  "UTF-8",
+  [255, 240],
   // Refused, and one that Skeria does not know.
   [255, 251, 86],
   [255, 251, 201],
@@ -37,6 +41,7 @@ export const everyOption: readonly number[] = [
   [255, 254, 24],
   [255, 254, 31],
   [255, 252, 42],
+  [255, 254, 42],
   [255, 252, 201],
 ].flatMap((part) =>
   typeof part === "string" ? [...new TextEncoder().encode(part)] : part,

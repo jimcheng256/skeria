@@ -12,10 +12,23 @@ const step = (from: Step["from"], hex: string): Step => ({
   bytes: Uint8Array.from(hex.split(" "), (byte) => Number.parseInt(byte, 16)),
 });
 
-/** Asks for GMCP, as the first bytes on every connection. */
-export const greeting: Step = step("kernel", "ff fd c9");
+/**
+ * Announces NAWS, SGA, TTYPE and CHARSET and asks for EOR and GMCP, as the first
+ * bytes on every connection.
+ */
+export const greeting: Step = step(
+  "kernel",
+  "ff fb 1f ff fb 03 ff fb 18 ff fb 2a ff fd 19 ff fd c9",
+);
 
-const hello = `Core.Hello ${JSON.stringify({ client: "Skeria", version: project.version })}`;
+const gmcp = (text: string) =>
+  `ff fa c9 ${Array.from(text, (it) => it.charCodeAt(0).toString(16)).join(" ")} ff f0`;
+const introduction = [
+  `Core.Hello ${JSON.stringify({ client: "Skeria", version: project.version })}`,
+  'Core.Supports.Set ["Char 1","Room 1"]',
+]
+  .map(gmcp)
+  .join(" ");
 
 /** What follows the greeting. */
 export const dialogue: readonly Step[] = [
@@ -24,10 +37,7 @@ export const dialogue: readonly Step[] = [
     "57 65 6c 63 6f 6d 65 20 74 6f 20 46 69 78 74 75 72 65 2e 0d 0a",
   ),
   step("server", "ff fb 19 ff fb 03 ff fd 1f ff fb c9"),
-  step(
-    "kernel",
-    `ff fd 19 ff fe 03 ff fb 1f ff fa 1f 00 64 00 18 ff f0 ff fa c9 ${Array.from(hello, (it) => it.charCodeAt(0).toString(16)).join(" ")} ff f0`,
-  ),
+  step("kernel", `ff fe 03 ff fa 1f 00 64 00 18 ff f0 ${introduction}`),
   step("server", "4e 61 6d 65 3a 20"),
   step("client", "74 65 73 74 65 72 0d 0a"),
   step("server", "50 61 73 73 77 6f 72 64 3a 20 ff fb 01 ff f9"),
@@ -56,6 +66,7 @@ export const expectedProtocol: readonly (readonly string[])[] = [
   ["option", "local 31 on"],
   ["option", "remote 201 on"],
   ["gmcp", "sent", "Core.Hello"],
+  ["gmcp", "sent", "Core.Supports.Set"],
   ["text", "Name: "],
   ["input", "tester"],
   ["text", "Password: "],
@@ -80,6 +91,7 @@ export const expectedRecord: readonly (readonly string[])[] = [
   ["option", "local 31 on"],
   ["option", "remote 201 on"],
   ["gmcp", "sent", "Core.Hello"],
+  ["gmcp", "sent", "Core.Supports.Set"],
   ["input", "tester"],
   ["option", "remote 1 on"],
   ["line", "ga", "Name: Password: "],

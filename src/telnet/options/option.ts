@@ -19,7 +19,8 @@ export interface OptionHandler {
   /** The option was turned on or off, and the answer has been sent. */
   changed?(side: Side, enabled: boolean): void;
   /**
-   * A subnegotiation arrived while the option was on. The payload is unescaped
+   * A subnegotiation arrived while the option was on, or before the server
+   * answered our offer. The payload is unescaped
    * and can be empty.
    */
   receive?(payload: Uint8Array): void;
@@ -33,8 +34,10 @@ export interface TelnetOption {
   readonly code: number;
   /** The sides on which the server may turn it on. */
   readonly accepts: readonly Side[];
-  /** The side to ask for as soon as the connection opens, if any. */
+  /** The side to offer or ask for when the connection opens, if any. */
   readonly asks?: Side;
+  /** Hear subnegotiations even while the option is off. */
+  readonly alwaysListens?: boolean;
   /** Called once for every connection. Absent if being on is all there is. */
   readonly open?: (
     channel: OptionChannel,

@@ -105,7 +105,7 @@ export class TelnetProtocol implements TokenHandler {
     return this.#utf8.isHolding || this.#escapes.isHolding;
   }
 
-  /** The connection is open, so ask for what Skeria wants. */
+  /** The connection is open, so announce what Skeria supports. */
   start(): void {
     this.#options.start();
   }

@@ -4,7 +4,7 @@ Approved plan · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.
 
 Decisions 28 to 33 are the user's. The user approved the rest of this plan on 2026-12-19.
 
-**Progress:** 9a and 9b are complete and approved.
+**Progress:** 9a and 9b are committed. The changes from the [first live test](#first-live-test) await review.
 
 ## Scope
 
@@ -16,7 +16,7 @@ Decisions 28 to 33 are the user's. The user approved the rest of this plan on 20
 | GMCP (201) | Ask for it with DO as soon as the connection opens, and accept the server's WILL at any time |
 | MCCP2 (86) | Stay refused |
 
-GMCP is the only option that Skeria raises first. Knit opens its connections that way for the options it supports, though GMCP is not one of them. For the others Skeria still only answers, so a game that waits for the client to offer them gets nothing. Offering more later is a one-line change in each option's file.
+At first GMCP was the only option that Skeria raised itself. Since the [first live test](#first-live-test) it announces them all.
 
 Two increments, each reviewed before it is committed: **9a** terminal type, character set and window size, then **9b** GMCP.
 
@@ -177,6 +177,17 @@ All local, with no live server.
 - Sending GMCP: without control, after a takeover, under ECHO and while GMCP is off. Replay sends nothing.
 
 **Exit** — All of these pass against the built program, and the earlier tests still pass with the fixture changes above.
+
+## First live test
+
+On 2026-12-19, with the user's approval, the built program made four short connections to a game. Each sent one test login and left. They led to these changes, which replace what the plan above says:
+
+- **Every option is announced at the start,** as Knit does, in one write. Skeria also requests UTF-8 or US-ASCII itself once the server agrees to CHARSET.
+- **`Core.Supports.Set` follows `Core.Hello`.** The game held back its login prompt for about 8 seconds and then complained that Skeria did not say what it supports. With the message, the prompt came in under a second. The packages are `Char 1` and `Room 1`, from `ClientDescription`.
+- **Subnegotiations count from our offer, not only from the server's answer.** The game took an offer as settled and sent GMCP and a terminal type request before it agreed. Skeria dropped them.
+- **GMCP is always kept,** even after a refusal.
+
+The second connection ran the test page to its end: negotiation, UTF-8, colors and hyperlinks arrived intact. The third confirmed the terminal type fix: the game recognized Skeria and all four MTTS flags, and switched from 8 colors to true color. It was ended before the test page finished, because the page is sent slowly and was longer in true color. The fourth, with the same build and more time, ran the whole page in true color, with no diagnostics or damaged characters.
 
 ## Left for later
 

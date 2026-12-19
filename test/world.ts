@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { greeting } from "./txiki/dialogue.ts";
+
 /** The tests drive the built program, never the source. */
 export const ske = resolve(import.meta.dirname, "../dist/ske");
 
@@ -48,9 +50,9 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
   const server = createServer((socket) => {
     socket.on("error", () => undefined);
     sockets.push(socket);
-    const greeting = readGreeting(socket);
-    greeting.catch(() => undefined);
-    greetings.set(socket, greeting);
+    const reading = readGreeting(socket);
+    reading.catch(() => undefined);
+    greetings.set(socket, reading);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -84,7 +86,7 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
   };
   /**
    * Wait until the server has a connection, and return the newest. The kernel
-   * begins by asking for GMCP, and that has been read already.
+   * begins by announcing its options, and that has been read already.
    */
   const connection = async (count = 1) => {
     for (let waited = 0; sockets.length < count; waited += 10) {
@@ -94,7 +96,7 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
     const socket = sockets.at(-1) as Socket;
     assert.deepEqual(
       [...((await greetings.get(socket)) ?? [])],
-      [255, 253, 201],
+      [...greeting.bytes],
     );
     return socket;
   };
@@ -140,7 +142,7 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
 
 async function readGreeting(socket: Socket): Promise<Uint8Array> {
   for (;;) {
-    const bytes = socket.read(3) as Uint8Array | null;
+    const bytes = socket.read(greeting.bytes.length) as Uint8Array | null;
     if (bytes !== null) return bytes;
     await once(socket, "readable");
   }

@@ -36,7 +36,7 @@ Skeria needs no importer for knit logs in the first release. Stage 3 can read th
 
 ## Initial protocol scope
 
-The kernel sends no negotiation of its own at first; it only answers. Since stage 9 it asks for GMCP when it connects.
+The kernel sends no negotiation of its own at first; it only answers. Since stage 9 it announces its options when it connects.
 
 | Option | Server offers (`WILL`) | Server asks (`DO`) |
 | --- | --- | --- |

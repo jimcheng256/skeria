@@ -38,7 +38,10 @@ test("the synthetic session plays over a real connection", async () => {
   const generation = upstream.connect("127.0.0.1", server.port);
   const connection = await server.accept();
 
-  equal([...(await connection.receive(3))], [...greeting.bytes]);
+  equal(
+    [...(await connection.receive(greeting.bytes.length))],
+    [...greeting.bytes],
+  );
   let sent = 0;
   for (const { from, bytes } of dialogue) {
     if (from === "server") {

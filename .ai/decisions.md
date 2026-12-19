@@ -34,12 +34,14 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 
 ### Optional protocols
 
-28. **Skeria asks for GMCP when it connects,** and also accepts it whenever the server offers it. Once on, the kernel sends `Core.Hello` with its name and version. Accept every message, including packages nobody requested, and pass each on as its own event. Sending GMCP requires control. Choosing packages comes later.
-29. **Terminal type (with MTTS) and CHARSET work as in Atlantis,** except that the client names itself Skeria.
+28. **Skeria asks for GMCP when it connects,** and also accepts it whenever the server offers it. Once on, the kernel sends `Core.Hello` with its name and version, then `Core.Supports.Set` with the packages it wants. Keep every message, even from a server that has not agreed to GMCP. Accept every message, including packages nobody requested, and pass each on as its own event. Sending GMCP requires control. Choosing packages comes later.
+29. **Terminal type (with MTTS) and CHARSET work as in Atlantis,** except that the client names itself Skeria. It also requests a character set itself, as Knit does.
 30. **The window size is Knit's fixed 100 × 24.** It can be set in code before connecting, for later configuration, but has no command-line option. Wrapping is to be revisited after this first pass.
 31. **MCCP2 stays refused.** This replaces its place in decision 11.
 32. **Stage 9 is reviewed as a plan before any code is written.** See the [plan](stage-9-optional-protocols.md).
 33. **Each Telnet option has its own TypeScript file.** Shared negotiation code knows no option by name, so options can be added and maintained separately.
+34. **Skeria announces what it supports when it connects, as Knit does.** That is window size, SUPPRESS-GO-AHEAD, terminal type, character set, EOR and GMCP.
+35. **Anything specific to one game stays out of this repository,** including scripts for testing against it.
 
 ## Future concerns
 

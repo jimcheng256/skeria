@@ -171,7 +171,7 @@ test("GMCP is recorded but does not crowd out the lines", async (t) => {
   socket.write("You wa");
   socket.write(message);
   socket.write("ve.\r\n");
-  while ((await status()).latest < 106) await sleep(10);
+  while ((await status()).latest < 107) await sleep(10);
 
   // First, because a player's control is an event too.
   const data = follow("tail", "demo", "--json", "--last", "3");

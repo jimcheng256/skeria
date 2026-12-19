@@ -6,4 +6,5 @@ export const END_OF_RECORD = 25;
 export const endOfRecord: TelnetOption = {
   code: END_OF_RECORD,
   accepts: ["remote"],
+  asks: "remote",
 };

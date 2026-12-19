@@ -109,7 +109,7 @@ A line's `time` is when it began to arrive. It can be earlier than that of the e
 
 ### GMCP
 
-Skeria asks every game for GMCP. Once it is on, Skeria sends `Core.Hello` with its name and version, and nothing more by itself. Many games send little until a client names the packages it wants, with a message such as `Core.Supports.Set`. That choice applies to the whole session, not to one client.
+Skeria asks every game for GMCP. Once it is on, Skeria sends `Core.Hello` with its name and version, then `Core.Supports.Set` with the packages `Char 1` and `Room 1`, and nothing more by itself. To get others, send `Core.Supports.Add`. The choice applies to the whole session, not to one client.
 
 Every message that arrives becomes an event, whether or not anyone asked for it. `data` has not been checked, so be ready for text that is not JSON. A message can arrive in the middle of a line, and then its event comes before the line's.
 

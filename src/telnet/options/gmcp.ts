@@ -14,22 +14,32 @@ export function gmcpPayload(name: string, data?: string): number[] {
 
 /**
  * The Generic MUD Communication Protocol: named messages beside the text,
- * usually with JSON. Skeria asks for it, introduces itself, and passes on
- * whatever the server sends without interpreting it.
+ * usually with JSON. Skeria asks for it, introduces itself, names the
+ * packages it wants, and passes on whatever the server sends, wanted or not,
+ * without interpreting it.
  */
 export const gmcp: TelnetOption = {
   code: GMCP,
   accepts: ["remote"],
   asks: "remote",
-  open: (channel, { name, version }) => ({
+  // Nothing that a server sends is worth losing, even if it never agreed.
+  alwaysListens: true,
+  open: (channel, { name, version, gmcpPackages }) => ({
     changed: (_side, enabled) => {
       if (!enabled) return;
-      const hello = {
-        package: "Core.Hello",
-        data: JSON.stringify({ client: name, version }),
-      };
-      channel.send(gmcpPayload(hello.package, hello.data));
-      channel.report({ kind: "gmcp", direction: "sent", ...hello });
+      for (const [message, content] of [
+        ["Core.Hello", { client: name, version }],
+        ["Core.Supports.Set", gmcpPackages],
+      ] as const) {
+        const data = JSON.stringify(content);
+        channel.send(gmcpPayload(message, data));
+        channel.report({
+          kind: "gmcp",
+          direction: "sent",
+          package: message,
+          data,
+        });
+      }
     },
     receive: (payload) => {
       const utf8 = new Utf8Filter();

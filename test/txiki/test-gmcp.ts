@@ -1,4 +1,5 @@
 import { defaultDescription } from "../../src/telnet/description.ts";
+import { greeting as announced } from "./dialogue.ts";
 import { equal, runSuite, test } from "./suite.ts";
 import { divisions, parse, Transcript, wire } from "./transcript.ts";
 
@@ -11,16 +12,21 @@ const data = JSON.stringify({
   client: "Skeria",
   version: defaultDescription.version,
 });
-const hello = frame(`Core.Hello ${data}`);
+const hello = [
+  ...frame(`Core.Hello ${data}`),
+  ...frame('Core.Supports.Set ["Char 1","Room 1"]'),
+];
+const greeting = [...announced.bytes];
 const begun = [
   ["option", "remote 201 on"],
   ["gmcp", "sent", "Core.Hello", data],
+  ["gmcp", "sent", "Core.Supports.Set", '["Char 1","Room 1"]'],
 ];
 
 test("it is asked for first, and introduces itself when accepted", () => {
   const transcript = new Transcript();
   transcript.protocol.start();
-  equal(transcript.replies.splice(0), agreed);
+  equal(transcript.replies.splice(0), greeting);
   equal(transcript.events, [], "a request is not an event");
   transcript.protocol.receive(Uint8Array.from(on));
   equal(transcript.replies.splice(0), hello);
@@ -35,18 +41,21 @@ test("a refusal leaves it off, without a word", () => {
   const transcript = new Transcript();
   transcript.protocol.start();
   transcript.protocol.receive(Uint8Array.from([...off, ...wire("a")]));
-  equal(transcript.replies, agreed);
+  equal(transcript.replies, greeting);
   equal(transcript.events, [["text", "a"]]);
   equal(transcript.protocol.speaksGmcp, false);
 });
 
 test("it introduces itself under the name it was given", () => {
-  const description = { ...defaultDescription, name: 'A "B"', version: "9" };
-  equal(parse([Uint8Array.from(on)], description).events[1], [
-    "gmcp",
-    "sent",
-    "Core.Hello",
-    '{"client":"A \\"B\\"","version":"9"}',
+  const description = {
+    ...defaultDescription,
+    name: 'A "B"',
+    version: "9",
+    gmcpPackages: [],
+  };
+  equal(parse([Uint8Array.from(on)], description).events.slice(1), [
+    ["gmcp", "sent", "Core.Hello", '{"client":"A \\"B\\"","version":"9"}'],
+    ["gmcp", "sent", "Core.Supports.Set", "[]"],
   ]);
 });
 
@@ -77,12 +86,10 @@ for (const [what, payload, wanted] of messages)
     }
   });
 
-test("a message without a package, or while it is off, is dropped", () => {
+test("a message without a package is dropped", () => {
   for (const input of [
     [...on, ...frame()],
     [...on, ...frame(" {}")],
-    [...on, ...off, ...frame("A {}")],
-    frame("A {}"),
   ]) {
     const { events, diagnostics } = parse([Uint8Array.from(input)]);
     equal(diagnostics.length, 1);
@@ -90,12 +97,30 @@ test("a message without a package, or while it is off, is dropped", () => {
   }
 });
 
+test("a message is kept even if the server never agreed", () => {
+  const transcript = new Transcript();
+  transcript.protocol.start();
+  const early = frame("Client.GUI {}");
+  // Before the answer, and after each kind of answer.
+  transcript.protocol.receive(
+    Uint8Array.from([...early, ...on, ...off, ...early]),
+  );
+  equal(transcript.events, [
+    ["gmcp", "received", "Client.GUI", "{}"],
+    ...begun,
+    ["option", "remote 201 off"],
+    ["gmcp", "received", "Client.GUI", "{}"],
+  ]);
+  equal(transcript.replies, [...greeting, ...hello, 255, 254, 201]);
+  equal(transcript.diagnostics, []);
+});
+
 test("the longest message is kept whole", () => {
   const long = "x".repeat(64 * 1024 - 2);
   const { events } = parse([
     Uint8Array.from([...on, ...frame(`A ${long}`), ...frame(`A ${long}x`)]),
   ]);
-  equal(events.slice(2), [["gmcp", "received", "A", long]]);
+  equal(events.slice(3), [["gmcp", "received", "A", long]]);
 });
 
 await runSuite();

@@ -67,11 +67,11 @@ The history holds everything the game sent and everything you typed, with one ex
 
 ## What the game is told
 
-Skeria says the same whichever clients are connected. It asks for GMCP at once, and tells the rest if the game asks:
+Skeria announces what it supports as soon as it connects, and says the same whichever clients are connected:
 
 - **Client and terminal:** `Skeria`, then `xterm-256color`, then `MTTS 269`, which means ANSI, 256 colors, true color and UTF-8.
 - **Window size:** 100 columns by 24 rows. A game may wrap its text to fit.
-- **GMCP:** its name and version. GMCP is data that some games send beside the text, for programs to read.
+- **GMCP:** its name and version, and that it wants the packages `Char` and `Room`. GMCP is data that some games send beside the text, for programs to read.
 - **Character set:** UTF-8, or US-ASCII if the game does not have it. Commands with other characters are then refused.
 
 ## Commands

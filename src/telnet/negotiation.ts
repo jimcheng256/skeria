@@ -64,13 +64,17 @@ export class Negotiation {
     );
   }
 
-  /** Ask once for each option that is worth asking for. */
+  /** Announce what Skeria offers and asks for, all at once. */
   start(): void {
+    const announcement: number[] = [];
     for (const { option, requested } of this.#entries.values()) {
       if (option.asks === undefined) continue;
       requested.add(option.asks);
-      this.#reply(option.asks === "remote" ? DO : WILL, option.code);
+      const verb = option.asks === "remote" ? DO : WILL;
+      announcement.push(IAC, verb, option.code);
     }
+    if (announcement.length > 0)
+      this.#observer.reply(new Uint8Array(announcement));
   }
 
   isEnabled(side: Side, option: number): boolean {
@@ -100,9 +104,16 @@ export class Negotiation {
 
   subnegotiation(option: number, payload: Uint8Array): void {
     const entry = this.#entries.get(option);
-    if (entry?.handler?.receive === undefined || entry.enabled.size === 0)
+    // A server can take our offer as settled and go on before it says so.
+    const listens =
+      entry !== undefined &&
+      (entry.enabled.size > 0 ||
+        entry.requested.size > 0 ||
+        entry.option.alwaysListens === true);
+    if (listens && entry.handler?.receive !== undefined)
+      entry.handler.receive(payload);
+    else
       this.#observer.diagnostic(`ignored subnegotiation for option ${option}`);
-    else entry.handler.receive(payload);
   }
 
   #reply(verb: Verb, option: number): void {

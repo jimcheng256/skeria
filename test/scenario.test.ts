@@ -100,7 +100,10 @@ test("clients come and go while one login lasts", async (t) => {
       ["Skeria", "xterm-256color", "MTTS 269"],
       ["100 by 24"],
       ["UTF-8"],
-      [`Core.Hello {"client":"Skeria","version":"${project.version}"}`],
+      [
+        `Core.Hello {"client":"Skeria","version":"${project.version}"}`,
+        'Core.Supports.Set ["Char 1","Room 1"]',
+      ],
     ],
   );
 

@@ -22,6 +22,11 @@ const helloData = JSON.stringify({
   client: "Skeria",
   version: defaultDescription.version,
 });
+const supportsData = JSON.stringify(defaultDescription.gmcpPackages);
+const introduction = [
+  ...wire(255, 250, 201, "Core.Hello ", helloData, 255, 240),
+  ...wire(255, 250, 201, "Core.Supports.Set ", supportsData, 255, 240),
+];
 const text = (data: Uint8Array) => new TextDecoder().decode(data);
 
 /** A session recording into a journal that can be awaited. */
@@ -90,10 +95,13 @@ class Harness {
   }
 }
 
-/** Accept the kernel's connection, which begins by asking for GMCP. */
+/** Accept the kernel's connection, which begins with an announcement. */
 async function accept(server: FixtureServer) {
   const connection = await server.accept();
-  equal([...(await connection.receive(3))], [...greeting.bytes]);
+  equal(
+    [...(await connection.receive(greeting.bytes.length))],
+    [...greeting.bytes],
+  );
   return connection;
 }
 
@@ -637,8 +645,8 @@ test("another description can be set before connecting", async () => {
   );
   await connection.send(new Uint8Array([255, 253, 31]));
   equal(
-    [...(await connection.receive(12))],
-    [255, 251, 31, 255, 250, 31, 0, 80, 0, 50, 255, 240],
+    [...(await connection.receive(9))],
+    [255, 250, 31, 0, 80, 0, 50, 255, 240],
   );
   await connection.close();
   await harness.closed();
@@ -734,13 +742,12 @@ test("a GMCP message neither ends nor divides a line", async () => {
   equal(summarize(harness.events(1)), [
     ["option", "remote 201 on"],
     ["gmcp", "sent", "Core.Hello"],
+    ["gmcp", "sent", "Core.Supports.Set"],
     ["gmcp", "received", "Room.Info"],
     ["line", "newline", "You walk north."],
   ]);
   // The test must read what it was sent, or closing would look like an error.
-  await connection.receive(
-    wire(255, 250, 201, "Core.Hello ", helloData, 255, 240).length,
-  );
+  await connection.receive(introduction.length);
   await connection.close();
   await harness.closed();
   await server.close();
@@ -752,8 +759,7 @@ test("GMCP is sent under the rules for commands", async () => {
   equal(session.sendGmcp("Core.Ping"), { accepted: false, reason: "gmcp-off" });
   const frame = (text: string) => wire(255, 250, 201, text, 255, 240);
   await connection.send(new Uint8Array([255, 251, 201]));
-  const helloFrame = frame(`Core.Hello ${helloData}`);
-  equal([...(await connection.receive(helloFrame.length))], helloFrame);
+  equal([...(await connection.receive(introduction.length))], introduction);
 
   // One without data, one with, and one whose data is hidden by ECHO.
   session.sendGmcp("Core.Ping");
@@ -781,6 +787,7 @@ test("GMCP is sent under the rules for commands", async () => {
     ),
     [
       ["Core.Hello", helloData, undefined],
+      ["Core.Supports.Set", supportsData, undefined],
       ["Core.Ping", undefined, undefined],
       ["Core.Supports.Set", supports, undefined],
       ["Char.Login", undefined, "echo"],

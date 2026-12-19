@@ -12,6 +12,7 @@ import {
 } from "../../src/service/server.ts";
 import { splitLines } from "../../src/split-lines.ts";
 import { JsonlStore } from "../../src/storage/jsonl.ts";
+import { greeting as greetingStep } from "./dialogue.ts";
 import { ManualClock } from "./manual-clock.ts";
 import { MemoryFiles } from "./memory-files.ts";
 import { scriptedDial } from "./scripted-dial.ts";
@@ -22,8 +23,8 @@ const earlier = "01985f00-0000-7000-8000-000000000001";
 const started = "2026-01-01T00:00:00.000Z";
 const encoder = new TextEncoder();
 
-/** Asks for GMCP at the start of every connection. */
-const greeting = "\xff\xfd\xc9";
+/** What Skeria announces at the start of every connection. */
+const greeting = String.fromCharCode(...greetingStep.bytes);
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 2));
 
@@ -152,7 +153,7 @@ class Harness {
   async connect(): Promise<this> {
     this.session.connect("fixture", 4000);
     await settle();
-    equal(this.upstream.sent.splice(0), [greeting], "asks for GMCP");
+    equal(this.upstream.sent.splice(0), [greeting], "the greeting");
     return this;
   }
 
@@ -428,12 +429,12 @@ test("the last events are counted among the kinds asked for", async () => {
     return found.slice(1, -1);
   };
   const kinds = ["line", "connection"];
-  // 1 connection, 2 option, 3 Core.Hello, then each line and its messages.
+  // 1 connection, 2 option, 3 and 4 the introduction, then each line and its messages.
   const all = [
     "replay 1 connection",
-    "replay 4 line",
-    "replay 705 line",
-    "replay 1406 line",
+    "replay 5 line",
+    "replay 706 line",
+    "replay 1407 line",
   ];
   for (const last of [0, 1, 2, 3, 4, 5, 1_000_000])
     equal(
@@ -442,7 +443,7 @@ test("the last events are counted among the kinds asked for", async () => {
       `${last}`,
     );
   equal(await read({ kinds: ["input"], last: 3 }), []);
-  equal(await read({ last: 2 }), ["replay 2105 gmcp", "replay 2106 gmcp"]);
+  equal(await read({ last: 2 }), ["replay 2106 gmcp", "replay 2107 gmcp"]);
   const client = await harness.client();
   client.send({ id: "a", op: "subscribe", session: earlier, last: 1 });
   equal(brief(await client.next()), "error a unknown-session");
@@ -511,6 +512,7 @@ test("GMCP needs control, and goes out in order with commands", async () => {
   }
   equal(events, [
     ["Core.Hello", undefined, undefined],
+    ["Core.Supports.Set", undefined, undefined],
     ["Core.Ping", 1, "d"],
     ["Room.Get", 1, "e"],
     ["First", 1, "g"],

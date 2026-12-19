@@ -41,19 +41,51 @@ function choose(names: readonly string[]) {
   return undefined;
 }
 
+/** What Skeria asks for, best first. */
+const wanted: readonly Charset[] = ["UTF-8", "US-ASCII"];
+
 /**
- * RFC 2066. Skeria answers requests and makes none. Text is always decoded as
- * UTF-8, which includes US-ASCII.
+ * RFC 2066. Skeria makes a request of its own if the server agrees to hear one,
+ * and answers the server's. Text is always decoded as UTF-8, which includes
+ * US-ASCII.
  */
 export const charset: TelnetOption = {
   code: 42,
   accepts: ["local", "remote"],
+  asks: "local",
   open: (channel) => {
     let current: Charset | undefined;
+    let isWaiting = false;
+    const agree = (agreed: Charset) => {
+      if (agreed === current) return;
+      current = agreed;
+      channel.report({ kind: "charset", charset: agreed });
+    };
+    const answered = (payload: Uint8Array): boolean => {
+      if (!isWaiting) return false;
+      if (payload[0] === REJECTED) {
+        isWaiting = false;
+        return true;
+      }
+      const name = bytesAsText(payload.subarray(1)).toUpperCase();
+      const agreed = wanted.find((it) => it === name);
+      if (payload[0] !== ACCEPTED || agreed === undefined) return false;
+      isWaiting = false;
+      agree(agreed);
+      return true;
+    };
     return {
+      changed: (side, enabled) => {
+        if (side !== "local") return;
+        isWaiting = enabled;
+        if (!enabled) return;
+        const list = wanted.map((name) => `;${name}`).join("");
+        channel.send([REQUEST, ...new TextEncoder().encode(list)]);
+      },
       receive: (payload) => {
         if (payload[0] !== REQUEST) {
-          channel.diagnostic("ignored an unexpected character set message");
+          if (!answered(payload))
+            channel.diagnostic("ignored an unexpected character set message");
           return;
         }
         const choice = choose(namesIn(bytesAsText(payload.subarray(1))));
@@ -63,9 +95,7 @@ export const charset: TelnetOption = {
         }
         // The name is repeated exactly. It matched, so it is plain ASCII.
         channel.send([ACCEPTED, ...new TextEncoder().encode(choice.name)]);
-        if (choice.charset === current) return;
-        current = choice.charset;
-        channel.report({ kind: "charset", charset: current });
+        agree(choice.charset);
       },
     };
   },
