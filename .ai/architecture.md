@@ -1,57 +1,126 @@
 # Skeria architecture
 
-Draft for review · [Overview](overview.md) · [Workplan](workplan.md) · [Decisions](decisions.md)
+Updated 2026-12-19 · [Overview](overview.md) · [Decisions](decisions.md) · [Handoff and next steps](handoff.md)
 
-## Ownership and process boundaries
+This describes what is built. The [archived stage notes](archive/first-release/) have the evidence behind it. [docs/client-protocol.md](../docs/client-protocol.md) is the reference for the client protocol.
 
-Proposed starting point: one foreground kernel process per session, optionally launched by a supervisor. Each process owns its upstream socket, protocol state, event sequence, journal and command authority. A separate launcher could manage many sessions later.
+## Processes
+
+Each session is one kernel process. It owns the connection to the game, the Telnet state, the event sequence, the history and the question of who may send. There is no central daemon.
 
 ```text
-                         remote MUD
-                             ⇅ Telnet
-              ┌──────── session kernel ────────┐
-              │ transport ⇄ protocol machines  │
-              │       ↓              ↑         │
-              │ ordered events    input gate   │
-              │       ↓              ↑         │
-              │ journal → local JSONL service  │
-              └────────────────────────────────┘
-                   ⇅          ↓          ⇅
-              terminal     observer    script host
-                              ↓
-                         mapper / status
+                          remote MUD
+                              ⇅ Telnet over TCP
+              ┌───────── session kernel ─────────┐
+              │ connection → filters → events    │
+              │     ↑                    ↓       │
+              │ write queue           history ⇄ disk
+              │     ↑                    ↓       │
+              │  control  ← requests ← service   │
+              └──────────────────────────────────┘
+                    ⇅            ⇅           ⇅     Unix socket, JSON lines
+                ske play     observer    script host
+                                 ↓
+                          mapper or status
 ```
 
-The observer owns world-specific interpretation. Its output contract with downstream tools can evolve separately. The script host needs explicit command authority to act. None of these processes participates in acknowledging upstream reads.
+Observers, mappers and script hosts are separate processes, so that each can be suspended, debugged and restarted alone. Modules sharing the kernel's event loop would stop together at a breakpoint. No client takes part in reading from the game or answering negotiation.
 
-## Inside the kernel
+- `ske serve` runs a kernel in the foreground. `ske start` launches the same thing detached and returns once it is connected or has failed.
+- A lock file prevents two sessions with one name. The system releases it after a crash, so a new kernel can safely replace a stale socket.
+- A session ends when its connection does. The kernel saves the history, says `bye` to its clients and exits.
 
-1. **Runtime boundary.** Put txiki.js sockets, timers, file operations, signals and process lifecycle behind small adapters. Keep protocol machines in strict TypeScript with ESM and byte arrays. Test runtime behavior in the packaged executable as well as under development tooling.
-2. **Protocol boundary.** Parse Telnet control bytes before decoding text. Preserve state across reads, including escaped IAC, subnegotiation and partial characters. Handle negotiation replies inside the kernel. Separate decoded text, prompt boundaries, option events and structured extensions. Keep terminal styling available to renderers. Record whole lines, and publish the unfinished tail separately. Mark a line as a prompt only for GA or negotiated EOR. Avoid inferring room names or command outcomes.
-3. **Ordering.** Serialize events through one session sequencer. Record the connection generation so a reconnect is visible. Sequence numbers describe kernel observation order. They cannot establish which command caused an interleaved server message.
-4. **Journal.** Record commands and output in full, except the body of input sent while the server has ECHO enabled. Keep a recoverable sequence of transcript events with explicit gaps. Start with append-only JSONL if recovery and lookup costs are acceptable. Evaluate SQLite against the same replay interface. Define the difference between queued, written and durable before claiming crash guarantees.
-5. **Delivery.** Give each subscriber its own position in the history and its own writer. A lagging client reads older events from disk, so it needs no queue and is never disconnected for being slow. See [stage 6](stage-6-read-only-service.md#delivery). A stalled journal needs a separate policy. On storage failure, keep the connection interactive, signal degraded recording and report lost ranges on recovery. See [stage 5](stage-5-durable-history.md).
+## Source layout
 
-## Proposed local contract
+| Folder | Role |
+| --- | --- |
+| `src/runtime/` | Everything specific to txiki.js or macOS: sockets, files, launching, output |
+| `src/transport/` | One connection to the game: state, write queue and deadlines |
+| `src/telnet/` | The filters, negotiation, and one file for each option in `options/` |
+| `src/session/` | The event record, lines, styles, control and the in-memory history |
+| `src/storage/` | Saved history: a format-neutral interface, and the text format behind it |
+| `src/service/` | The client protocol |
+| `src/kernel/` | Puts a running kernel together |
+| `src/cli/` | The `ske` commands. They are ordinary clients of the protocol |
 
-Use UTF-8 JSON objects delimited by LF. Bound frame sizes before parsing. Prefer a per-user Unix socket where supported. Evaluate authenticated loopback TCP for portability. Do not expose a remote listener by default.
+`src/telnet/`, `src/session/`, `src/transport/` and `src/service/` use no runtime-specific API.
 
-Illustrative exchange, one object per line, with the client sending the first request and the kernel sending the remaining records:
+## From bytes to events
 
-```jsonl
-{"v":1,"id":"a","op":"subscribe","after":41}
-{"v":1,"type":"subscribed","id":"a","session":"01a28d88-…","through":42}
-{"v":1,"type":"event","replay":true,"event":{"v":1,"session":"01a28d88-…","seq":42,"time":"…","generation":1,"kind":"line","ending":"newline","text":"North exit"}}
-{"v":1,"type":"live"}
-{"v":1,"type":"event","replay":false,"event":{"v":1,"session":"01a28d88-…","seq":43,"time":"…","generation":1,"kind":"line","ending":"ga","text":"> "}}
-```
+Input from the game passes through a fixed sequence of state machines. Each has its own buffer and holds back only what it cannot settle yet.
 
-The read-only part is built; [docs/client-protocol.md](../docs/client-protocol.md) is its reference. A subscription is only a position in the history, so there is no queue to overflow and no seam between replayed and live events. Scope cursors to a unique session ID for each kernel run, separate from the friendly name. Let clients read earlier sessions' history read-only. Clients checkpoint after processing and tolerate duplicates across reconnects.
+| Order | Filter | Holds back |
+| --- | --- | --- |
+| 1 | Telnet controls | An unfinished command or subnegotiation, up to 64 KiB |
+| 2 | UTF-8 | An unfinished character |
+| 3 | Escape sequences | An unfinished sequence, up to 4,096 characters |
+| 4 | Line endings | A final CR |
+| 5 | Lines | The unfinished line, published live as the tail |
 
-Separate requests and replies from transcript events. Start clients read-only. All local clients are trusted. Grant one writer at a time and let any client take over without the holder's cooperation. Notify the previous holder, revoke grants on client disconnect or upstream reconnect, and reject stale grants at dispatch. Distinguish acceptance, socket write and server response. Never retry ambiguous commands automatically. Replay has no path to the transport writer. External automation must also suppress actions while catching up, and act only on whole lines or on a tail it recognizes as a prompt.
+- **Where a read ends changes nothing in the record.** Tests cut the same session at every position, including inside every option.
+- **A line is whole, and is plain text.** Styles and the original escape sequences are kept beside it, so the exact line can be rebuilt, apart from invalid UTF-8.
+- **The tail is the only partial text.** It is published at once, has no number and is not in the history.
+- **A prompt is marked only by GA or negotiated EOR.** For any other prompt, a client can recognize the tail and ask the kernel to commit it. The kernel never guesses.
+- **A future encoding takes the place of the UTF-8 filter,** with its own buffer, and must encode commands to match. Decompression would go first.
 
-## Decisions still open
+## Telnet options
 
-- Which Telnet options and character sets belong in the first compatibility target.
-- Retention and durability limits, deferred in the [decision record](decisions.md#future-concerns).
-- Whether future remote clients need WSS once remote terminal access has been tried.
+`negotiation.ts` tracks each side of each option and knows none by name. Adding an option takes a file, a test and one line in the list. It also needs a place in `test/txiki/seams.ts`, which tests reads that end inside an option.
+
+- **Skeria announces what it supports as soon as it connects,** and refuses everything else.
+- **An option listens from our offer onward,** not only once the game agrees, because some games go on at once. GMCP is kept even from a game that never agrees.
+- **Once GMCP is on, Skeria sends `Core.Hello` and `Core.Supports.Set`.** It sends no other GMCP message by itself, and passes each one it receives on unread.
+- **`ClientDescription` holds everything Skeria says about itself.** It is set before connecting. No client's window changes it.
+
+## Events and history
+
+- **Sequence numbers alone decide the order.** They count up from 1 without skipping. They show what the kernel observed, not which command caused which output.
+- **A session ID and a sequence number name an event for good.** Each kernel run has a new ID.
+- **Commands are recorded in full, before they are sent.** The exception is input sent while the game has ECHO on, whose text is left out.
+- **Recent events stay in memory, up to 4 MiB,** and are written to text files as they arrive. The recorder is a position in memory, not a second queue.
+- **Reading from the game pauses if saving falls far behind,** but never waits for storage that has failed. Then play goes on, recording is reported as degraded, and lost events become an explicit gap.
+- **A damaged record costs only itself.** Saved files are never repaired or changed.
+- **Written means handed to macOS.** It survives a crash of the kernel, but perhaps not a power failure.
+
+## Clients
+
+- **A subscription is a position in the history.** The kernel reads from memory, or from disk for a client that is far behind. There is no queue for each client, no overflow and no seam between replayed and live events. A slow client is never disconnected for it, and delays nobody.
+- **Control is a numbered grant.** One client has it at a time, and any client may take it. Numbers are never reused, so a client that was suspended during a takeover cannot send with its old one. A takeover discards what the last holder had queued.
+- **Nothing is ever sent twice.** The outcome of a command is written, discarded or uncertain. A client that lost the answer looks for its request ID in the history.
+- **Replay cannot send,** because the history has no path to the connection. A client must itself avoid acting on replayed events.
+
+## Rules learned from the runtime
+
+These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks the basic runtime behavior, and [stage 1](archive/first-release/stage-1-runtime.md) has the full list.
+
+- Cancel a connection with `socket.close()`. `writer.abort()` can hang.
+- Never use `console` in the kernel, because a full pipe blocks everything. Write command output to `/dev/stdout`, and try again when it is full.
+- Never decode outside bytes with `TextDecoder`. One damaged character can corrupt the text after it. Use `Utf8Filter`. The [draft bug report](../etc/txiki-textdecoder-bug.md) has the evidence.
+- A client that disconnects before it is accepted would end the process. `local-server.ts` overrides an internal method to prevent that, and refuses to start if the method is missing.
+- `DecompressionStream` dropped the bytes after the end of a compressed stream in a quick check. This matters if MCCP2 is ever added.
+
+## Targets
+
+`npm run measure` checks the built program against these. All are met. [Stage 0](archive/first-release/stage-0-baseline.md#targets-and-measurement) has the method and [stage 8](archive/first-release/stage-8-independent-clients.md#measurements) the results.
+
+| Measure | Target |
+| --- | --- |
+| Latency in either direction | p50 2 ms, p99 10 ms. With a client suspended, p99 10 ms |
+| Resident memory | 32 MB idle, 64 MB under load |
+| Catch-up | 10,000 events in 1 s |
+| Start after a crash with 100 MB of history | 5 s |
+| Executable | 8 MB |
+
+## Known limits
+
+- History and logs grow without limit, and the only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
+- Settings can be changed only in code.
+- Output that arrives while a player types in `ske play` appears in the middle of the line.
+- A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.
+- 32 clients can connect. When they have, `ske status`, `stop` and `shutdown` cannot.
+- Text in an encoding other than UTF-8 or US-ASCII is damaged.
+
+## Still open
+
+- Whether one process for each session stays right once several run at a time.
+- Whether remote clients need a network protocol, once a remote terminal session has been tried.

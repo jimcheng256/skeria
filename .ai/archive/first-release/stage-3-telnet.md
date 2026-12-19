@@ -1,6 +1,6 @@
 # Stage 3 Telnet protocol
 
-Approved · 2026-12-19, with the text filters revised the same day during stage 4 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Fixture](stage-0-fixture.md)
+Approved · 2026-12-19, with the text filters revised the same day during stage 4 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · [Fixture](stage-0-fixture.md)
 
 ## What exists
 

@@ -1,6 +1,6 @@
 # Stage 1 runtime and lifecycle findings
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md)
+Approved · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md)
 
 Measured with `tjs` 26.11.0 on macOS 26.7.4, x86_64. `npm run check` formats, lints, type-checks, builds `dist/skeria-probe` and tests that executable. The probe is test equipment, not the kernel.
 

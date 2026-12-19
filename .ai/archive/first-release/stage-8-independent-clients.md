@@ -1,6 +1,6 @@
 # Stage 8 independent clients and packaging
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Overview](overview.md) · User documentation: [usage](../docs/usage.md)
+Approved · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · [Overview](../../overview.md) · User documentation: [usage](../../../docs/usage.md)
 
 ## What exists
 
@@ -55,7 +55,7 @@ How this differs from the agreed method:
 
 ## Unresolved limitations
 
-- A crash of the kernel loses the game connection, and perhaps events not yet handed to macOS. A power failure may lose more. See [future concerns](decisions.md#future-concerns).
+- A crash of the kernel loses the game connection, and perhaps events not yet handed to macOS. A power failure may lose more. See [future concerns](../../decisions.md#future-concerns).
 - History and logs grow without limit.
 - GMCP, CHARSET, TTYPE, NAWS and MCCP2 are refused. They come in [stage 9](workplan.md#9-add-optional-protocols). So does any encoding other than UTF-8.
 - Output that arrives while a player types in `ske play` appears in the middle of the line.
@@ -65,4 +65,4 @@ How this differs from the agreed method:
 
 ## Next
 
-This completes the first release. Stage 9 adds optional protocols, which come before any more experiments with live servers ([decision 11](decisions.md)).
+This completes the first release. Stage 9 adds optional protocols, which come before any more experiments with live servers ([decision 11](../../decisions.md)).

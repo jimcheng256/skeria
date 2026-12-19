@@ -1,10 +1,10 @@
 # Stage 9 optional protocols
 
-Approved plan · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Stage 3](stage-3-telnet.md)
+Approved plan · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · [Stage 3](stage-3-telnet.md)
 
 Decisions 28 to 33 are the user's. The user approved the rest of this plan on 2026-12-19.
 
-**Progress:** 9a and 9b are committed. The changes from the [first live test](#first-live-test) await review.
+**Progress:** Complete. 9a, 9b and the changes from the [first live test](#first-live-test) are committed.
 
 ## Scope
 

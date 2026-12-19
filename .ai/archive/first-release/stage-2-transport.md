@@ -1,6 +1,6 @@
 # Stage 2 upstream transport
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Runtime findings](stage-1-runtime.md)
+Approved · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · [Runtime findings](stage-1-runtime.md)
 
 ## What exists
 

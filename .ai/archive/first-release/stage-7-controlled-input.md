@@ -1,6 +1,6 @@
 # Stage 7 controlled input
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · User documentation: [usage](../docs/usage.md), [client protocol](../docs/client-protocol.md)
+Approved · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · User documentation: [usage](../../../docs/usage.md), [client protocol](../../../docs/client-protocol.md)
 
 ## What exists
 

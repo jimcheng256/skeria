@@ -1,6 +1,6 @@
 # Stage 5 durable history
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Stage 4](stage-4-session-record.md)
+Approved · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · [Stage 4](stage-4-session-record.md)
 
 ## What exists
 
@@ -11,7 +11,7 @@ Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) �
 | `src/storage/recorder.ts` | Copies memory to storage, retries, and reports health. Knows nothing of formats |
 | `src/storage/history.ts` | The running session's history, read from memory and storage as one |
 | `src/storage/files.ts`, `src/runtime/files.ts` | The file operations needed, and their txiki.js version |
-| `src/runtime/locations.ts` | Works out the XDG locations in [decision 21](decisions.md). Creates nothing |
+| `src/runtime/locations.ts` | Works out the XDG locations in [decision 21](../../decisions.md). Creates nothing |
 | `src/session/identity.ts` | Creates UUIDv7 session IDs |
 
 No kernel program connects these to a live session yet. That comes with the local service in stage 6.
@@ -31,7 +31,7 @@ The recorder is a cursor over the in-memory history, not a second queue. Whateve
 | Recorded | In memory with its final number. Clients may see it |
 | Written | Handed to macOS. Survives a crash of the kernel, but perhaps not a power failure |
 
-Nothing asks macOS to flush to the physical disk. That remains a [future concern](decisions.md#future-concerns).
+Nothing asks macOS to flush to the physical disk. That remains a [future concern](../../decisions.md#future-concerns).
 
 ## When storage fails
 

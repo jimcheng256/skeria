@@ -1,6 +1,6 @@
 # Skeria implementation workplan
 
-Draft for review · [Overview](overview.md) · [Architecture](architecture.md) · [Decisions](decisions.md)
+Complete, archived 2026-12-19 · [Overview](../../overview.md) · [Architecture](../../architecture.md) · [Decisions](../../decisions.md)
 
 Each stage ends with a demonstrable result. Record evidence, decisions and invariants in /.ai/. Keep sanitized test fixtures alongside tests. Use local servers throughout. The first release ends at stage 8.
 
@@ -51,8 +51,8 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 
 - Put storage behind a format-neutral interface that receives already numbered events.
 - Prototype append-only JSONL with a bounded writer, rotation, cursor lookup and recovery of a truncated final record. Distinguish tail damage from interior corruption. Compare SQLite if indexing, atomicity or throughput warrants it.
-- Decode history files with `Utf8Filter`, not the runtime's `TextDecoder` ([decision 20](decisions.md)), so a damaged record cannot corrupt the ones after it.
-- Leave flush strategy, retention and disk-space limits as [future concerns](decisions.md#future-concerns). Specify how a restart avoids reusing a previously published identity. Give each kernel run a new session ID, separate from its friendly name, and keep earlier sessions readable.
+- Decode history files with `Utf8Filter`, not the runtime's `TextDecoder` ([decision 20](../../decisions.md)), so a damaged record cannot corrupt the ones after it.
+- Leave flush strategy, retention and disk-space limits as [future concerns](../../decisions.md#future-concerns). Specify how a restart avoids reusing a previously published identity. Give each kernel run a new session ID, separate from its friendly name, and keep earlier sessions readable.
 - Inject slow storage, full disk, permission loss and forced termination. Make recording health visible even when the journal cannot accept events. Record known gaps and mark unknown loss explicitly.
 
 **Exit** — Restart reads all confirmed durable events in order. A damaged record never silently disappears. Demonstrate the agreed failure policy and measure recovery time.
@@ -60,7 +60,7 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 ## 6. Deliver read-only JSONL
 
 - Select local transport from stage 1. Restrict access before sharing history. Define version negotiation, request IDs, errors, maximum frame bytes, subscription filters and cursor behavior.
-- Decode client messages with `Utf8Filter`, not the runtime's `TextDecoder` ([decision 20](decisions.md)).
+- Decode client messages with `Utf8Filter`, not the runtime's `TextDecoder` ([decision 20](../../decisions.md)).
 - Implement status, subscribe, catch-up and unsubscribe. Test fragmented UTF-8, multiple records per read, invalid objects, unknown versions and expired cursors.
 - Before exposing partial lines, add an escape-sequence filter between UTF-8 and line endings, following Atlantis. It holds an unfinished sequence until it is complete, so neither the tail nor an event ends partway through one. Set a length limit, and let a newline or a new escape end a broken sequence so it cannot hide the text after it. Pass styling through. Decide then whether clients receive raw sequences or parsed styles.
 - Publish partial-line events as more of an unfinished line arrives. Give each one the line's text so far, when the line started and a revision that changes with every update. They are live only: they have no sequence number and are not replayed, but a new subscriber receives the current one. A slow client may skip to the latest.
@@ -73,7 +73,7 @@ Each stage ends with a demonstrable result. Record evidence, decisions and invar
 - Implement acquire, release, takeover and send. Any client may take over without the holder's cooperation; notify the previous holder. Scope a grant to a client and connection generation. Validate again when dequeuing. Keep kernel negotiation independent of user command ownership.
 - Let a client commit the partial line as a recognized prompt. The request names the generation and revision that the client saw. If more text has arrived or the line has already ended, refuse it, so a late request cannot divide a line. Record a distinct ending for such lines. This needs no command authority, because it sends nothing to the server.
 - Define acknowledgements, duplicate request handling and ambiguous write failures. Reject stale grants and read-only send attempts. Avoid reconnect retries.
-- Add a `disconnect` request. A session ends with its connection ([decision 27](decisions.md)).
+- Add a `disconnect` request. A session ends with its connection ([decision 27](../../decisions.md)).
 - Build a minimal interactive client. Exercise two contenders, paused writers, explicit takeover, disconnect during write and history replay while a live writer is attached.
 
 **Exit** — The fixture server sees exactly the authorized commands in order during normal operation. Faults yield explicit uncertainty without automatic resends. Replay and revoked clients cannot issue writes through their old grants. A recognized prompt is committed once, ahead of its answer, and a request based on an outdated partial line changes nothing.

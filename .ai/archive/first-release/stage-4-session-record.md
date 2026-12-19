@@ -1,6 +1,6 @@
 # Stage 4 session record
 
-Approved · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.md) · [Fixture](stage-0-fixture.md)
+Approved · 2026-12-19 · [Decisions](../../decisions.md) · [Workplan](workplan.md) · [Fixture](stage-0-fixture.md)
 
 ## What exists
 
@@ -45,7 +45,7 @@ This follows Atlantis's current journal design, which also keeps the unfinished 
 
 **Time.** A line's `time` is when its first byte arrived after the previous newline or prompt mark, even if that byte was only part of a character. Telnet controls do not count, and neither does the CR of an LF CR ending. All bytes of one read share its time.
 
-**Unmarked prompts.** A prompt with no mark stays in the tail until the server ends the line, so it is numbered after the answer to it. Its time is earlier, which shows what came first. If the server sends no newline after the answer, the next text continues the same line. The kernel does not guess. An observer can recognize such a prompt from the tail. From stage 7 it can also ask the kernel to commit it, which puts the prompt ahead of its answer; see [decision 18](decisions.md).
+**Unmarked prompts.** A prompt with no mark stays in the tail until the server ends the line, so it is numbered after the answer to it. Its time is earlier, which shows what came first. If the server sends no newline after the answer, the next text continues the same line. The kernel does not guess. An observer can recognize such a prompt from the tail. From stage 7 it can also ask the kernel to commit it, which puts the prompt ahead of its answer; see [decision 18](../../decisions.md).
 
 **Automation.** A script acts on whole lines, or on a tail that its own heuristic recognizes as a prompt.
 

@@ -1,25 +1,47 @@
 # Skeria project overview
 
-Draft for review · [Architecture](architecture.md) · [Implementation plan](workplan.md) · [Decisions](decisions.md)
+Updated 2026-12-19 · [Architecture](architecture.md) · [Decisions](decisions.md) · [Handoff and next steps](handoff.md) · User documentation: [usage](../docs/usage.md)
 
-Skeria keeps a MUD session alive while the programs using it come and go. A player can close a terminal, restart a mapper under a debugger, and attach again without logging back into the game. Persistence here means independence from clients. A daemon crash or network failure can still end the upstream connection.
+Skeria keeps a MUD session alive while the programs using it come and go. A player can close a terminal, restart a mapper under a debugger, and attach again without logging back into the game. Persistence here means independence from clients. A crash of the kernel or a network failure still ends the connection, and the session ends with it. The saved history stays readable.
+
+The project is Skeria and its program is `ske`.
 
 ## A session in use
 
-A player starts Skeria and connects to a world. In separate terminal panes they open a command line with scrolling output, a status display and a map. The command line can send input. The other panes subscribe to events. A game-specific observer turns output into facts about rooms and combat. The mapper can consume those facts independently.
+A player starts a session, which connects to a world in the background. In separate terminal panes they open `ske play` to read and type, a status display and a map. One client at a time has control and can send. The others follow the events. A game-specific observer turns output into facts about rooms and combat, and a mapper can use those facts independently.
 
-The player pauses the observer at a breakpoint. Telnet negotiation, journaling and interactive play continue. When the observer resumes, it requests events after its last processed position. If history has expired, it can tell the player that its state is incomplete. Replaying the walk through a dungeon must never walk the character through it again.
+The player pauses the observer at a breakpoint. Telnet negotiation, recording and interactive play continue. When the observer resumes, it carries on from the last event it processed. Anything that could not be saved appears as an explicit gap, so the observer can tell the player that its state is incomplete. Replaying the walk through a dungeon never walks the character through it again.
+
+## Where it stands
+
+The first release and the optional Telnet protocols are built, and the [workplan](archive/first-release/workplan.md) for them is complete.
+
+- **The program:** start, play, watch, send, stop and replay from the command line. See [usage](../docs/usage.md).
+- **The client protocol:** JSON over a local Unix socket, for separate programs. See [client protocol](../docs/client-protocol.md).
+- **Telnet:** ECHO, SUPPRESS-GO-AHEAD, EOR, terminal type with MTTS, window size, CHARSET and GMCP.
+- **Examples:** a practice game, and a room observer that shares no code with the kernel.
+
+The scenario above runs as an automated test against the built program and a local game. The built program has also negotiated with one live game, logged in with a test name and shown a long test page intact. **It has not been used for real play yet.**
+
+It runs on macOS on this machine only, built with txiki.js 26.11.0.
+
+## What we learned
+
+- **Separate programs work well.** The kernel needs no knowledge of its clients. A suspended one costs nothing but its place in the history.
+- **History is the center of the design.** Live output, catching up and replay are the same thing read from different positions. This removed the queues and overflow rules first planned for each client.
+- **A session is simpler when it ends with its connection.** Reconnecting within one was built, tried and removed.
+- **Games differ from the standards and from recordings of themselves.** One live game sent data before it had agreed to an option, and held back its login prompt for about 8 seconds when Skeria did not name the GMCP packages it wants. Neither showed in a recording of the same game made by another client.
 
 ## Design lineage
 
-- **Knit and Loupe** supply the starting problem of sharing a connection and a record of traffic. Make ordered history useful to live clients, offline tools and tests.
-- **Atlantis** motivates keeping presentation and scripting replaceable. A native GUI and a terminal client should be able to share a session without sharing a renderer.
-- **Atelier and the Xi discussion** inform the choice of small, independently inspectable programs with explicit messages. Skeria owns the session even when every consumer is absent.
+- **Knit and Loupe** supplied the starting problem of sharing a connection and a record of traffic. Skeria follows Knit in what it announces to a game.
+- **Atlantis** motivates keeping presentation and scripting replaceable. Its chain of input filters, its terminal type and its choice of character set are the models for Skeria's.
+- **Atelier, Plan 9 and Xi** inform the choice of small, independently inspectable programs with explicit messages. Unlike an editor, a MUD keeps sending when no view is attached, so history and lag are part of the contract.
 
-These are design influences. Compatibility with their code or wire formats is outside the initial scope.
+These are influences. Where they conflict with Skeria's plans, Skeria's are definitive. Compatibility with their code or file formats is not a goal.
 
-## First useful release
+## Outside the scope
 
-Demonstrate a packaged txiki.js process, one upstream Telnet connection, a replayable transcript, and two local JSONL clients. One client sends commands and the other can disconnect and catch up. Prove this against a scripted local server with no real credentials.
+TLS to the game, privacy handling beyond ECHO, platforms other than macOS, a Telnet server for other clients, automation inside the kernel, window management and a public network endpoint.
 
-Upstream TLS, privacy filtering beyond ECHO, platforms other than macOS, a full downstream Telnet server, embedded automation, a window manager and a public network endpoint are outside this milestone. A multiplexer such as rex or Zellij can arrange the panes. Remote access can initially reuse a remote terminal session. A particular multiplexer, UI library or private network should never be required by the kernel.
+A multiplexer such as rex or Zellij can arrange the panes, and a remote terminal session can give access from elsewhere. The kernel must never require a particular multiplexer, interface library or private network. Anything specific to one game stays out of this repository.

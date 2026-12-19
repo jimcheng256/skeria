@@ -1,5 +1,5 @@
 /*
- * Measures the built program against the targets in .ai/stage-0-baseline.md.
+ * Measures the built program against the targets in .ai/architecture.md.
  * Run it with "npm run measure" on an otherwise quiet computer. It takes a few
  * minutes. This one process is the game and the clients, so it has one clock.
  */

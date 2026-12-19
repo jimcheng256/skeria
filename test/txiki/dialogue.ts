@@ -1,6 +1,9 @@
 import project from "../../package.json" with { type: "json" };
 
-/** The synthetic session specified in .ai/stage-0-fixture.md. */
+/**
+ * One step of the synthetic session, which is specified in
+ * .ai/archive/first-release/stage-0-fixture.md.
+ */
 export interface Step {
   /** Server text, an automatic kernel reply, or a client command. */
   readonly from: "server" | "kernel" | "client";

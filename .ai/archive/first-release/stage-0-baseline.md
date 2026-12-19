@@ -1,6 +1,6 @@
 # Stage 0 baseline
 
-Approved · 2026-12-19 · [Fixture](stage-0-fixture.md) · [Decisions](decisions.md) · [Workplan](workplan.md)
+Approved · 2026-12-19 · [Fixture](stage-0-fixture.md) · [Decisions](../../decisions.md) · [Workplan](workplan.md)
 
 Findings come from read-only inspection of knit `85f046b`, loupe `b252691`, atelier `2e116bf` and Atlantis `7d12ae9`. Their test suites were not run. These projects are evidence only; Skeria's plans take precedence.
 
