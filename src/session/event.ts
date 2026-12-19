@@ -1,5 +1,5 @@
 import type { Side } from "../telnet/options/option.ts";
-import type { OptionReport } from "../telnet/options/reports.ts";
+import type { GmcpMessage, OptionReport } from "../telnet/options/reports.ts";
 import type { CloseCause, WriteOutcome } from "../transport/upstream.ts";
 import type { LineEnding } from "./lines.ts";
 import type { StyledText } from "./styled-text.ts";
@@ -32,12 +32,18 @@ export type EventBody =
       readonly enabled: boolean;
     }
   /** What an option that is on found out. */
-  | OptionReport
+  | Exclude<OptionReport, { kind: "gmcp" }>
+  /**
+   * A GMCP message. One that a client sent says where it came from, and one sent
+   * while the server had ECHO on leaves out its data.
+   */
+  | ({ readonly kind: "gmcp"; readonly omitted?: "echo" } & GmcpMessage &
+      InputSource)
   /** A command was queued for the server, which may not have received it. */
   | ({ readonly kind: "input"; readonly text: string } & InputSource)
   /** The same, sent while the server had ECHO on, so the text is left out. */
   | ({ readonly kind: "input"; readonly omitted: "echo" } & InputSource)
-  /** The input with this sequence number was not fully written. */
+  /** The input or GMCP message with this number was not fully written. */
   | {
       readonly kind: "input-failed";
       readonly input: number;

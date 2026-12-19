@@ -4,7 +4,7 @@ Approved plan · 2026-12-19 · [Decisions](decisions.md) · [Workplan](workplan.
 
 Decisions 28 to 33 are the user's. The user approved the rest of this plan on 2026-12-19.
 
-**Progress:** 9a is written and awaits review. 9b has not been started.
+**Progress:** 9a and 9b are complete and approved.
 
 ## Scope
 
@@ -135,7 +135,24 @@ There is no command-line form for now. Choosing packages automatically is also l
 
 - `ske play` shows nothing for a GMCP message, even in the middle of a line.
 - `ske tail` and `ske replay` leave GMCP out of their normal view and include it with `--json`.
-- `--last N` does not count GMCP messages. Otherwise a game that sends many could leave a returning player with an empty screen.
+- `--last N` counts only what the view can show, so GMCP counts with `--json` and not otherwise. Otherwise a game that sends many could leave a returning player with an empty screen.
+
+### As built
+
+- The kernel does the counting for `--last N`, through a new `last` field in `subscribe`. It looks further and further back until it has enough events of the kinds asked for.
+- A GMCP message that a client sends is limited to 4 KiB with its framing, as a command is. `input-failed` covers both.
+- The memory that GMCP data takes counts toward the history limit, so a flood holds the game back as text does.
+- The practice game sends `Room.Info`, and its `client` command shows the `Core.Hello` it received.
+
+### Reads that end inside an option
+
+The user met this problem in earlier tools, so it has tests of its own. `test/txiki/seams.ts` is one line and a prompt with every option turned on, used and turned off among them. The record and the replies must be the same when it is cut:
+
+- at any two places, in the parser
+- at any place by the kernel's own 4 KiB slices
+- at any place, and at all of them, as packets sent to the built program 2 ms apart
+
+Text before half an option is published at once. Removing any part of the state kept between reads makes these tests fail. Add each new option to the file.
 
 ## Effects on existing work
 

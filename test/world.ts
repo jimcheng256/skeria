@@ -44,9 +44,13 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
     TJS_HOME: join(root, "tjs"),
   };
   const sockets: Socket[] = [];
+  const greetings = new Map<Socket, Promise<Uint8Array>>();
   const server = createServer((socket) => {
     socket.on("error", () => undefined);
     sockets.push(socket);
+    const greeting = readGreeting(socket);
+    greeting.catch(() => undefined);
+    greetings.set(socket, greeting);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -78,13 +82,21 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
     pids.add(ready.pid);
     return ready;
   };
-  /** Wait until the server has a connection, and return the newest. */
+  /**
+   * Wait until the server has a connection, and return the newest. The kernel
+   * begins by asking for GMCP, and that has been read already.
+   */
   const connection = async (count = 1) => {
     for (let waited = 0; sockets.length < count; waited += 10) {
       assert.ok(waited < 5_000, "the kernel did not connect");
       await sleep(10);
     }
-    return sockets.at(-1) as Socket;
+    const socket = sockets.at(-1) as Socket;
+    assert.deepEqual(
+      [...((await greetings.get(socket)) ?? [])],
+      [255, 253, 201],
+    );
+    return socket;
   };
   /** Run a command that goes on until it is told to stop. */
   const follow = (...args: string[]) => {
@@ -124,6 +136,14 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
     await rm(root, { recursive: true, force: true });
   });
   return { root, home, env, port, run, ok, start, status, connection, follow };
+}
+
+async function readGreeting(socket: Socket): Promise<Uint8Array> {
+  for (;;) {
+    const bytes = socket.read(3) as Uint8Array | null;
+    if (bytes !== null) return bytes;
+    await once(socket, "readable");
+  }
 }
 
 /** Everything the server has received, as text. */

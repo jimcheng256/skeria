@@ -1,6 +1,9 @@
+import { version } from "../../package.json";
+
 /** What Skeria tells a server about itself. */
 export interface ClientDescription {
   readonly name: string;
+  readonly version: string;
   /** A terminfo name. */
   readonly terminalType: string;
   /** The sum of the MTTS flags that apply. */
@@ -21,6 +24,7 @@ export const mtts = {
 /** Used unless the kernel is given another one before it connects. */
 export const defaultDescription: ClientDescription = {
   name: "Skeria",
+  version,
   terminalType: "xterm-256color",
   terminalFeatures: mtts.ansi + mtts.utf8 + mtts.colors256 + mtts.trueColor,
   columns: 100,

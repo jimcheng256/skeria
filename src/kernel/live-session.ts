@@ -148,6 +148,10 @@ export class LiveSession implements ServedSession {
     return this.#session.send(text, sender);
   }
 
+  sendGmcp(name: string, data: string | undefined, sender: Sender): SendResult {
+    return this.#session.sendGmcp(name, data, sender);
+  }
+
   commit(generation: number, revision: number): number | undefined {
     return this.#session.commit(generation, revision);
   }

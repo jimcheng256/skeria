@@ -17,14 +17,15 @@ Try it from a shell:
 
 A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.
 
-| `op`          | Fields                                    | Answer                              |
-| ------------- | ----------------------------------------- | ----------------------------------- |
-| `status`      |                                           | `status`                            |
-| `sessions`    |                                           | `sessions`: every saved session     |
-| `subscribe`   | `after`, `session`, `kinds`, all optional | `subscribed`, then events           |
-| `unsubscribe` |                                           | `unsubscribed`. No events follow it |
+| `op`          | Fields                                            | Answer                              |
+| ------------- | ------------------------------------------------- | ----------------------------------- |
+| `status`      |                                                   | `status`                            |
+| `sessions`    |                                                   | `sessions`: every saved session     |
+| `subscribe`   | `after`, `last`, `session`, `kinds`, all optional | `subscribed`, then events           |
+| `unsubscribe` |                                                   | `unsubscribed`. No events follow it |
 
 - **`after`** is the number of the last event you have handled. Use 0 for everything. Without it, you get only what is new.
+- **`last`** begins that many events back instead, counting only the `kinds` you ask for. It works only for the running session.
 - **`session`** is the ID of an earlier session. Without it, you get the running one.
 - **`kinds`** is a list of the event kinds you want, such as `["line"]`.
 
@@ -32,19 +33,21 @@ A client can have one subscription at a time.
 
 ### Sending commands
 
-| `op`         | Fields                   | Answer                                                       |
-| ------------ | ------------------------ | ------------------------------------------------------------ |
-| `acquire`    | `takeover`, optional     | `acquired`, with a `grant` and the connection's `generation` |
-| `release`    | `grant`                  | `released`                                                   |
-| `send`       | `grant`, `text`          | `accepted`, then `settled`                                   |
-| `commit`     | `generation`, `revision` | `committed`, with the `seq` of the line                      |
-| `disconnect` | `generation`             | `disconnecting`                                              |
+| `op`         | Fields                               | Answer                                                       |
+| ------------ | ------------------------------------ | ------------------------------------------------------------ |
+| `acquire`    | `takeover`, optional                 | `acquired`, with a `grant` and the connection's `generation` |
+| `release`    | `grant`                              | `released`                                                   |
+| `send`       | `grant`, `text`                      | `accepted`, then `settled`                                   |
+| `gmcp`       | `grant`, `package`, `data`, optional | `accepted`, then `settled`                                   |
+| `commit`     | `generation`, `revision`             | `committed`, with the `seq` of the line                      |
+| `disconnect` | `generation`                         | `disconnecting`                                              |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason`: `takeover` or `connection-ended`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
   - `written`: it was handed to the system. The game may still not have received it.
   - `discarded`: it was not sent.
   - `uncertain`: the connection ended while it was being sent.
+- **Sending GMCP.** `package` is a name such as `Core.Supports.Set`, and `data` is a string that usually holds JSON. They are sent as they are. The rules are those of `send`, and `settled` means the same. It fails with `gmcp-off` if the game has not turned on GMCP.
 - **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
 
@@ -58,6 +61,7 @@ A client can have one subscription at a time.
 | `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended           |
 | `not-connected`                        | There is no connection to the game                              |
 | `backlog`                              | The game has stopped reading, and too many commands are waiting |
+| `gmcp-off`                             | The game has not turned on GMCP                                 |
 | `stale-tail`                           | The unfinished line has changed                                 |
 | `storage-failed`                       | The history could not be read                                   |
 | `too-many-clients`                     | 32 clients are connected already                                |
@@ -87,20 +91,27 @@ A client can have one subscription at a time.
 
 `session` and `seq` identify an event for good. `seq` counts up from 1 without skipping and alone decides the order. `generation` counts connections to the game.
 
-| `kind`         | Fields                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `line`         | `text` and `ending`, with `spans` and `controls` if it has any                                                           |
-| `input`        | `text`, or `"omitted":"echo"` if the game had turned off echo. Also the `grant` and the ID of the `request` that sent it |
-| `control`      | `state`: `acquired` or `released`, with the `grant`. If `acquired`, `takeover` says whether another client lost control  |
-| `input-failed` | `input`, the `seq` of the command, and `outcome`: `discarded` or `uncertain`                                             |
-| `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause`                                             |
-| `option`       | A Telnet option that changed: `side`, `option` and `enabled`                                                             |
-| `charset`      | `charset`: `UTF-8` or `US-ASCII`, agreed with the game. After `US-ASCII`, commands with other characters are refused     |
-| `diagnostic`   | `message`: something the game sent that Skeria could not use                                                             |
+| `kind`         | Fields                                                                                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `line`         | `text` and `ending`, with `spans` and `controls` if it has any                                                                                                                                                                         |
+| `input`        | `text`, or `"omitted":"echo"` if the game had turned off echo. Also the `grant` and the ID of the `request` that sent it                                                                                                               |
+| `control`      | `state`: `acquired` or `released`, with the `grant`. If `acquired`, `takeover` says whether another client lost control                                                                                                                |
+| `input-failed` | `input`, the `seq` of the command or GMCP message, and `outcome`: `discarded` or `uncertain`                                                                                                                                           |
+| `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause`                                                                                                                                                           |
+| `option`       | A Telnet option that changed: `side`, `option` and `enabled`                                                                                                                                                                           |
+| `charset`      | `charset`: `UTF-8` or `US-ASCII`, agreed with the game. After `US-ASCII`, commands with other characters are refused                                                                                                                   |
+| `gmcp`         | A GMCP message: `direction` (`received` or `sent`), `package`, and `data` as text if there is any. If a client sent it, also the `grant` and `request`. `"omitted":"echo"` replaces the `data` sent while the game had turned off echo |
+| `diagnostic`   | `message`: something the game sent that Skeria could not use                                                                                                                                                                           |
 
 A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `committed` if a client recognized a prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.
 
 A line's `time` is when it began to arrive. It can be earlier than that of the events before it.
+
+### GMCP
+
+Skeria asks every game for GMCP. Once it is on, Skeria sends `Core.Hello` with its name and version, and nothing more by itself. Many games send little until a client names the packages it wants, with a message such as `Core.Supports.Set`. That choice applies to the whole session, not to one client.
+
+Every message that arrives becomes an event, whether or not anyone asked for it. `data` has not been checked, so be ready for text that is not JSON. A message can arrive in the middle of a line, and then its event comes before the line's.
 
 ## Styles
 

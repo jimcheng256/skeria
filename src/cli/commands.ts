@@ -15,7 +15,7 @@ import { JsonlStore } from "../storage/jsonl.ts";
 import { parsePort, UsageError, type Options } from "./arguments.ts";
 import { KernelClient, KernelError } from "./kernel-client.ts";
 import { play as playSession } from "./play.ts";
-import { Renderer } from "./render.ts";
+import { readableKinds, Renderer } from "./render.ts";
 
 const stopMilliseconds = 10_000;
 const answerMilliseconds = 2_000;
@@ -331,9 +331,9 @@ export async function tail(context: Context): Promise<void> {
   if (after !== undefined && context.options.last !== undefined)
     throw new UsageError("use --after or --last, not both");
   const client = await connect(name, context.locations);
-  const { latest } = await client.expect("hello");
   await client.request("subscribe", {
-    after: after ?? Math.max(0, latest - last),
+    ...(after === undefined ? { last } : { after }),
+    ...(!context.options.json && { kinds: readableKinds }),
   });
   await client.expect("subscribed");
   const print = printer(context);

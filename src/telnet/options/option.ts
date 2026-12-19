@@ -33,6 +33,8 @@ export interface TelnetOption {
   readonly code: number;
   /** The sides on which the server may turn it on. */
   readonly accepts: readonly Side[];
+  /** The side to ask for as soon as the connection opens, if any. */
+  readonly asks?: Side;
   /** Called once for every connection. Absent if being on is all there is. */
   readonly open?: (
     channel: OptionChannel,

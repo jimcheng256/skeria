@@ -22,14 +22,15 @@ export interface NegotiationObserver {
 interface Entry {
   readonly option: TelnetOption;
   readonly enabled: Set<Side>;
+  /** Asked for, and not answered yet. */
+  readonly requested: Set<Side>;
   readonly handler: OptionHandler | undefined;
 }
 
 /**
- * Turns options on and off for one connection, whatever they mean. It only ever
- * answers. Because nothing is requested from this end, each side of an option is
- * simply on or off. A message that asks for the current state gets no answer,
- * which is what prevents loops.
+ * Turns options on and off for one connection, whatever they mean. A message
+ * that asks for the current state gets no answer, and neither does the server's
+ * answer to a request of ours. That is what prevents loops.
  */
 export class Negotiation {
   readonly #observer: NegotiationObserver;
@@ -55,9 +56,21 @@ export class Negotiation {
           },
         };
         const handler = option.open?.(channel, description);
-        return [option.code, { option, enabled: new Set(), handler }];
+        return [
+          option.code,
+          { option, enabled: new Set(), requested: new Set(), handler },
+        ];
       }),
     );
+  }
+
+  /** Ask once for each option that is worth asking for. */
+  start(): void {
+    for (const { option, requested } of this.#entries.values()) {
+      if (option.asks === undefined) continue;
+      requested.add(option.asks);
+      this.#reply(option.asks === "remote" ? DO : WILL, option.code);
+    }
   }
 
   isEnabled(side: Side, option: number): boolean {
@@ -69,8 +82,10 @@ export class Negotiation {
     const enabled = verb === WILL || verb === DO;
     const [yes, no] =
       side === "remote" ? ([DO, DONT] as const) : ([WILL, WONT] as const);
-    if (enabled === this.isEnabled(side, option)) return;
     const entry = this.#entries.get(option);
+    // Whatever the server says about an option that we asked for is its answer.
+    const isAnswer = entry?.requested.delete(side) ?? false;
+    if (enabled === this.isEnabled(side, option)) return;
     // An option that is not supported is never on, so this is an offer.
     if (entry === undefined || !entry.option.accepts.includes(side)) {
       this.#reply(no, option);
@@ -78,7 +93,7 @@ export class Negotiation {
     }
     if (enabled) entry.enabled.add(side);
     else entry.enabled.delete(side);
-    this.#reply(enabled ? yes : no, option);
+    if (!isAnswer) this.#reply(enabled ? yes : no, option);
     this.#observer.option(side, option, enabled);
     entry.handler?.changed?.(side, enabled);
   }

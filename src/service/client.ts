@@ -35,6 +35,8 @@ export interface ServedSession {
   readonly control: Control;
   /** Throws a RangeError if the text cannot be a command. */
   send(text: string, sender: Sender): SendResult;
+  /** The same, for a GMCP message. */
+  sendGmcp(name: string, data: string | undefined, sender: Sender): SendResult;
   /** Returns the number of the line, or undefined if the tail has changed. */
   commit(generation: number, revision: number): number | undefined;
   disconnect(generation: number): boolean;
@@ -52,6 +54,12 @@ export interface ClientOptions {
 const batchLength = 64 * 1024;
 /** How many events are looked at before letting other work run. */
 const batchEvents = 500;
+
+const refusals = {
+  "not-connected": "not connected to the game",
+  backlog: "the game is not reading, and too many commands are waiting",
+  "gmcp-off": "the game has not turned on GMCP",
+};
 
 type Subscribe = Extract<Request, { op: "subscribe" }>;
 
@@ -193,7 +201,14 @@ export class Client {
         await this.#send({ type: "released", id });
         break;
       case "send":
-        await this.#sendCommand(id, request.grant, request.text);
+        await this.#submit(id, request.grant, (sender) =>
+          this.#options.session.send(request.text, sender),
+        );
+        break;
+      case "gmcp":
+        await this.#submit(id, request.grant, (sender) =>
+          this.#options.session.sendGmcp(request.package, request.data, sender),
+        );
         break;
       case "commit": {
         const { generation, revision } = request;
@@ -237,23 +252,21 @@ export class Client {
     return grant;
   }
 
-  async #sendCommand(id: string, number: number, text: string): Promise<void> {
+  async #submit(
+    id: string,
+    number: number,
+    send: (sender: Sender) => SendResult,
+  ): Promise<void> {
     const grant = this.#requireGrant(id, number);
     let result: SendResult;
     try {
-      result = this.#options.session.send(text, { grant, request: id });
+      result = send({ grant, request: id });
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       throw new RequestError("bad-request", error.message, id);
     }
     if (!result.accepted)
-      throw new RequestError(
-        result.reason,
-        result.reason === "backlog"
-          ? "the game is not reading, and too many commands are waiting"
-          : "not connected to the game",
-        id,
-      );
+      throw new RequestError(result.reason, refusals[result.reason], id);
     const { seq, outcome } = result;
     const accepted = this.#send({ type: "accepted", id, seq });
     // The next request need not wait for the server to take this one.
@@ -266,7 +279,7 @@ export class Client {
   }
 
   async #subscribe(request: Subscribe): Promise<void> {
-    const { id, session: wanted, after } = request;
+    const { id, session: wanted, after, last } = request;
     const { session } = this.#options;
     if (this.#subscription !== undefined)
       throw new RequestError(
@@ -282,6 +295,12 @@ export class Client {
       }))
     )
       throw new RequestError("unknown-session", `no session ${wanted}`, id);
+    if (!isLive && last !== undefined)
+      throw new RequestError(
+        "bad-request",
+        `"last" is only for the running session`,
+        id,
+      );
     const through = session.latest;
     if (isLive && after !== undefined && after > through)
       throw new RequestError(
@@ -302,7 +321,7 @@ export class Client {
       through: isLive ? through : null,
     }).catch(() => undefined);
     const work = isLive
-      ? this.#follow(subscription, request, after ?? through, through)
+      ? this.#follow(subscription, request, through)
       : this.#replayStored(subscription, request, wanted);
     subscription.done = work
       .catch(async (error: unknown) => {
@@ -328,14 +347,17 @@ export class Client {
 
   async #follow(
     subscription: Subscription,
-    { kinds }: Subscribe,
-    after: number,
+    { kinds, after, last }: Subscribe,
     through: number,
   ): Promise<void> {
     const { session } = this.#options;
     const isCancelled = () => subscription.cancelled;
     const wantsLines = kinds === undefined || kinds.has("line");
-    let next = after;
+    let next =
+      last === undefined
+        ? (after ?? through)
+        : await this.#before(subscription, last, kinds, through);
+    if (isCancelled()) return;
     let isLive = false;
     let revision = 0;
     let recording: RecordingHealth | undefined;
@@ -383,6 +405,34 @@ export class Client {
       if (this.#stopping) return;
       await Promise.race([changed, subscription.wake.promise]);
       if (isCancelled()) return;
+    }
+  }
+
+  /**
+   * The position before the last events of some kinds. Others can be far more
+   * common, so look further and further back until there are enough.
+   */
+  async #before(
+    subscription: Subscription,
+    last: number,
+    kinds: Subscribe["kinds"],
+    through: number,
+  ): Promise<number> {
+    if (kinds === undefined || last === 0) return Math.max(0, through - last);
+    for (let reach = last; ; reach *= 4) {
+      const from = Math.max(0, through - reach);
+      const found: number[] = [];
+      let seen = 0;
+      for await (const item of this.#options.session.replay(from)) {
+        if (item.type === "event" && item.event.seq > through) break;
+        if (item.type === "event" && kinds.has(item.event.kind))
+          found.push(item.event.seq);
+        if (++seen % batchEvents === 0) await nextTurn();
+        if (subscription.cancelled) return through;
+      }
+      const first = found.at(-last);
+      if (first !== undefined) return first - 1;
+      if (from === 0) return 0;
     }
   }
 

@@ -22,7 +22,9 @@ export function eventCost(event: SessionEvent): number {
       ? event.message
       : "text" in event
         ? event.text
-        : "";
+        : event.kind === "gmcp"
+          ? event.package + (event.data ?? "")
+          : "";
   const marks =
     event.kind === "line"
       ? (event.spans?.length ?? 0) + (event.controls?.length ?? 0)

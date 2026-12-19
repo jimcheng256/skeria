@@ -6,7 +6,7 @@ import {
 import { readPieces } from "../split-lines.ts";
 import { ECHO } from "../telnet/options/echo.ts";
 import type { KernelClient } from "./kernel-client.ts";
-import type { Renderer } from "./render.ts";
+import { readableKinds, type Renderer } from "./render.ts";
 import { Typing } from "./typing.ts";
 
 /**
@@ -60,11 +60,11 @@ class Player {
 
   async run(): Promise<void> {
     const { client, last } = this.#options;
-    const { latest } = await client.expect("hello");
+    await client.expect("hello");
     await client.request("status");
     const { status } = await client.expect("status");
     this.#hide(status.serverEchoes);
-    await client.request("subscribe", { after: Math.max(0, latest - last) });
+    await client.request("subscribe", { last, kinds: readableKinds });
     if (status.connection.name === "connected")
       await this.#acquire(this.#options.takeover);
     const listening = this.#listen();

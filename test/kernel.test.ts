@@ -156,6 +156,43 @@ test("a slow reader gets everything", async (t) => {
   assert.equal(output().split("\n").length, total + 3);
 });
 
+test("GMCP is recorded but does not crowd out the lines", async (t) => {
+  const { start, connection, follow, ok, status } = await world(t);
+  const { session } = await start();
+  const socket = await connection();
+  const message = Buffer.concat([
+    Buffer.from([255, 250, 201]),
+    Buffer.from('Char.Vitals {"hp":10}'),
+    Buffer.from([255, 240]),
+  ]);
+  socket.write(Buffer.from([255, 251, 201]));
+  socket.write("Market Square\r\n");
+  for (let count = 0; count < 100; count++) socket.write(message);
+  socket.write("You wa");
+  socket.write(message);
+  socket.write("ve.\r\n");
+  while ((await status()).latest < 106) await sleep(10);
+
+  // First, because a player's control is an event too.
+  const data = follow("tail", "demo", "--json", "--last", "3");
+  await data.until("You wave.");
+  const views = [
+    follow("play", "demo"),
+    follow("tail", "demo"),
+    follow("tail", "demo", "--last", "5"),
+  ];
+  await Promise.all(views.map((view) => view.until("You wave.\n")));
+  for (const view of views) {
+    assert.match(view.output(), /Market Square\nYou wave\.\n/);
+    assert.doesNotMatch(view.output(), /Vitals/);
+  }
+  assert.equal(data.output().match(/Char\.Vitals/g)?.length, 2);
+  await ok("stop", "demo");
+  assert.doesNotMatch(await ok("replay", session), /Vitals/);
+  const events = await ok("replay", session, "--json");
+  assert.equal(events.match(/Char\.Vitals/g)?.length, 101);
+});
+
 test("a reader that leaves early ends the command quietly", async (t) => {
   const { start, connection, follow } = await world(t);
   await start();

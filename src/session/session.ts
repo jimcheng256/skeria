@@ -1,5 +1,7 @@
 import type { Clock } from "../clock.ts";
 import type { ClientDescription } from "../telnet/description.ts";
+import { GMCP, gmcpPayload } from "../telnet/options/gmcp.ts";
+import { encodeSubnegotiation } from "../telnet/tokenizer.ts";
 import type { Charset } from "../telnet/options/reports.ts";
 import {
   encodeLine,
@@ -59,7 +61,10 @@ export interface SessionOptions {
 }
 
 export type SendResult =
-  | { readonly accepted: false; readonly reason: "not-connected" | "backlog" }
+  | {
+      readonly accepted: false;
+      readonly reason: "not-connected" | "backlog" | "gmcp-off";
+    }
   | {
       readonly accepted: true;
       /** The sequence number of the input event. */
@@ -156,31 +161,58 @@ export class Session {
    */
   send(line: string, sender?: Sender): SendResult {
     const bytes = encodeLine(line);
-    if (bytes.length > maximumCommandBytes)
-      throw new RangeError(
-        `a command is limited to ${maximumCommandBytes} bytes`,
-      );
     // Changing the command into something else would be worse than refusing it.
     if (
       this.#conversation?.charset === "US-ASCII" &&
       bytes.some((byte) => byte > 127)
     )
       throw new RangeError("this game accepts only US-ASCII characters");
+    return this.#submit(
+      bytes,
+      this.serverEchoes
+        ? { kind: "input", omitted: "echo" }
+        : { kind: "input", text: line },
+      sender,
+    );
+  }
+
+  /** Send one GMCP message, under the same rules as a command. */
+  sendGmcp(name: string, data?: string, sender?: Sender): SendResult {
+    const payload = gmcpPayload(name, data);
+    const { protocol } = this.#conversation ?? {};
+    if (protocol !== undefined && !protocol.speaksGmcp)
+      return { accepted: false, reason: "gmcp-off" };
+    const isOmitted = this.serverEchoes && data !== undefined;
+    return this.#submit(
+      encodeSubnegotiation(GMCP, payload),
+      {
+        kind: "gmcp",
+        direction: "sent",
+        package: name,
+        ...(isOmitted ? { omitted: "echo" } : data !== undefined && { data }),
+      },
+      sender,
+    );
+  }
+
+  #submit(
+    bytes: Uint8Array,
+    body: Extract<EventBody, { kind: "input" | "gmcp" }>,
+    sender: Sender | undefined,
+  ): SendResult {
+    if (bytes.length > maximumCommandBytes)
+      throw new RangeError(
+        `a command is limited to ${maximumCommandBytes} bytes`,
+      );
     if (this.#upstream.state.name !== "connected")
       return { accepted: false, reason: "not-connected" };
     if (this.#upstream.queuedBytes + bytes.length > maximumCommandBacklog)
       return { accepted: false, reason: "backlog" };
     const { generation } = this.#upstream;
-    const source = sender && {
-      grant: sender.grant.number,
-      request: sender.request,
-    };
-    const seq = this.#record(
-      generation,
-      this.#conversation?.protocol.serverEchoes
-        ? { kind: "input", omitted: "echo", ...source }
-        : { kind: "input", text: line, ...source },
-    );
+    const seq = this.#record(generation, {
+      ...body,
+      ...(sender && { grant: sender.grant.number, request: sender.request }),
+    });
     const isAllowed = () => sender?.grant.isTaken !== true;
     const write = this.#upstream.write(generation, bytes, isAllowed);
     const outcome = write.then((result) => {
@@ -250,6 +282,7 @@ export class Session {
         host,
         port,
       });
+      this.#conversation.protocol.start();
     } else if (state.name === "closed") {
       // Release any held text before saying that the connection ended.
       this.#conversation?.protocol.end();
@@ -316,7 +349,7 @@ export class Session {
         record({ kind: "option", side, option, enabled });
       },
       report: (report) => {
-        conversation.charset = report.charset;
+        if (report.kind === "charset") conversation.charset = report.charset;
         record(report);
       },
       diagnostic: (message) => {

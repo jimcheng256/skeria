@@ -1,3 +1,5 @@
+import project from "../../package.json" with { type: "json" };
+
 /** The synthetic session specified in .ai/stage-0-fixture.md. */
 export interface Step {
   /** Server text, an automatic kernel reply, or a client command. */
@@ -10,6 +12,12 @@ const step = (from: Step["from"], hex: string): Step => ({
   bytes: Uint8Array.from(hex.split(" "), (byte) => Number.parseInt(byte, 16)),
 });
 
+/** Asks for GMCP, as the first bytes on every connection. */
+export const greeting: Step = step("kernel", "ff fd c9");
+
+const hello = `Core.Hello ${JSON.stringify({ client: "Skeria", version: project.version })}`;
+
+/** What follows the greeting. */
 export const dialogue: readonly Step[] = [
   step(
     "server",
@@ -18,7 +26,7 @@ export const dialogue: readonly Step[] = [
   step("server", "ff fb 19 ff fb 03 ff fd 1f ff fb c9"),
   step(
     "kernel",
-    "ff fd 19 ff fe 03 ff fb 1f ff fa 1f 00 64 00 18 ff f0 ff fe c9",
+    `ff fd 19 ff fe 03 ff fb 1f ff fa 1f 00 64 00 18 ff f0 ff fa c9 ${Array.from(hello, (it) => it.charCodeAt(0).toString(16)).join(" ")} ff f0`,
   ),
   step("server", "4e 61 6d 65 3a 20"),
   step("client", "74 65 73 74 65 72 0d 0a"),
@@ -46,6 +54,8 @@ export const expectedProtocol: readonly (readonly string[])[] = [
   ["text", "Welcome to Fixture.\n"],
   ["option", "remote 25 on"],
   ["option", "local 31 on"],
+  ["option", "remote 201 on"],
+  ["gmcp", "sent", "Core.Hello"],
   ["text", "Name: "],
   ["input", "tester"],
   ["text", "Password: "],
@@ -68,6 +78,8 @@ export const expectedRecord: readonly (readonly string[])[] = [
   ["line", "newline", "Welcome to Fixture."],
   ["option", "remote 25 on"],
   ["option", "local 31 on"],
+  ["option", "remote 201 on"],
+  ["gmcp", "sent", "Core.Hello"],
   ["input", "tester"],
   ["option", "remote 1 on"],
   ["line", "ga", "Name: Password: "],

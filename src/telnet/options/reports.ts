@@ -4,6 +4,14 @@
  */
 export type OptionReport =
   /** The server and Skeria agreed on a character set. */
-  { readonly kind: "charset"; readonly charset: Charset };
+  | { readonly kind: "charset"; readonly charset: Charset }
+  | ({ readonly kind: "gmcp" } & GmcpMessage);
 
 export type Charset = "UTF-8" | "US-ASCII";
+
+export interface GmcpMessage {
+  readonly direction: "received" | "sent";
+  readonly package: string;
+  /** The rest of the message as text, usually JSON. Absent if there is none. */
+  readonly data?: string;
+}

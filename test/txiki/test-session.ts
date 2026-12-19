@@ -5,18 +5,23 @@ import { defaultDescription } from "../../src/telnet/description.ts";
 import type { SessionEvent } from "../../src/session/event.ts";
 import { newSessionId } from "../../src/session/identity.ts";
 import { originalText } from "../../src/session/styled-text.ts";
-import { MemoryJournal } from "../../src/session/journal.ts";
+import { eventCost, MemoryJournal } from "../../src/session/journal.ts";
 import { maximumCommandBytes, Session } from "../../src/session/session.ts";
 import type { Dialer } from "../../src/transport/upstream.ts";
 import { JsonlStore } from "../../src/storage/jsonl.ts";
-import { dialogue, expectedRecord } from "./dialogue.ts";
+import { dialogue, expectedRecord, greeting } from "./dialogue.ts";
 import { FixtureServer, type FixtureConnection } from "./fixture-server.ts";
 import { scriptedDial } from "./scripted-dial.ts";
 import { MemoryFiles } from "./memory-files.ts";
 import { wire } from "./transcript.ts";
+import { everyOption } from "./seams.ts";
 import { equal, runSuite, test, within } from "./suite.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
+const helloData = JSON.stringify({
+  client: "Skeria",
+  version: defaultDescription.version,
+});
 const text = (data: Uint8Array) => new TextDecoder().decode(data);
 
 /** A session recording into a journal that can be awaited. */
@@ -85,10 +90,17 @@ class Harness {
   }
 }
 
+/** Accept the kernel's connection, which begins by asking for GMCP. */
+async function accept(server: FixtureServer) {
+  const connection = await server.accept();
+  equal([...(await connection.receive(3))], [...greeting.bytes]);
+  return connection;
+}
+
 async function connected(harness = new Harness()) {
   const server = await FixtureServer.listen();
   const generation = harness.session.connect("127.0.0.1", server.port);
-  const connection = await server.accept();
+  const connection = await accept(server);
   await harness.until(
     () => harness.session.state.name === "connected",
     "connected",
@@ -114,6 +126,8 @@ function brief(event: SessionEvent): string[] {
       return ["input-failed", `${event.input} ${event.outcome}`];
     case "charset":
       return ["charset", event.charset];
+    case "gmcp":
+      return ["gmcp", event.direction, event.package];
     case "control":
       return ["control", `${event.state} ${event.grant}`];
     case "diagnostic":
@@ -211,8 +225,8 @@ test("the tail is published live but enters the history only when whole", async 
   await connection.send(bytes("me: "));
   await harness.tail("Name: ");
   // A read that leaves the tail alone does not announce it again.
-  await connection.send(new Uint8Array([255, 251, 201]));
-  equal([...(await connection.receive(3))], [255, 254, 201]);
+  await connection.send(new Uint8Array([255, 251, 200]));
+  equal([...(await connection.receive(3))], [255, 254, 200]);
   equal(harness.tails, ["Na", "Name: "]);
   equal(summarize(harness.events()), [
     ["connection", "open"],
@@ -475,7 +489,7 @@ test("a reconnection is visible and starts with fresh state", async () => {
   equal(session.send("lost"), { accepted: false, reason: "not-connected" });
 
   equal(session.connect("127.0.0.1", server.port), 2);
-  const second = await server.accept();
+  const second = await accept(server);
   await second.send(new Uint8Array([0xa9, 0x62]));
   await harness.tail("\ufffdb");
   session.send("shown");
@@ -674,13 +688,149 @@ test("a game that chose US-ASCII gets nothing else", async () => {
   await connection.close();
   await harness.closed();
   session.connect("127.0.0.1", server.port);
-  const second = await server.accept();
+  const second = await accept(server);
   await harness.until(() => session.state.name === "connected", "connected");
   equal(refuses(), false);
   equal(text(await second.receive(7)), "café\r\n");
   await second.close();
   await harness.closed();
   await server.close();
+});
+
+test("the kernel's own slices can cut an option anywhere", async () => {
+  // A long read is processed in slices of 4 KiB, and can pause between them.
+  const slice = 4 * 1024;
+  const record = async (before: number) => {
+    const scripted = scriptedDial();
+    const harness = new Harness(scripted.dial);
+    harness.session.connect("fixture", 1);
+    await settle();
+    const padding = bytes(`${"x".repeat(before - 2)}\r\n`);
+    scripted.deliver(Uint8Array.from([...padding, ...everyOption]));
+    await settle();
+    scripted.finish();
+    await harness.closed();
+    return {
+      events: summarize(harness.events(2)),
+      sent: scripted.sent.join(""),
+    };
+  };
+  const wanted = await record(2);
+  equal(wanted.events.length > 15, true);
+  for (let at = 1; at < everyOption.length; at++)
+    equal(await record(slice - at), wanted, `cut at ${at}`);
+});
+
+test("a GMCP message neither ends nor divides a line", async () => {
+  const { harness, server, connection } = await connected();
+  await connection.send(new Uint8Array([255, 251, 201]));
+  await connection.send(bytes("You wal"));
+  await connection.send(
+    Uint8Array.from(
+      wire(255, 250, 201, "Room.Info {}", 255, 240, "k north.\r\n"),
+    ),
+  );
+  await harness.line("You walk north.");
+  equal(summarize(harness.events(1)), [
+    ["option", "remote 201 on"],
+    ["gmcp", "sent", "Core.Hello"],
+    ["gmcp", "received", "Room.Info"],
+    ["line", "newline", "You walk north."],
+  ]);
+  // The test must read what it was sent, or closing would look like an error.
+  await connection.receive(
+    wire(255, 250, 201, "Core.Hello ", helloData, 255, 240).length,
+  );
+  await connection.close();
+  await harness.closed();
+  await server.close();
+});
+
+test("GMCP is sent under the rules for commands", async () => {
+  const { harness, server, connection } = await connected();
+  const { session } = harness;
+  equal(session.sendGmcp("Core.Ping"), { accepted: false, reason: "gmcp-off" });
+  const frame = (text: string) => wire(255, 250, 201, text, 255, 240);
+  await connection.send(new Uint8Array([255, 251, 201]));
+  const helloFrame = frame(`Core.Hello ${helloData}`);
+  equal([...(await connection.receive(helloFrame.length))], helloFrame);
+
+  // One without data, one with, and one whose data is hidden by ECHO.
+  session.sendGmcp("Core.Ping");
+  const supports = '["Room 1"]';
+  session.sendGmcp("Core.Supports.Set", supports);
+  await connection.send(new Uint8Array([255, 251, 1]));
+  await harness.until(() => session.serverEchoes, "ECHO");
+  session.sendGmcp("Char.Login", '{"password":"synthetic-é"}');
+  session.sendGmcp("Core.Ping");
+  const wanted = [
+    ...frame("Core.Ping"),
+    ...frame(`Core.Supports.Set ${supports}`),
+    255,
+    253,
+    1,
+    ...frame('Char.Login {"password":"synthetic-é"}'),
+    ...frame("Core.Ping"),
+  ];
+  equal([...(await connection.receive(wanted.length))], wanted);
+  const sent = harness.events().filter(({ kind }) => kind === "gmcp");
+  equal(
+    sent.map(
+      (event) =>
+        event.kind === "gmcp" && [event.package, event.data, event.omitted],
+    ),
+    [
+      ["Core.Hello", helloData, undefined],
+      ["Core.Ping", undefined, undefined],
+      ["Core.Supports.Set", supports, undefined],
+      ["Char.Login", undefined, "echo"],
+      ["Core.Ping", undefined, undefined],
+    ],
+  );
+
+  const before = harness.events().length;
+  for (const [name, data] of [
+    ["", undefined],
+    ["Two Words", undefined],
+    ["A\n", undefined],
+    ["Long", "y".repeat(maximumCommandBytes - 9)],
+  ] as const) {
+    let error = "";
+    try {
+      session.sendGmcp(name, data);
+    } catch (caught) {
+      error = (caught as Error).name;
+    }
+    equal(error, "RangeError", name);
+  }
+  equal(harness.events().length, before, "refused messages leave no event");
+  equal(
+    session.sendGmcp("Long", "y".repeat(maximumCommandBytes - 10)).accepted,
+    true,
+  );
+  await connection.receive(maximumCommandBytes);
+  await connection.close();
+  await harness.closed();
+  equal(session.sendGmcp("Core.Ping"), {
+    accepted: false,
+    reason: "not-connected",
+  });
+  await server.close();
+});
+
+test("the memory that GMCP takes is counted", () => {
+  const event = (data?: string): SessionEvent => ({
+    v: 1,
+    session: "run-1",
+    seq: 1,
+    time: "",
+    generation: 1,
+    kind: "gmcp",
+    direction: "received",
+    package: "Room.Info",
+    ...(data !== undefined && { data }),
+  });
+  equal(eventCost(event("x".repeat(1_000))) - eventCost(event()), 2_000);
 });
 
 await runSuite();

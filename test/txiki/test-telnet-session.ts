@@ -2,7 +2,7 @@ import { dialTcp } from "../../src/runtime/tcp.ts";
 import { systemClock } from "../../src/clock.ts";
 import { encodeLine } from "../../src/telnet/protocol.ts";
 import { Upstream } from "../../src/transport/upstream.ts";
-import { dialogue, expectedProtocol } from "./dialogue.ts";
+import { dialogue, expectedProtocol, greeting } from "./dialogue.ts";
 import { FixtureServer } from "./fixture-server.ts";
 import { equal, runSuite, test, within } from "./suite.ts";
 import { Transcript } from "./transcript.ts";
@@ -17,7 +17,11 @@ test("the synthetic session plays over a real connection", async () => {
     dial: dialTcp,
     clock: systemClock,
     observer: {
-      state: ({ name }) => {
+      state: ({ name }, generation) => {
+        if (name === "connected") {
+          transcript.protocol.start();
+          void upstream.write(generation, new Uint8Array(transcript.replies));
+        }
         if (name === "closed") ended.resolve(undefined);
       },
       data: (bytes, generation) => {
@@ -34,6 +38,7 @@ test("the synthetic session plays over a real connection", async () => {
   const generation = upstream.connect("127.0.0.1", server.port);
   const connection = await server.accept();
 
+  equal([...(await connection.receive(3))], [...greeting.bytes]);
   let sent = 0;
   for (const { from, bytes } of dialogue) {
     if (from === "server") {
@@ -52,7 +57,12 @@ test("the synthetic session plays over a real connection", async () => {
   await connection.close();
   await within(ended.promise, "the end");
   transcript.protocol.end();
-  equal(transcript.events, expectedProtocol);
+  equal(
+    transcript.events.map((event) =>
+      event[0] === "gmcp" ? event.slice(0, 3) : event,
+    ),
+    expectedProtocol,
+  );
   equal(transcript.diagnostics, []);
   await server.close();
 });

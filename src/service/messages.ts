@@ -17,11 +17,12 @@ export const maximumRequestBytes = 64 * 1024;
 
 const maximumIdLength = 128;
 
-const eventKinds = [
+export const eventKinds = [
   "connection",
   "line",
   "option",
   "charset",
+  "gmcp",
   "input",
   "input-failed",
   "control",
@@ -37,12 +38,20 @@ export type Request = { readonly id: string } & (
       readonly op: "subscribe";
       readonly session?: string;
       readonly after?: number;
+      /** Begin this many events back, counting only the kinds asked for. */
+      readonly last?: number;
       readonly kinds?: ReadonlySet<EventKind>;
     }
   | { readonly op: "unsubscribe" }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
+  | {
+      readonly op: "gmcp";
+      readonly grant: number;
+      readonly package: string;
+      readonly data?: string;
+    }
   | {
       readonly op: "commit";
       readonly generation: number;
@@ -67,6 +76,8 @@ export type ErrorCode =
   | "not-connected"
   /** The server is not reading, and too much waits for it already. */
   | "backlog"
+  /** The server has not turned on GMCP. */
+  | "gmcp-off"
   /** The unfinished line is no longer the one named. */
   | "stale-tail";
 
@@ -232,6 +243,25 @@ export function parseRequest(bytes: Uint8Array): Request {
         throw new RequestError("bad-request", `"text" must be a string`, id);
       return { op, id, grant: countIn(object, "grant", id), text };
     }
+    case "gmcp": {
+      const { package: name, data } = object;
+      if (typeof name !== "string")
+        throw new RequestError("bad-request", `"package" must be a string`, id);
+      if (data !== undefined && typeof data !== "string")
+        throw new RequestError(
+          "bad-request",
+          `"data" must be a string, such as JSON text`,
+          id,
+        );
+      const grant = countIn(object, "grant", id);
+      return {
+        op,
+        id,
+        grant,
+        package: name,
+        ...(data !== undefined && { data }),
+      };
+    }
     case "commit":
       return {
         op,
@@ -268,6 +298,8 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
   const { session, kinds } = object;
   const after =
     object["after"] === undefined ? undefined : countIn(object, "after", id);
+  const last =
+    object["last"] === undefined ? undefined : countIn(object, "last", id);
   const refuse = (message: string) =>
     new RequestError("bad-request", message, id);
   if (session !== undefined && typeof session !== "string")
@@ -277,11 +309,14 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     !(Array.isArray(kinds) && kinds.length > 0 && kinds.every(isKind))
   )
     throw refuse(`"kinds" must list some of ${eventKinds.join(", ")}`);
+  if (after !== undefined && last !== undefined)
+    throw refuse(`use "after" or "last", not both`);
   return {
     op: "subscribe",
     id,
     ...(session !== undefined && { session }),
     ...(after !== undefined && { after }),
+    ...(last !== undefined && { last }),
     ...(kinds !== undefined && { kinds: new Set(kinds) }),
   };
 }

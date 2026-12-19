@@ -1,6 +1,7 @@
 import { charset } from "./charset.ts";
 import { echo } from "./echo.ts";
 import { endOfRecord } from "./end-of-record.ts";
+import { gmcp } from "./gmcp.ts";
 import type { TelnetOption } from "./option.ts";
 import { suppressGoAhead } from "./suppress-go-ahead.ts";
 import { terminalType } from "./terminal-type.ts";
@@ -14,4 +15,5 @@ export const supportedOptions: readonly TelnetOption[] = [
   terminalType,
   windowSize,
   charset,
+  gmcp,
 ];

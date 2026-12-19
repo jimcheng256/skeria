@@ -8,7 +8,7 @@ import type { OptionReport } from "../../src/telnet/options/reports.ts";
 /** Collects protocol events in comparable form, merging adjacent text. */
 export class Transcript implements ProtocolObserver {
   readonly protocol: TelnetProtocol;
-  readonly events: [kind: string, value?: string][] = [];
+  readonly events: string[][] = [];
   readonly diagnostics: string[] = [];
   readonly replies: number[] = [];
 
@@ -36,7 +36,17 @@ export class Transcript implements ProtocolObserver {
   }
 
   report(report: OptionReport): void {
-    this.events.push([report.kind, report.charset]);
+    if (report.kind === "charset")
+      this.events.push(["charset", report.charset]);
+    else {
+      const { direction, data } = report;
+      this.events.push([
+        "gmcp",
+        direction,
+        report.package,
+        ...(data === undefined ? [] : [data]),
+      ]);
+    }
   }
 
   reply(bytes: Uint8Array): void {

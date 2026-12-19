@@ -36,7 +36,7 @@ Skeria needs no importer for knit logs in the first release. Stage 3 can read th
 
 ## Initial protocol scope
 
-The kernel sends no negotiation of its own at first; it only answers.
+The kernel sends no negotiation of its own at first; it only answers. Since stage 9 it asks for GMCP when it connects.
 
 | Option | Server offers (`WILL`) | Server asks (`DO`) |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ The kernel sends no negotiation of its own at first; it only answers.
 | EOR (25) | Accept with `DO` | Refuse with `WONT` |
 | All others | Refuse with `DONT` | Refuse with `WONT` |
 
-GA produces a prompt whenever it arrives. EOR produces one only while enabled. Text is UTF-8, with invalid bytes replaced by U+FFFD. BINARY, GMCP and compression are refused. [Stage 9](stage-9-optional-protocols.md) added NAWS, TTYPE and CHARSET.
+GA produces a prompt whenever it arrives. EOR produces one only while enabled. Text is UTF-8, with invalid bytes replaced by U+FFFD. BINARY and compression are refused. [Stage 9](stage-9-optional-protocols.md) added NAWS, TTYPE, CHARSET and GMCP.
 
 First limits, taken from knit where it has one: 64 KiB of subnegotiation payload, 4 KiB per command, 64 KiB of queued upstream writes, and 10 s to connect. If the server stops reading and the write queue fills, close the connection and report it.
 

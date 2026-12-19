@@ -4,6 +4,7 @@ import { NewlineFilter } from "./newlines.ts";
 import { Negotiation } from "./negotiation.ts";
 import { ECHO } from "./options/echo.ts";
 import { END_OF_RECORD } from "./options/end-of-record.ts";
+import { GMCP } from "./options/gmcp.ts";
 import { supportedOptions } from "./options/index.ts";
 import type { Side } from "./options/option.ts";
 import type { OptionReport } from "./options/reports.ts";
@@ -92,12 +93,21 @@ export class TelnetProtocol implements TokenHandler {
     return this.#options.isEnabled("remote", ECHO);
   }
 
+  get speaksGmcp(): boolean {
+    return this.#options.isEnabled("remote", GMCP);
+  }
+
   /**
    * Whether part of a character or escape sequence has arrived but cannot be
    * published yet.
    */
   get isHolding(): boolean {
     return this.#utf8.isHolding || this.#escapes.isHolding;
+  }
+
+  /** The connection is open, so ask for what Skeria wants. */
+  start(): void {
+    this.#options.start();
   }
 
   receive(bytes: Uint8Array): void {

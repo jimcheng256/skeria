@@ -22,6 +22,9 @@ const earlier = "01985f00-0000-7000-8000-000000000001";
 const started = "2026-01-01T00:00:00.000Z";
 const encoder = new TextEncoder();
 
+/** Asks for GMCP at the start of every connection. */
+const greeting = "\xff\xfd\xc9";
+
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 2));
 
 interface PendingWrite {
@@ -149,6 +152,7 @@ class Harness {
   async connect(): Promise<this> {
     this.session.connect("fixture", 4000);
     await settle();
+    equal(this.upstream.sent.splice(0), [greeting], "asks for GMCP");
     return this;
   }
 
@@ -227,7 +231,15 @@ test("bad requests are refused and the next one still works", async () => {
     [{ id: "a", op: "subscribe", after: 2 }, "a bad-position"],
     [{ id: "a", op: "subscribe", session: "../x" }, "a unknown-session"],
     [{ id: "a", op: "subscribe", session: earlier }, "a unknown-session"],
+    [{ id: "a", op: "subscribe", last: -1 }, "a bad-request"],
+    [{ id: "a", op: "subscribe", last: 1, after: 0 }, "a bad-request"],
     [{ id: "a", op: "unsubscribe" }, "a not-subscribed"],
+    [{ id: "a", op: "gmcp", grant: 1 }, "a bad-request"],
+    [
+      { id: "a", op: "gmcp", grant: 1, package: "A", data: {} },
+      "a bad-request",
+    ],
+    [{ id: "a", op: "gmcp", grant: 1, package: "A" }, "a not-in-control"],
   ];
   for (const [request, wanted] of refused) {
     if (typeof request === "string") client.raw(encoder.encode(`${request}\n`));
@@ -392,6 +404,119 @@ test("only the kinds asked for are sent", async () => {
   await harness.deliver("\nthree\n");
   harness.upstream.finish();
   equal(brief(await client.next()), "6 connection");
+});
+
+const gmcpOn = "\u00ff\u00fb\u00c9";
+const gmcpFrom = (text: string) => `\u00ff\u00fa\u00c9${text}\u00ff\u00f0`;
+const raw = (text: string) =>
+  Uint8Array.from(text, (character) => character.charCodeAt(0));
+
+test("the last events are counted among the kinds asked for", async () => {
+  // Little memory, so that some of them are only in storage.
+  const harness = await new Harness(200_000).connect();
+  harness.upstream.deliver(raw(gmcpOn));
+  for (const name of ["one", "two", "three"]) {
+    harness.upstream.deliver(raw(`${name}\r\n`));
+    harness.upstream.deliver(raw(gmcpFrom("Char.Vitals {}").repeat(700)));
+    await settle();
+  }
+  const read = async (fields: object) => {
+    const client = await harness.client();
+    client.send({ id: "a", op: "subscribe", ...fields });
+    const found = await client.until("live");
+    client.leave();
+    return found.slice(1, -1);
+  };
+  const kinds = ["line", "connection"];
+  // 1 connection, 2 option, 3 Core.Hello, then each line and its messages.
+  const all = [
+    "replay 1 connection",
+    "replay 4 line",
+    "replay 705 line",
+    "replay 1406 line",
+  ];
+  for (const last of [0, 1, 2, 3, 4, 5, 1_000_000])
+    equal(
+      await read({ kinds, last }),
+      last === 0 ? [] : all.slice(-last),
+      `${last}`,
+    );
+  equal(await read({ kinds: ["input"], last: 3 }), []);
+  equal(await read({ last: 2 }), ["replay 2105 gmcp", "replay 2106 gmcp"]);
+  const client = await harness.client();
+  client.send({ id: "a", op: "subscribe", session: earlier, last: 1 });
+  equal(brief(await client.next()), "error a unknown-session");
+});
+
+test("GMCP needs control, and goes out in order with commands", async () => {
+  const harness = await new Harness().connect();
+  const { sent } = harness.upstream;
+  const client = await harness.client();
+  client.send({ id: "a", op: "acquire" });
+  equal(brief(await client.next()), "acquired");
+  client.send({ id: "b", op: "gmcp", grant: 1, package: "Core.Ping" });
+  equal(brief(await client.next()), "error b gmcp-off");
+  harness.upstream.deliver(raw(gmcpOn));
+  await settle();
+  sent.length = 0;
+
+  client.send({ id: "c", op: "send", grant: 1, text: "north" });
+  client.send({ id: "d", op: "gmcp", grant: 1, package: "Core.Ping" });
+  client.send({
+    id: "e",
+    op: "gmcp",
+    grant: 1,
+    package: "Room.Get",
+    data: "[1]",
+  });
+  for (let settled = 0; settled < 3;)
+    if (brief(await client.next()) === "settled") settled++;
+  equal(sent, ["north\r\n", gmcpFrom("Core.Ping"), gmcpFrom("Room.Get [1]")]);
+  client.send({ id: "f", op: "gmcp", grant: 1, package: "Two Words" });
+  equal(brief(await client.next()), "error f bad-request");
+
+  // What is still queued when another client takes over is not sent.
+  harness.upstream.pause();
+  client.send({ id: "g", op: "gmcp", grant: 1, package: "First" });
+  client.send({ id: "h", op: "gmcp", grant: 1, package: "Second" });
+  await client.until("accepted");
+  await client.until("accepted");
+  const other = await harness.client();
+  other.send({ id: "a", op: "acquire", takeover: true });
+  equal(brief(await other.next()), "acquired");
+  harness.upstream.resume();
+  const outcomes = [];
+  while (outcomes.length < 2) {
+    const message = await client.next();
+    if (message.type === "settled") outcomes.push(message.outcome);
+  }
+  equal(outcomes, ["written", "discarded"]);
+  equal(sent.slice(3), [gmcpFrom("First")]);
+
+  other.send({
+    id: "b",
+    op: "subscribe",
+    after: 0,
+    kinds: ["gmcp", "input-failed"],
+  });
+  const events = [];
+  for (;;) {
+    const message = await other.next();
+    if (message.type === "live") break;
+    if (message.type !== "event") continue;
+    const { event } = message;
+    if (event.kind === "gmcp")
+      events.push([event.package, event.grant, event.request]);
+    else events.push([event.kind]);
+  }
+  equal(events, [
+    ["Core.Hello", undefined, undefined],
+    ["Core.Ping", 1, "d"],
+    ["Room.Get", 1, "e"],
+    ["First", 1, "g"],
+    ["Second", 1, "h"],
+    ["input-failed"],
+  ]);
 });
 
 test("a change elsewhere does not repeat the unfinished line", async () => {
@@ -741,7 +866,7 @@ test("control ends when its holder leaves or the connection does", async () => {
     ],
     [true, 2],
   );
-  equal(harness.upstream.sent.length, 2);
+  equal(harness.upstream.sent.slice(2), [greeting]);
 });
 
 test("a command cut off by the end of the connection is not resent", async () => {
@@ -763,8 +888,9 @@ test("a command cut off by the end of the connection is not resent", async () =>
   harness.upstream.sent.length = 0;
   harness.upstream.resume();
   await settle();
-  // Only the write that was already under way on the old connection.
-  equal(harness.upstream.sent, ["cut\r\n"]);
+  // Only the write that was already under way on the old connection, and the
+  // start of the new one.
+  equal(harness.upstream.sent, ["cut\r\n", greeting]);
 });
 
 test("a game that stops reading limits commands but stays connected", async () => {

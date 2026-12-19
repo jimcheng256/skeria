@@ -103,4 +103,49 @@ test("a subnegotiation reaches an option only while it is on", () => {
   equal(taken(), ["ignored subnegotiation for option 201"]);
 });
 
+test("an option can be asked for, once", () => {
+  for (const [side, ask, yes, no, refusal] of [
+    ["remote", DO, WILL, WONT, DONT],
+    ["local", WILL, DO, DONT, WONT],
+  ] as const) {
+    const begin = () => {
+      const { negotiation, taken } = negotiate(() => [
+        { code: 199, accepts: [side] },
+        { code: 200, accepts: [side], asks: side },
+      ]);
+      negotiation.start();
+      equal(taken(), [["reply", 255, ask, 200]]);
+      return { negotiation, taken };
+    };
+    // Accepted: our request was the reply. Later changes need one again.
+    const { negotiation, taken } = begin();
+    equal(negotiation.isEnabled(side, 200), false, "not before the answer");
+    negotiation.receive(yes, 200);
+    equal(taken(), [[side, 200, true]]);
+    negotiation.receive(yes, 200);
+    equal(taken(), []);
+    negotiation.receive(no, 200);
+    equal(taken(), [
+      ["reply", 255, refusal, 200],
+      [side, 200, false],
+    ]);
+    negotiation.receive(yes, 200);
+    equal(taken(), [
+      ["reply", 255, ask, 200],
+      [side, 200, true],
+    ]);
+
+    // Refused, which is final for us but not for the server.
+    const other = begin();
+    other.negotiation.receive(no, 200);
+    other.negotiation.receive(no, 200);
+    equal(other.taken(), []);
+    other.negotiation.receive(yes, 200);
+    equal(other.taken(), [
+      ["reply", 255, ask, 200],
+      [side, 200, true],
+    ]);
+  }
+});
+
 await runSuite();

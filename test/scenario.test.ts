@@ -17,7 +17,9 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { codes, startGame } from "../examples/practice-game.ts";
 import { dialogue, expectedRecord } from "./txiki/dialogue.ts";
+import { everyOption } from "./txiki/seams.ts";
 import { world } from "./world.ts";
+import project from "../package.json" with { type: "json" };
 
 const inProject = (path: string) => resolve(import.meta.dirname, "..", path);
 
@@ -85,16 +87,21 @@ test("clients come and go while one login lasts", async (t) => {
   };
 
   // The program describes itself before anyone has logged in.
-  await until(() => player.described.size === 3, "the description");
+  await until(() => player.described.size === 4, "the description");
   await until(
     () => player.described.get(codes.TERMINAL_TYPE)?.length === 3,
     "the terminal types",
   );
   assert.deepEqual(
-    [codes.TERMINAL_TYPE, codes.WINDOW_SIZE, codes.CHARSET].map((it) =>
-      player.described.get(it),
+    [codes.TERMINAL_TYPE, codes.WINDOW_SIZE, codes.CHARSET, codes.GMCP].map(
+      (it) => player.described.get(it),
     ),
-    [["Skeria", "xterm-256color", "MTTS 269"], ["100 by 24"], ["UTF-8"]],
+    [
+      ["Skeria", "xterm-256color", "MTTS 269"],
+      ["100 by 24"],
+      ["UTF-8"],
+      [`Core.Hello {"client":"Skeria","version":"${project.version}"}`],
+    ],
   );
 
   let terminal = follow("play", "demo");
@@ -181,6 +188,20 @@ test("clients come and go while one login lasts", async (t) => {
     seqs.map((_, index) => index + 1),
   );
   assert.equal(player.lines.length, 7);
+  const rooms = replayed
+    .map(
+      (line) => (JSON.parse(line) as { event: Record<string, string> }).event,
+    )
+    .filter((event) => event["package"] === "Room.Info")
+    .map((event) => (JSON.parse(event["data"] ?? "") as { name: string }).name);
+  assert.deepEqual(rooms, [
+    "Market Square",
+    "North Road",
+    "City Gate",
+    "North Road",
+    "Market Square",
+    "Bakery",
+  ]);
 
   // Input sent under ECHO is the one thing that is left out.
   const files = await readdir(root, { recursive: true, withFileTypes: true });
@@ -260,6 +281,61 @@ for (const manner of ["whole", "one byte at a time"])
     assert.deepEqual(received, wanted);
   });
 
+test("packets may end anywhere in an option", async (t) => {
+  const { start, connection, ok } = await world(t);
+  const { session } = await start();
+  const game = await connection();
+  game.setNoDelay(true);
+  let received: number[] = [];
+  game.on("data", (bytes) => received.push(...bytes));
+  const bytes = Uint8Array.from(everyOption);
+
+  // The first round agrees on a character set. The second is the one to match.
+  game.write(bytes);
+  await until(() => received.slice(-3).join() === "255,254,201", "the first");
+  received = [];
+  game.write(bytes);
+  await until(() => received.slice(-3).join() === "255,254,201", "the second");
+  const wanted = received;
+  const cuts = [
+    ...Array.from(bytes, (_, at) => [at]).slice(1),
+    Array.from(bytes.keys()).slice(1),
+  ];
+  for (const cut of cuts) {
+    received = [];
+    let from = 0;
+    for (const at of [...cut, bytes.length]) {
+      game.write(bytes.subarray(from, at));
+      from = at;
+      // Long enough for the kernel to read what has arrived so far.
+      if (at < bytes.length) await sleep(2);
+    }
+    await until(() => received.length >= wanted.length, `cut at ${cut.join()}`);
+    assert.deepEqual(received, wanted, `cut at ${cut.join()}`);
+  }
+  await ok("stop", "demo");
+
+  const events = (await ok("replay", session, "--json"))
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { event: Event }).event)
+    .filter((event) => event["kind"] !== "charset")
+    .map(({ kind, text, ending, side, option, enabled, data }) =>
+      JSON.stringify({ kind, text, ending, side, option, enabled, data }),
+    )
+    .slice(1, -1);
+  const rounds = cuts.length + 2;
+  const perRound = events.length / rounds;
+  assert.ok(perRound > 15 && Number.isInteger(perRound));
+  for (let round = 1; round < rounds; round++)
+    assert.deepEqual(
+      events.slice(round * perRound, (round + 1) * perRound),
+      events.slice(0, perRound),
+    );
+});
+
+type Event = Record<string, unknown>;
+
 /** An event in the form that the specification uses. */
 function summarize(
   event: Record<string, unknown> & { cause?: { kind: string } },
@@ -275,6 +351,8 @@ function summarize(
       ];
     case "input":
       return "text" in event ? ["input", text("text")] : ["input"];
+    case "gmcp":
+      return ["gmcp", text("direction"), text("package")];
     case "connection":
       return ["connection", event.cause?.kind ?? "open"];
     default:

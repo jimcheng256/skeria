@@ -67,10 +67,11 @@ The history holds everything the game sent and everything you typed, with one ex
 
 ## What the game is told
 
-Skeria answers if the game asks, and says the same whichever clients are connected:
+Skeria says the same whichever clients are connected. It asks for GMCP at once, and tells the rest if the game asks:
 
 - **Client and terminal:** `Skeria`, then `xterm-256color`, then `MTTS 269`, which means ANSI, 256 colors, true color and UTF-8.
 - **Window size:** 100 columns by 24 rows. A game may wrap its text to fit.
+- **GMCP:** its name and version. GMCP is data that some games send beside the text, for programs to read.
 - **Character set:** UTF-8, or US-ASCII if the game does not have it. Commands with other characters are then refused.
 
 ## Commands
@@ -98,7 +99,7 @@ Skeria answers if the game asks, and says the same whichever clients are connect
 | `--all`         | `list`                                      | List every saved session                                                                               |
 | `--force`       | `shutdown`                                  | Disconnect and stop connected sessions, too                                                            |
 | `--take`        | `play`, `send`                              | Take control from another client                                                                       |
-| `--last N`      | `tail`, `play`                              | Begin N events back. The default is 20                                                                 |
+| `--last N`      | `tail`, `play`                              | Begin N events back. The default is 20. GMCP counts only with `--json`                                 |
 | `--after N`     | `tail`, `replay`                            | Begin after event N. `--after 0` begins at the start                                                   |
 | `--json`        | `start`, `status`, `tail`, `list`, `replay` | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md) |
 | `--history DIR` | `start`, `serve`, `list`, `replay`          | Keep or find history in another folder. `list` also needs `--all`                                      |

@@ -1,8 +1,14 @@
-import type { Message } from "../service/messages.ts";
+import { eventKinds, type Message } from "../service/messages.ts";
 import type { SessionEvent } from "../session/event.ts";
 import { plain, type Color, type Style } from "../session/style.ts";
 import type { StyledText } from "../session/styled-text.ts";
 import { closeReason } from "../transport/upstream.ts";
+
+/**
+ * What a person reads. A game can send GMCP messages with every line, and they
+ * would crowd out the lines when only the last few events are wanted.
+ */
+export const readableKinds = eventKinds.filter((kind) => kind !== "gmcp");
 
 export interface RenderOptions {
   /** Show unfinished lines as they grow, which needs a terminal. */
@@ -65,6 +71,7 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "control":
     case "option":
     case "charset":
+    case "gmcp":
       return undefined;
   }
 }

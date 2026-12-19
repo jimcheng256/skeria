@@ -20,6 +20,7 @@ const TERMINAL_TYPE = 24;
 const END_OF_RECORD = 25;
 const WINDOW_SIZE = 31;
 const CHARSET = 42;
+const GMCP = 201;
 
 const rooms: Record<string, Record<string, string>> = {
   "Market Square": { north: "North Road", east: "Bakery" },
@@ -40,6 +41,7 @@ export class Player {
   #stage: "name" | "password" | "playing" = "name";
   #name = "";
   #room = "Market Square";
+  #hasGmcp = false;
   #held: number[] = [];
 
   constructor(socket: Socket) {
@@ -86,9 +88,13 @@ export class Player {
         }
         this.answers.push([verb, option]);
         this.#held.splice(0, 3);
-        if (verb === WILL && option === TERMINAL_TYPE) this.#ask(option, 1);
+        if (verb === WILL && option === TERMINAL_TYPE) this.#message(option, 1);
+        if (verb === DO && option === GMCP && !this.#hasGmcp) {
+          this.#hasGmcp = true;
+          this.command(WILL, GMCP);
+        }
         if (verb === DO && option === CHARSET)
-          this.#ask(option, 1, ...Buffer.from(";UTF-8;US-ASCII"));
+          this.#message(option, 1, ...Buffer.from(";UTF-8;US-ASCII"));
         continue;
       }
       const end = this.#held.indexOf(10);
@@ -98,7 +104,8 @@ export class Player {
     }
   }
 
-  #ask(option: number, ...payload: number[]): void {
+  /** Send a subnegotiation. */
+  #message(option: number, ...payload: number[]): void {
     this.command(SB, option, ...payload, IAC, SE);
   }
 
@@ -110,9 +117,14 @@ export class Player {
       known.push(`${a * 256 + b} by ${c * 256 + d}`);
       return;
     }
+    if (option === GMCP) {
+      known.push(Buffer.from(payload).toString("utf8"));
+      return;
+    }
     const name = Buffer.from(payload.slice(1)).toString("latin1");
     // A client repeats its last terminal type when there are no more.
-    if (option === TERMINAL_TYPE && name !== known.at(-1)) this.#ask(option, 1);
+    if (option === TERMINAL_TYPE && name !== known.at(-1))
+      this.#message(option, 1);
     if (name !== known.at(-1)) known.push(name);
   }
 
@@ -150,6 +162,7 @@ export class Player {
         ["Client", TERMINAL_TYPE],
         ["Window", WINDOW_SIZE],
         ["Character set", CHARSET],
+        ["GMCP", GMCP],
       ] as const) {
         const known = this.described.get(option)?.join(", ") ?? "unknown";
         this.#send(`${what}: ${known}\r\n`);
@@ -159,7 +172,11 @@ export class Player {
   }
 
   #look(): void {
-    const exits = Object.keys(rooms[this.#room] ?? {}).join(", ");
+    const name = this.#room;
+    const directions = Object.keys(rooms[name] ?? {});
+    const exits = directions.join(", ");
+    const info = `Room.Info ${JSON.stringify({ name, exits: directions })}`;
+    if (this.#hasGmcp) this.#message(GMCP, ...Buffer.from(info));
     this.#send(`\u001b[1;32m${this.#room}\u001b[0m\r\n[Exits: ${exits}]\r\n`);
   }
 }
@@ -197,4 +214,4 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   }, 20_000);
 }
 
-export const codes = { WONT, DO, TERMINAL_TYPE, WINDOW_SIZE, CHARSET };
+export const codes = { WONT, DO, TERMINAL_TYPE, WINDOW_SIZE, CHARSET, GMCP };

@@ -3,7 +3,8 @@ import {
   maximumSubnegotiationBytes,
   Tokenizer,
 } from "../../src/telnet/tokenizer.ts";
-import { dialogue, expectedProtocol } from "./dialogue.ts";
+import { dialogue, expectedProtocol, greeting } from "./dialogue.ts";
+import { everyOption } from "./seams.ts";
 import { equal, runSuite, test } from "./suite.ts";
 import { divisions, hex, parse, Transcript } from "./transcript.ts";
 
@@ -28,7 +29,7 @@ function cut(bytes: Uint8Array, next: (below: number) => number) {
 
 /** The dialogue as runs of server bytes, each followed by a client command. */
 const runs: { server: number[]; command?: Uint8Array }[] = [{ server: [] }];
-const expectedReplies: number[] = [];
+const expectedReplies: number[] = [...greeting.bytes];
 for (const { from, bytes } of dialogue) {
   const run = runs.at(-1);
   if (run === undefined) throw new Error("no run");
@@ -40,10 +41,15 @@ for (const { from, bytes } of dialogue) {
   }
 }
 
+/** The specification names GMCP messages, whose data depends on the version. */
+const withoutData = (event: string[]) =>
+  event[0] === "gmcp" ? event.slice(0, 3) : event;
+
 function playDialogue(
   divide: (bytes: Uint8Array, run: number) => Uint8Array[],
 ): void {
   const transcript = new Transcript();
+  transcript.protocol.start();
   for (const [index, { server, command }] of runs.entries()) {
     for (const piece of divide(new Uint8Array(server), index))
       transcript.protocol.receive(piece);
@@ -51,7 +57,7 @@ function playDialogue(
       transcript.input(new TextDecoder().decode(command.slice(0, -2)));
   }
   transcript.protocol.end();
-  equal(transcript.events, expectedProtocol, "events");
+  equal(transcript.events.map(withoutData), expectedProtocol, "events");
   equal(transcript.replies, expectedReplies, "replies");
   equal(transcript.diagnostics, []);
 }
@@ -66,6 +72,36 @@ test("the synthetic session reads the same in random pieces", () => {
   for (let seed = 1; seed <= 500; seed++) {
     const next = random(seed);
     playDialogue((bytes) => cut(bytes, next));
+  }
+});
+
+test("options read the same with any two seams among them", () => {
+  const bytes = Uint8Array.from(everyOption);
+  const whole = JSON.stringify(parse([bytes]));
+  equal(whole.includes('"gmcp","received","Room.Info"'), true);
+  for (let first = 0; first < bytes.length; first++)
+    for (let second = first + 1; second <= bytes.length; second++) {
+      const pieces = [
+        bytes.subarray(0, first),
+        bytes.subarray(first, second),
+        bytes.subarray(second),
+      ];
+      if (JSON.stringify(parse(pieces)) !== whole)
+        throw new Error(`differs when cut at ${first} and ${second}`);
+    }
+});
+
+test("text before half an option is not held back", () => {
+  for (const half of [
+    "ff",
+    "ff fb",
+    "ff fa",
+    "ff fa c9 78",
+    "ff fa c9 78 ff",
+  ]) {
+    const transcript = new Transcript();
+    transcript.protocol.receive(hex(`61 ${half}`));
+    equal(transcript.events, [["text", "a"]], half);
   }
 });
 
