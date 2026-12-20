@@ -16,6 +16,11 @@ const top = "\x1b[1;5H";
 const bottom = "\x1b[1;5F";
 const fixtureLines = 20_000;
 const cap = 10_000;
+const player = process.env["SKERIA_MEASURE_TUI"] ?? ske;
+const mode = process.env["SKERIA_MEASURE_MODE"] ?? "off";
+assert.ok(
+  mode === "off" || mode === "backfill-at-top" || mode === "backfill-all",
+);
 
 interface Page {
   readonly requested: number;
@@ -131,7 +136,7 @@ for (const { name, words, styled } of workloads) {
       `${target}/demo.sock`,
     );
     const screen = new PretendTerminal(t, fixture.root, env, [
-      ske,
+      player,
       "play",
       "demo",
     ]);
@@ -155,6 +160,7 @@ for (const { name, words, styled } of workloads) {
       disk: [] as number[],
       crossing: [] as number[],
     };
+    const triggerDelays: number[] = [];
     // Each initialized line costs this much in the kernel's memory journal.
     const cost = 256 + 2 * (11 + text.length) + (styled ? 3 * 200 : 0);
     let liveEvents = 0;
@@ -185,15 +191,44 @@ for (const { name, words, styled } of workloads) {
 
     for (let index = 0; index < 8; index++) await probe("baseline", index);
     const timedAt = performance.now();
+    let lastDelivery = timedAt;
     while (retained < cap) {
-      screen.type(top);
-      await screen.until("scrolled back");
       const pending = nextPage();
-      screen.type(older);
+      let triggered = lastDelivery;
+      if (mode !== "backfill-all") {
+        triggered = performance.now();
+        screen.type(top);
+        await screen.until("scrolled back");
+        if (mode === "off") {
+          triggered = performance.now();
+          screen.type(older);
+        }
+      } else if (pages === 0) {
+        // Each pulse lands before the previous idle deadline. The page must
+        // wait until the final key, even though the tail has already settled.
+        await sleep(300);
+        game.write("fixture idle tail");
+        await screen.until("fixture idle tail");
+        await sleep(250);
+        screen.type("fixture idle draft");
+        await screen.until("fixture idle draft");
+        triggered = performance.now();
+        screen.type("\x03");
+        await screen.until(
+          () => !screen.has("fixture idle draft"),
+          "draft cleared",
+        );
+      }
       await screen.until("loading older history");
       if (pages < 8) await probe("paging", pages);
       const page = await pending;
       assert.equal(page.items > 0, true);
+      triggerDelays.push(page.requested - triggered);
+      if (mode === "backfill-all")
+        assert.ok(
+          page.requested - triggered >= 500,
+          "the idle interval elapsed",
+        );
       const newestInMemory = Math.floor(
         (4 * 1024 ** 2 - liveEvents * 400) / cost,
       );
@@ -208,6 +243,7 @@ for (const { name, words, styled } of workloads) {
             : "crossing";
       fetch[location].push(page.received - page.requested);
       const delivered = page.show();
+      lastDelivery = delivered;
       await screen.until(
         () => !screen.has("loading older history"),
         "page displayed",
@@ -237,9 +273,12 @@ for (const { name, words, styled } of workloads) {
     console.log(
       JSON.stringify({
         workload: name,
+        mode,
         pages,
         retained,
         capElapsedMs: Math.round(capElapsed),
+        firstTriggerMs: Number(triggerDelays[0]?.toFixed(1)),
+        triggerMs: stats(triggerDelays),
         rssMiB: {
           before: beforeRss,
           peakSampled: Math.max(...peakSamples, capRss, evictedRss),

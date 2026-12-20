@@ -9,6 +9,10 @@ export class ManualClock implements Clock {
     return this.#timers.size;
   }
 
+  get now(): number {
+    return this.#now;
+  }
+
   schedule(milliseconds: number, callback: () => void): () => void {
     const timer = { at: this.#now + milliseconds, callback };
     this.#timers.add(timer);

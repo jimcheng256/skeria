@@ -133,7 +133,7 @@ With the built-in TUI, on 2026-12-19: a worst p99 latency of 2.6 ms, 6.8 MB idle
 - Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. A log is set aside when a kernel starts and finds it over 1 MB, so one long session can still exceed that. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
 - Output that arrives while a player types in `ske play --plain` appears in the middle of the line.
-- The TUI loads older history one page at a time through the client protocol. It retains up to 10,000 transcript entries. Reaching the cap stops backfill, and new output evicts the oldest entries. Search (Ctrl-Shift-F) covers the retained output. The TUI cannot reconnect and does not tell the game the size of its window.
+- The TUI loads older history one page at a time through the client protocol. It retains up to 10,000 transcript entries. Reaching the cap stops backfill, and new output evicts the oldest entries. Manual loading is the default. The internal automatic modes load at the top or after 500 ms with no input or transcript change. Search (Ctrl-Shift-F) covers the retained output. The TUI cannot reconnect and does not tell the game the size of its window.
 - A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.
 - 32 clients can connect. When they have, `ske status`, `stop` and `shutdown` cannot.
 - Text in an encoding other than UTF-8 or US-ASCII is damaged.

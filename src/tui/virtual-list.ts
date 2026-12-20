@@ -53,6 +53,8 @@ interface Position {
  * the view is held by the entry at its top, and not by the number of a row.
  */
 export class VirtualList implements Component {
+  /** Invoked when the viewport is settled against the list's current rows. */
+  onViewportSettled?: () => void;
   readonly #cacheLimit: number;
   readonly #settleTime: number;
   #place: Place | undefined;
@@ -403,6 +405,7 @@ export class VirtualList implements Component {
       const isFollowing = this.#place?.scroll.isFollowingEnd;
       if (isFollowing !== this.#wasFollowing) this.#place?.draw();
       this.#wasFollowing = isFollowing;
+      this.onViewportSettled?.();
     }
     return this.#total;
   }

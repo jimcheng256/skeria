@@ -1,6 +1,6 @@
 # Workplan: load older history in the TUI
 
-Increment 2 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+Increment 3 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
 
 ## Goal
 
@@ -53,7 +53,7 @@ Support only the session served by that socket and omit a session selector. The 
 
 ### Automatic backfill
 
-Add a TUI-local mode variable with three enum values. Default to `off`. Keep the manual action in every mode.
+The TUI-local `historyBackfillMode` selects one of three values and defaults to `off`. The manual action works in every mode. Separate measurement builds can override the variable at bundle time.
 
 | Mode | When to fetch the next page |
 | --- | --- |
@@ -113,3 +113,38 @@ Latency pairs are p50/p95 in milliseconds. Each liveness cell uses eight probes 
 | Wrapped styled | No samples | 238.2/299.4 (35) | 185.0/281.3 (10) | No samples | 44.1/49.4 | 33.5/44.0 |
 
 Parentheses show the sample count for both fetch and insertion. The scripted manual runs reached the cap in 4.7, 8.7 and 13.0 seconds respectively, including the liveness probes and relay holds. Keep 10,000 as the starting cap for Increment 3 and repeat the liveness measurements there. These are synthetic fixtures with eight liveness probes per condition, so use the observed ranges when comparing modes.
+
+## Increment 3 measurements
+
+Run the same fixture for `off` with the normal build. For each automatic mode, use a separate TUI bundle so the regular build remains manual:
+
+```sh
+for mode in backfill-at-top backfill-all; do
+  tjs bundle --log-level=warning $(sh scripts/pi-tui-aliases.sh) \
+    '--define:BUILD_VERSION="measurement"' "--define:BUILD_HISTORY_BACKFILL=\"$mode\"" \
+    src/main.ts "dist/ske-$mode.js"
+  tjs compile "dist/ske-$mode.js" "dist/ske-$mode"
+  SKERIA_MEASURE_MODE="$mode" SKERIA_MEASURE_TUI="$PWD/dist/ske-$mode" \
+    node --test test/measure-tui-history.ts
+done
+```
+
+The at-top run scrolls to the top of the loaded transcript for each page. The idle run sends a live tail and types and clears a draft before the first request. Both pulses occur before the previous idle deadline. The fixture verifies that at least 500 ms elapse after the final key before the first request, and after each forwarded reply before the next request. Reply timing stops when the relay receives the reply. Insertion timing starts when the relay forwards it.
+
+All nine runs reached the cap in 45 pages. Ranges span the plain, styled, and wrapped styled workloads. Trigger time begins at the manual key, the scroll-to-top key, or the last activity for the first idle fetch. Subsequent idle trigger times include delivery and application of the previous reply before the quiet interval starts.
+
+| Mode | First trigger (ms) | Per-page trigger p95 (ms) | Time to cap (s) | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Off, manual | 0.6–0.7 | 0.7–15.7 | 4.7–13.4 | 15.0–21.4 |
+| At top | 14.9–27.4 | 15.3–27.4 | 4.9–13.9 | 14.7–21.2 |
+| All, idle | 501.4–502.2 | 518.5–535.5 | 27.1–35.8 | 14.1–19.3 |
+
+The idle schedule accounts for 22.5 seconds of intentional waits across the 45 requests. The cap timings also include the mixed input/output probe, relay holds and test driver overhead.
+
+| Mode | Memory fetch p95 (ms) | Disk fetch p95 (ms) | Page insertion p95 (ms) | Live output p95 while paging (ms) | Draft p95 while paging (ms) | Command p95 while paging (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off, manual | 30.1–51.8 | 133.6–357.3 | 22.4–55.6 | 17.7–21.5 | 16.6–17.2 | 1.6–6.2 |
+| At top | 31.6–47.6 | 121.2–335.6 | 22.6–50.0 | 16.6–17.5 | 16.9–17.3 | 2.1–7.1 |
+| All, idle | 36.8–51.9 | 131.9–334.6 | 16.6–39.1 | 16.9–18.5 | 11.4–17.5 | 1.6–7.2 |
+
+Each mode had 36 memory fetch samples, 65 disk fetch samples, and 34 samples near the boundary, classified using the same journal estimate as Increment 2. There were eight baseline and eight paging liveness probes per mode and workload. The wrapped styled workload produced the largest change in idle-mode command timing, from 1.4 ms to 7.2 ms p95. Idle-mode live output p95 while paging was 16.9–18.5 ms, with a baseline of 21.2–21.3 ms. Keep `off` as the default and 10,000 as the scrollback cap.

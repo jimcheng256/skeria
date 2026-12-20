@@ -22,6 +22,8 @@ export interface Screen {
   readonly list: VirtualList;
   readonly scroll: ScrollView;
   readonly editor: Editor;
+  /** Aborted as soon as terminal restoration starts. */
+  readonly closing: AbortSignal;
   /**
    * Settles once the terminal is as it was before. Rejects with what went
    * wrong, or with Interrupted.
@@ -41,12 +43,14 @@ export interface Screen {
 /** Take over the terminal, once there is something to show. */
 export function openScreen(): Screen {
   const closing = Promise.withResolvers<undefined>();
+  const teardown = new AbortController();
   // Whoever opened the screen may not be waiting for it yet.
   closing.promise.catch(() => undefined);
   let isClosing = false;
   const close = (error?: Error) => {
     if (isClosing) return;
     isClosing = true;
+    teardown.abort();
     try {
       list.dispose();
       // Pi TUI would print the whole list again after leaving its screen.
@@ -138,6 +142,7 @@ export function openScreen(): Screen {
     list,
     scroll,
     editor,
+    closing: teardown.signal,
     closed: closing.promise,
     status: () => "",
     compose,

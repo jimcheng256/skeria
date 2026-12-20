@@ -9,6 +9,7 @@ import { hasCode, messageOf } from "../runtime/errors.ts";
 import type { Message } from "../service/messages.ts";
 import {
   HistoryBackfill,
+  HistoryBackfillMode,
   maximumScrollbackEvents,
 } from "./history-backfill.ts";
 import { Secret } from "./secret.ts";
@@ -51,6 +52,13 @@ export async function showSession(
 
 const bold = (text: string) => `\u001b[1m${text}\u001b[22m`;
 
+// Separate builds can select a mode for measurement. Normal builds use Off.
+declare const BUILD_HISTORY_BACKFILL: HistoryBackfillMode | undefined;
+const historyBackfillMode =
+  typeof BUILD_HISTORY_BACKFILL === "undefined"
+    ? HistoryBackfillMode.Off
+    : BUILD_HISTORY_BACKFILL;
+
 class SessionScreen {
   readonly #name: string;
   readonly #options: SessionScreenOptions;
@@ -62,6 +70,7 @@ class SessionScreen {
   #isHidden = false;
   #hasEnded = false;
   #notice = "";
+  #tailText = "";
   /** Commands that were not sent, to be put back into the composer. */
   #returned: string[] = [];
 
@@ -88,6 +97,15 @@ class SessionScreen {
     this.#history = new HistoryBackfill({
       session: id,
       list: this.#screen.list,
+      mode: historyBackfillMode,
+      atTop: () => {
+        const { scroll } = this.#screen;
+        return (
+          scroll.viewportHeight > 0 &&
+          !scroll.isFollowingEnd &&
+          scroll.scrollTop === 0
+        );
+      },
       request: (page) =>
         options.client.request("history", { ...page, kinds: readableKinds }),
       render: (item) =>
@@ -96,6 +114,18 @@ class SessionScreen {
         this.#screen.draw();
       },
     });
+    if (historyBackfillMode === HistoryBackfillMode.AtTop)
+      this.#screen.list.onViewportSettled = () => {
+        this.#history.viewportSettled();
+      };
+    this.#screen.closing.addEventListener(
+      "abort",
+      () => {
+        this.#history.close();
+      },
+      { once: true },
+    );
+    if (this.#screen.closing.aborted) this.#history.close();
     this.#screen.status = () => this.#describe();
     this.#screen.compose(this.#screen.editor);
     this.#secret = new Secret(() => {
@@ -110,11 +140,7 @@ class SessionScreen {
         error instanceof Error ? error : new Error(messageOf(error)),
       );
     });
-    try {
-      await this.#screen.closed;
-    } finally {
-      this.#history.close();
-    }
+    await this.#screen.closed;
   }
 
   async acquire(takeover: boolean): Promise<void> {
@@ -203,13 +229,20 @@ class SessionScreen {
           color: this.#options.color,
           plainUnderlines: true,
         });
-        list.setUnfinished(text === "" ? undefined : { text });
+        if (text !== this.#tailText) {
+          this.#tailText = text;
+          list.setUnfinished(text === "" ? undefined : { text });
+          this.#history.activity();
+        }
         return;
       }
       case "event": {
         const { event, replay } = message;
         // A finished line takes the place of the unfinished one.
-        if (event.kind === "line") list.setUnfinished();
+        if (event.kind === "line") {
+          this.#tailText = "";
+          list.setUnfinished();
+        }
         const isHidden = hidesInput(event);
         if (isHidden !== undefined) this.hide(isHidden);
         if (event.kind === "connection" && event.state === "open" && !replay)
@@ -234,6 +267,7 @@ class SessionScreen {
       const evicted = list.removeOldest()?.through;
       if (evicted !== undefined) this.#history.evicted(evicted);
     }
+    this.#history.activity();
   }
 
   #entry(message: Message): Entry | undefined {
@@ -291,9 +325,10 @@ class SessionScreen {
     this.#secret.onSubmit = (text) => {
       this.#send([text], true);
     };
-    tui.addInputListener((key) =>
-      this.#pressed(key) ? { consume: true } : undefined,
-    );
+    tui.addInputListener((key) => {
+      this.#history.activity();
+      return this.#pressed(key) ? { consume: true } : undefined;
+    });
   }
 
   /** Returns false if the key is for the composer. */

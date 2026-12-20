@@ -1,9 +1,18 @@
 import { readableKinds } from "../cli/render.ts";
+import { systemClock, type Clock } from "../clock.ts";
 import { messageOf } from "../runtime/errors.ts";
 import type { Message } from "../service/messages.ts";
 import type { Entry, VirtualList } from "./virtual-list.ts";
 
 export const maximumScrollbackEvents = 10_000;
+export const HistoryBackfillMode = {
+  Off: "off",
+  AtTop: "backfill-at-top",
+  All: "backfill-all",
+} as const;
+export type HistoryBackfillMode =
+  (typeof HistoryBackfillMode)[keyof typeof HistoryBackfillMode];
+const idleMilliseconds = 500;
 const pageLimit = 200;
 const historyIdPrefix = "history-";
 type HistoryReply = Extract<Message, { type: "history" }>;
@@ -21,11 +30,18 @@ interface BackfillOptions {
   readonly request: (page: PendingPage) => Promise<void>;
   readonly render: (item: HistoryItem) => Entry | undefined;
   readonly draw: () => void;
+  readonly mode?: HistoryBackfillMode;
+  readonly atTop?: () => boolean;
+  readonly clock?: Clock;
+  readonly now?: () => number;
 }
 
 /** A single cursor for the older edge of the displayed session. */
 export class HistoryBackfill {
   readonly #options: BackfillOptions;
+  readonly #mode: HistoryBackfillMode;
+  readonly #clock: Clock;
+  readonly #now: () => number;
   #before: number | undefined;
   #through: number | undefined;
   #live = false;
@@ -33,9 +49,15 @@ export class HistoryBackfill {
   #count = 0;
   #pending: PendingPage | undefined;
   #notice = "";
+  #cancelTimer: (() => void) | undefined;
+  #paused = false;
+  #idleAfter = 0;
 
   constructor(options: BackfillOptions) {
     this.#options = options;
+    this.#mode = options.mode ?? HistoryBackfillMode.Off;
+    this.#clock = options.clock ?? systemClock;
+    this.#now = options.now ?? (() => performance.now());
   }
 
   get notice(): string {
@@ -57,6 +79,7 @@ export class HistoryBackfill {
       case "live":
         if (this.#through !== undefined) this.#before ??= this.#through + 1;
         this.#live = true;
+        this.#afterPage();
         break;
     }
   }
@@ -69,6 +92,69 @@ export class HistoryBackfill {
     this.#closed = true;
     this.#pending = undefined;
     this.#notice = "";
+    this.#clearTimer();
+  }
+
+  /** User input or a transcript change restarts the idle wait. */
+  activity(): void {
+    if (this.#mode !== HistoryBackfillMode.All) return;
+    // An existing timer can recheck the deadline without churning on bursts.
+    this.#idleAfter = this.#now() + idleMilliseconds;
+    this.#scheduleAutomatic();
+  }
+
+  viewportSettled(): void {
+    if (this.#mode === HistoryBackfillMode.AtTop) this.#scheduleAutomatic();
+  }
+
+  get #canLoadAutomatically(): boolean {
+    return (
+      !this.#closed &&
+      !this.#paused &&
+      this.#pending === undefined &&
+      this.#live &&
+      this.#before !== undefined &&
+      this.#before > 1 &&
+      this.#space > 0 &&
+      (this.#mode === HistoryBackfillMode.All ||
+        (this.#mode === HistoryBackfillMode.AtTop &&
+          this.#options.atTop?.() === true))
+    );
+  }
+
+  #scheduleAutomatic(): void {
+    if (this.#cancelTimer !== undefined || !this.#canLoadAutomatically) return;
+    const delay =
+      this.#mode === HistoryBackfillMode.All
+        ? Math.max(0, Math.ceil(this.#idleAfter - this.#now()))
+        : 0;
+    // For scroll-triggered pages, recheck the viewport after layout finishes.
+    this.#cancelTimer = this.#clock.schedule(delay, () => {
+      this.#cancelTimer = undefined;
+      if (!this.#canLoadAutomatically) return;
+      if (
+        this.#mode === HistoryBackfillMode.All &&
+        this.#now() < this.#idleAfter
+      )
+        this.#scheduleAutomatic();
+      else this.load();
+    });
+  }
+
+  #clearTimer(): void {
+    this.#cancelTimer?.();
+    this.#cancelTimer = undefined;
+  }
+
+  #failed(notice: string): void {
+    this.#paused = true;
+    this.#clearTimer();
+    this.#say(notice);
+  }
+
+  #afterPage(): void {
+    if (this.#mode === HistoryBackfillMode.All) this.activity();
+    else this.#scheduleAutomatic();
   }
 
   load(): void {
@@ -81,6 +167,7 @@ export class HistoryBackfill {
     } else if (this.#space === 0) {
       this.#say("scrollback is full");
     } else {
+      this.#clearTimer();
       const page = {
         id: `${historyIdPrefix}${++this.#count}`,
         before,
@@ -91,7 +178,7 @@ export class HistoryBackfill {
       void this.#options.request(page).catch((error: unknown) => {
         if (this.#pending !== page) return;
         this.#pending = undefined;
-        this.#say(messageOf(error));
+        this.#failed(messageOf(error));
       });
     }
   }
@@ -105,7 +192,7 @@ export class HistoryBackfill {
     ) {
       if (page !== undefined && message.id === page.id) {
         this.#pending = undefined;
-        this.#say(message.message);
+        this.#failed(message.message);
       }
       return true;
     }
@@ -116,9 +203,10 @@ export class HistoryBackfill {
     try {
       entries = this.#entries(message, page);
     } catch {
-      this.#say("invalid history reply");
+      this.#failed("invalid history reply");
       return true;
     }
+    this.#paused = false;
     const space = this.#space;
     if (space === 0) {
       this.#say("scrollback is full");
@@ -136,6 +224,7 @@ export class HistoryBackfill {
           ? "scrollback is full"
           : "",
     );
+    this.#afterPage();
     return true;
   }
 

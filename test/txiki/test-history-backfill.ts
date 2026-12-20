@@ -1,10 +1,12 @@
 import {
   HistoryBackfill,
+  HistoryBackfillMode,
   maximumScrollbackEvents,
 } from "../../src/tui/history-backfill.ts";
 import type { Message } from "../../src/service/messages.ts";
 import type { Entry } from "../../src/tui/virtual-list.ts";
 import { equal, runSuite, test } from "./suite.ts";
+import { ManualClock } from "./manual-clock.ts";
 
 type Page = Extract<Message, { type: "history" }>;
 type Item = Page["items"][number];
@@ -30,9 +32,11 @@ const gap = (from: number, to: number): Item => ({
   reason: "not-recorded",
 });
 
-function harness(count = 0) {
+function harness(count = 0, mode?: HistoryBackfillMode) {
   const entries: Entry[] = [];
   const requests: { id: string; before: number; limit: number }[] = [];
+  const clock = new ManualClock();
+  let atTop = false;
   const list = {
     get count() {
       return count + entries.length;
@@ -44,6 +48,10 @@ function harness(count = 0) {
   const backfill = new HistoryBackfill({
     session: active,
     list,
+    ...(mode !== undefined && { mode }),
+    clock,
+    now: () => clock.now,
+    atTop: () => atTop,
     request: (page) => {
       requests.push(page);
       return Promise.resolve();
@@ -74,6 +82,11 @@ function harness(count = 0) {
     entries,
     requests,
     reply,
+    clock,
+    viewport: (top: boolean) => {
+      atTop = top;
+      backfill.viewportSettled();
+    },
     arrive: () => {
       count++;
     },
@@ -197,6 +210,124 @@ test("capacity gained by eviction and lost to live appends bounds the covered pa
   equal(requests.at(-1)?.before, 86);
   backfill.receive(reply({ nextBefore: 1, items: [] }));
   equal(backfill.notice, "start of history");
+});
+
+test("the default mode only fetches on a manual request", () => {
+  const { backfill, clock, requests, viewport, reply } = harness();
+  viewport(true);
+  backfill.activity();
+  clock.advance(1_000);
+  equal([clock.pending, requests.length], [0, 0]);
+  backfill.load();
+  backfill.receive(reply({ items: [] }));
+  clock.advance(1_000);
+  equal([clock.pending, requests.length], [0, 1]);
+});
+
+test("at-top loading rechecks the viewport and continues through empty pages", () => {
+  const { backfill, clock, entries, requests, viewport, reply } = harness(
+    0,
+    HistoryBackfillMode.AtTop,
+  );
+  clock.advance(1_000);
+  equal(requests.length, 0);
+  viewport(true);
+  viewport(false);
+  clock.advance(0);
+  equal(requests.length, 0);
+  viewport(true);
+  viewport(true);
+  clock.advance(0);
+  backfill.load();
+  equal(requests.length, 1);
+  backfill.receive(reply({ items: [] }));
+  clock.advance(0);
+  equal(
+    requests.map((it) => it.before),
+    [100, 80],
+  );
+  viewport(false);
+  backfill.receive(reply({ nextBefore: 60, items: [line(75)] }));
+  clock.advance(1_000);
+  equal(requests.length, 2);
+  equal(
+    entries.map((entry) => entry.through),
+    [75],
+  );
+  viewport(true);
+  backfill.close();
+  equal(clock.pending, 0);
+});
+
+test("idle loading waits 500 ms after activity and after a page completes", () => {
+  const { backfill, clock, requests, reply, viewport } = harness(
+    0,
+    HistoryBackfillMode.All,
+  );
+  clock.advance(499);
+  backfill.activity(); // User input.
+  clock.advance(499);
+  backfill.activity(); // Live output.
+  clock.advance(499);
+  viewport(true); // A redraw without input or output keeps the deadline.
+  equal([requests.length, clock.pending], [0, 1]);
+  clock.advance(1);
+  equal([requests.length, clock.pending], [1, 0]);
+  backfill.activity();
+  backfill.load();
+  clock.advance(900);
+  equal(requests.length, 1);
+  backfill.receive(reply({ items: [] }));
+  clock.advance(499);
+  equal(requests.length, 1);
+  clock.advance(1);
+  equal(
+    requests.map((it) => it.before),
+    [100, 80],
+  );
+  backfill.receive(reply({ nextBefore: 1, items: [] }));
+  clock.advance(500);
+  equal([requests.length, clock.pending], [2, 0]);
+});
+
+test("idle loading stops at capacity and clears timers on closure", () => {
+  const full = harness(maximumScrollbackEvents - 1, HistoryBackfillMode.All);
+  full.clock.advance(500);
+  full.backfill.receive(full.reply({ items: [line(85)] }));
+  equal(full.backfill.notice, "scrollback is full");
+  full.clock.advance(500);
+  equal(full.requests.length, 1);
+  const closing = harness(0, HistoryBackfillMode.All);
+  equal(closing.clock.pending, 1);
+  closing.backfill.close();
+  equal(closing.clock.pending, 0);
+  closing.clock.advance(1_000);
+  equal(closing.requests.length, 0);
+});
+
+test("a page error pauses automatic fetching until a manual retry succeeds", () => {
+  for (const mode of [HistoryBackfillMode.AtTop, HistoryBackfillMode.All]) {
+    const { backfill, clock, requests, viewport, reply } = harness(0, mode);
+    viewport(true);
+    clock.advance(500);
+    backfill.receive({
+      type: "error",
+      id: reply().id,
+      code: "history-busy",
+      message: "busy",
+    });
+    backfill.activity();
+    viewport(true);
+    clock.advance(1_000);
+    equal([requests.length, clock.pending, backfill.notice], [1, 0, "busy"]);
+    backfill.load();
+    backfill.receive(reply({ items: [] }));
+    clock.advance(500);
+    equal(
+      requests.map((it) => it.before),
+      [100, 100, 80],
+    );
+  }
 });
 
 await runSuite();
