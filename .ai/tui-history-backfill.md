@@ -1,0 +1,84 @@
+# Workplan: load older history in the TUI
+
+Draft for review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+
+## Goal
+
+From an attached `ske play` screen, load earlier output from the same session while new output continues arriving. Keep the line the player is reading at the same screen position when older output is inserted. Keep the composer, draft and command grant active while loading.
+
+Start with an explicit load action, one page at a time, and show loading, failure and the start of history in the status line. Use Ctrl+Shift+O as the proposed binding. Page Up and the mouse wheel keep their scrolling behavior. Search includes the pages already loaded. Automatic loading follows in a separate increment. Reconnect, browsing other sessions and full-history search are outside this workplan.
+
+## Proposed protocol
+
+```jsonl
+{"v":1,"id":"older-1","op":"history","before":4210,"limit":200,"kinds":["line","input"]}
+{"v":1,"id":"older-1","type":"history","session":"…","before":4210,"nextBefore":4010,"items":[]}
+```
+
+The empty example page means none of the requested kinds matched in the covered range. Each item is either `{"type":"event","event":{…}}` or the existing gap shape. Items are in ascending sequence order. The reply covers `[nextBefore, before)`; use `nextBefore` as the next exclusive cursor. A value of 1 means the start of history. A gap crossing the boundary is clipped to the page. Gaps are included regardless of the kind filter.
+
+`kinds` is optional and follows `subscribe` exactly. Omit it to include all event kinds. When present, it must be a nonempty array of known event kinds, and an event matches if its kind appears in the array. Reuse the same validator for both requests.
+
+### Bounds
+
+| Limit | Proposed behavior |
+| --- | --- |
+| Cursor | `before` is required and must be a safe integer from 1 through the running session's `latest + 1` at request intake. Out-of-range positions return `bad-position`. At 1, return an empty page with `nextBefore: 1`. |
+| Items | `limit` defaults to 200, with an allowed range of 1–500. Each matching event or gap counts as one item. Invalid values or kinds return `bad-request`. |
+| Scan | Examine at most the 2,000 sequence positions immediately below `before`. Return the newest fitting suffix of that window. An empty filtered page still advances. |
+| Reply size | Target 256 KiB of encoded JSONL including the envelope. If the newest item alone exceeds it, send that item by itself so a legal large record remains readable and the cursor advances. |
+| Concurrency | One pending history request per client connection, including its reply write. A second returns a correlated `history-busy` error. No subscription or grant is required. |
+
+Support only the session served by that socket and omit a session selector. The response includes the session ID. An I/O failure returns a correlated `storage-failed` error and the client can retry the same cursor.
+
+### Implementation
+
+- Extend the existing memory/disk history reader with an upper sequence bound. Scan the fixed window forward because both readers already work in that direction. Retain the newest suffix under the item and encoded-byte limits. When dropping an older item, advance the covered start past its ending sequence. Filtered-out records within the retained range still count as covered.
+- The position budget bounds logical reads. Disk reads can additionally enumerate the session's segment names and parse the prefix of the first segment before the requested range. Reuse that path and measure it with a multi-segment fixture.
+- Run page assembly as a tracked background task. The request loop currently awaits each handler, so a synchronous history handler would delay commands on that socket. Yield periodically while scanning, check cancellation between batches, and use the existing serialized writer for the completed reply. One write already in progress can delay another on the same socket. Stop pending history work on client disconnect or kernel shutdown.
+- Treat each reply as historical data. Page items use the transcript renderer without entering the live handlers for ECHO, control or the unfinished line. Nothing is added to the journal or sent upstream.
+
+### TUI behavior
+
+- Seed the cursor from the first received event sequence or gap start, including events that produce no visible row. If initial catch-up delivers neither, use `subscribed.through + 1` when `live` arrives. Enable loading after initial catch-up so the cursor is settled.
+- Send the same kind filter as the live subscription. Advance the cursor after a successful page, including an empty one. The next key press fetches the next page. During a load, ignore repeated presses. After an error, keep the cursor for retry.
+- Add a prepend operation to the virtual list. Immediately before insertion, capture the current top entry and wrapped row, then restore that entry and row at their new position. If the user returned to following the end while the request was in flight, keep following. Keep the unfinished line at the end.
+- Use the existing status line for loading, failure and start-of-history feedback. Once the kernel has closed, keep the loaded transcript available and disable further loads.
+- Add a TUI-local `maximumScrollbackEvents` constant, initially 10,000. Count retained transcript entries derived from events or gap notices, one per entry regardless of wrapping. The unfinished tail and status line use separate slots. This cap is independent of the initial `--last` request and the wrapped-row cache.
+- When live output would exceed the cap, evict the oldest entries and keep the viewport anchored if its top entry survives. If that entry is evicted, move to the oldest retained entry. Advance the older-history cursor to the new retained boundary when evicting entries.
+- Backfill uses only available scrollback capacity. If live output fills some of that capacity while a page is pending, insert only the newest entries that fit. Advance the cursor only across the portion retained or scanned without a displayable entry, so skipped older entries can still be fetched. At capacity, show that scrollback is full for a manual request and pause automatic loading. Loading older history at capacity by replacing newer output is outside this increment.
+
+### Automatic backfill
+
+Add a TUI-local mode variable with three enum values. Default to `off`. Keep the manual action in every mode.
+
+| Mode | When to fetch the next page |
+| --- | --- |
+| `off` | On manual request only. |
+| `backfill-at-top` | When the viewport is settled at the top and the player is scrolled back. Recheck after each page. A visible prepend normally moves the old anchor away from the top. If the page adds no visible rows and the viewport is still eligible, continue from the advanced cursor. A short transcript that is still following the live end does not trigger this mode. |
+| `backfill-all` | After at least 500 ms with no user input and no live event that updated the output area. Start a fresh 500 ms interval after each completed page so insertion and rendering have time to settle before the next fetch. Continue toward the start of history during idle periods, regardless of scroll position. |
+
+Both automatic modes use the same page cursor, bounds, viewport anchoring and one-request limit as manual loading. `backfill-all` resets its idle timer on input and on live output changes, including a changed tail. Status-only redraws do not reset it. Activity while a page is in flight postpones the next request. Apply a completed page using the viewport state at insertion time.
+
+Stop scheduling when the page cursor reaches 1 or the session screen closes. On a page error, pause automatic loading and show the existing failure notice. A successful manual retry resumes the selected mode. Use one timer for idle scheduling and clear it on screen teardown.
+
+The page bounds limit each request. The scrollback cap bounds retained entries across requests, including in `backfill-all`. Measure memory and insertion cost at the cap on a long fixture before reviewing this mode.
+
+## Increments
+
+1. **Protocol and storage.** Agree on the page shape, bounds and invalid cursor behavior. Implement bounded reads using the existing memory and disk history paths, then expose the request and update `docs/client-protocol.md`. Review the protocol and test results before integrating the TUI.
+2. **TUI integration.** Track the oldest scanned position independently of the rendered rows. Route page replies by request ID, insert older output into the virtual list, and preserve the viewport anchor across wrapping and live appends. Add the load action and status feedback. Document the key in `docs/usage.md`. Review the behavior in the packaged TUI.
+3. **Automatic backfill.** Add the three local modes with `off` as the default. Reuse the manual page path and add scroll or idle scheduling. Review responsiveness and memory use on a long session before considering any change to the default.
+
+Confirm each increment and its review boundary before implementation. Leave each increment uncommitted for review unless directed otherwise.
+
+## Verification
+
+- Service tests for exclusive bounds, filtered pages without matches, adjacent pages without overlap or omissions, gaps crossing a page boundary, memory and disk reads, invalid requests, and response limits. Verify that live output and a command response can arrive while a page is pending.
+- TUI tests for keeping the same wrapped row visible after a prepend, preserving a draft, preventing duplicate requests, and handling start of history, errors and incoming live output during a load.
+- Automatic backfill tests for the default, reaching and leaving the top, empty pages, the 500 ms idle window, input and live output resetting it, manual retry after failure, and timer cleanup. Verify that history loading stays single-flight in all three modes.
+- Cover reaching capacity during an in-flight fetch, live eviction, the cursor after partial insertion, and the viewport when its anchor survives or is evicted.
+- At the Increment 2 review, reuse the local fixture server and pretend terminal in `test/tui.test.ts`. Its 20,000-line styled burst already exercises typing under load. Pair that workload with plain output like the fixture in `test/kernel.test.ts` and a longer styled case that wraps. Sample RSS of the TUI process using the method in `test/measure.ts`, before backfill, at the 10,000-entry cap and after further live output causes eviction. Report peak and settled RSS, confirm the retained count, and check that the composer and viewport stay responsive while pages are inserted. Use these results to review the starting cap before Increment 3.
+- At the same checkpoint, measure live output latency from fixture send to visible render, keystroke-to-visible-draft latency, and submitted-command latency from Enter to receipt at the fixture. Compare runs with manual backfill idle and with pages being loaded concurrently. Measure each page from request to reply and from reply to visible insertion, with both memory-resident and disk-backed history. Report the median and tail latencies with sample counts.
+- At the Increment 3 review, repeat the same workload in `off`, `backfill-at-top` and `backfill-all`. Measure time from reaching the top or the last qualifying activity to the first automatic request, request and insertion times per page, and elapsed time and page count to reach the start of history or the cap in an idle run. For `backfill-all`, report the intentional idle waits separately from page work. Run a mixed workload with live output and typing to check that new activity postpones idle fetches and to compare live latency across modes.
+- Run `npm run check` at each implementation review boundary with local fixtures.
