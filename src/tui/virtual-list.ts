@@ -10,6 +10,11 @@ export interface Entry {
   readonly text?: string;
   /** Last sequence represented by this entry, including the end of a gap. */
   readonly through?: number;
+  /**
+   * A divider that fills each of its rows: on a background color, or, for
+   * terminals without color, with a dim rule.
+   */
+  readonly banner?: "shade" | "rule";
 }
 
 /** Where a list is shown. */
@@ -24,10 +29,23 @@ export interface Place {
 const withoutTabs = (text: string) => text.replaceAll("\t", "    ");
 
 /** The rows an entry takes. An empty line still takes one. */
-export function wrapEntry({ text }: Entry, width: number): string[] {
+export function wrapEntry({ text, banner }: Entry, width: number): string[] {
   if (text === undefined) return [];
+  if (banner !== undefined) return fill(text, banner, width);
   if (text === "") return [""];
   return wrapTextWithAnsi(withoutTabs(text), width);
+}
+
+const shade = (text: string) => `\u001b[48;5;236m${text}\u001b[49m`;
+const rule = (text: string) => `\u001b[2m${text}\u001b[22m`;
+
+/** Each row of a banner is exactly as wide as the list. */
+function fill(text: string, banner: "shade" | "rule", width: number) {
+  const [padding, style] = banner === "shade" ? [" ", shade] : ["─", rule];
+  const rows = text === "" ? [""] : wrapTextWithAnsi(withoutTabs(text), width);
+  return rows.map((row) =>
+    style(row + padding.repeat(Math.max(0, width - visibleWidth(row)))),
+  );
 }
 
 /** How long the width must stay the same before the rest is wrapped again. */
@@ -68,6 +86,11 @@ export class VirtualList implements Component {
   #total = 0;
   #width = 0;
   #first = 0;
+  /**
+   * Where the current section begins. Older pages go here, after the output of
+   * earlier sections. Never before #first in effect.
+   */
+  #section = 0;
   /** Wrapped rows by entry, the least recently used first. */
   readonly #cache = new Map<number, string[]>();
   /** What was at the top when the view was last settled, and its row then. */
@@ -109,6 +132,36 @@ export class VirtualList implements Component {
     return this.#top;
   }
 
+  /** How many retained entries belong to earlier sections. */
+  get earlierCount(): number {
+    return Math.max(0, this.#section - this.#first);
+  }
+
+  /**
+   * Whether the top of the view, when it was last settled, is at or above the
+   * start of the current section. Both rows count the same heights, so this
+   * holds even where they are estimates.
+   */
+  get isAtOrAboveSection(): boolean {
+    return (
+      this.#rowOf(this.#top) <=
+      this.#rowOf({ entry: this.#sectionStart, row: 0 })
+    );
+  }
+
+  get #sectionStart(): number {
+    return Math.max(this.#section, this.#first);
+  }
+
+  /**
+   * Begin a new section after everything so far, except the unfinished entry.
+   * Older pages are prepended to it from now on.
+   */
+  startSection(): void {
+    this.#section =
+      this.#entries.length - Number(this.#unfinished !== undefined);
+  }
+
   get count(): number {
     return (
       this.#entries.length -
@@ -124,14 +177,17 @@ export class VirtualList implements Component {
     if (unfinished !== undefined) this.#push(unfinished);
   }
 
+  /** Insert older entries at the start of the current section. */
   prepend(entries: readonly Entry[]): void {
     if (entries.length === 0) return;
     const top = this.#readTop();
+    const at = this.#sectionStart;
     const removed = this.#first;
-    this.#reindex(removed, entries);
+    this.#reindex(removed, entries, at);
+    // What is above the section stays where it is.
     if (top !== undefined)
       this.#restoreTop({
-        entry: top.entry - removed + entries.length,
+        entry: top.entry - removed + (top.entry >= at ? entries.length : 0),
         row: top.row,
       });
   }
@@ -151,7 +207,7 @@ export class VirtualList implements Component {
     this.#apart = undefined;
     this.#settledFor = "";
     const removed = this.#first >= blockSize ? this.#first : 0;
-    if (removed > 0) this.#reindex(removed, []);
+    if (removed > 0) this.#reindex(removed, [], removed);
     if (top !== undefined)
       this.#restoreTop(
         top.entry > index
@@ -182,9 +238,13 @@ export class VirtualList implements Component {
     scroll.scrollTo(this.#topRow, { disableFollow: true });
   }
 
-  /** Compact retired entries, or insert a page ahead of the live list. */
-  #reindex(removed: number, older: readonly Entry[]): void {
+  /**
+   * Compact retired entries, and insert a page before the entry that was at
+   * `at`, which is not before `removed`.
+   */
+  #reindex(removed: number, older: readonly Entry[], at: number): void {
     this.dispose();
+    const start = at - removed;
     for (const values of [
       this.#entries,
       this.#cells,
@@ -192,19 +252,26 @@ export class VirtualList implements Component {
       this.#isKnown,
     ])
       values.splice(0, removed);
-    this.#entries.unshift(...older);
-    this.#cells.unshift(
+    this.#entries.splice(start, 0, ...older);
+    this.#cells.splice(
+      start,
+      0,
       ...older.map(({ text }) =>
         text === undefined ? -1 : visibleWidth(withoutTabs(text)),
       ),
     );
-    this.#heights.unshift(...older.map(() => 0));
-    this.#isKnown.unshift(...older.map(() => false));
+    this.#heights.splice(start, 0, ...older.map(() => 0));
+    this.#isKnown.splice(start, 0, ...older.map(() => false));
     const cached = [...this.#cache];
     this.#cache.clear();
     for (const [index, rows] of cached)
       if (index >= removed)
-        this.#cache.set(index - removed + older.length, rows);
+        this.#cache.set(
+          index - removed + (index >= at ? older.length : 0),
+          rows,
+        );
+    // A page becomes the start of the section that it was inserted into.
+    this.#section = Math.max(0, this.#section - removed);
     this.#first = 0;
     this.#found = undefined;
     this.#apart = undefined;
@@ -216,7 +283,8 @@ export class VirtualList implements Component {
       this.#blocks[block] = (this.#blocks[block] ?? 0) + height;
     }
     if (this.#width > 0)
-      for (let index = 0; index < older.length; index++) this.#estimate(index);
+      for (let index = start; index < start + older.length; index++)
+        this.#estimate(index);
   }
 
   /** Show an entry after all others until the next call, or none. */

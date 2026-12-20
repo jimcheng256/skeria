@@ -6,7 +6,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 
 | Increment | Commit |
 | --- | --- |
-| 0. Workplan | `2eb3602` |
+| 0. Workplan | `2eb3602`, `9237db7` |
 
 ## Goal
 
@@ -107,7 +107,7 @@ This needs no new protocol. An alternative is to wait until the old kernel's `pi
 ### The divider
 
 - **It is drawn by the TUI, not taken from an event.** It belongs to neither session. The new session's first event already renders as `-- connected to HOST:PORT` (`describe()` in `src/cli/render.ts`). Marking that event as a banner would mark it on first opening and in `ske replay`, too.
-- **It is an ordinary entry, with one flag.** Add `banner?: true` to `Entry` in `src/tui/virtual-list.ts`. The entry has no `through`, so eviction and the backfill cursor pass over it, as `#show` already allows. It goes into the list just before the new subscription's events, and the section boundary follows it. See [Older history after a reconnect](#older-history-after-a-reconnect).
+- **It is an ordinary entry, with one flag.** Add `banner?: "shade" | "rule"` to `Entry` in `src/tui/virtual-list.ts`. It names the style, because `wrapEntry` does not know whether color is on. The entry has no `through`, so eviction and the backfill cursor pass over it, as `#show` already allows. It goes into the list just before the new subscription's events, and the section boundary follows it. See [Older history after a reconnect](#older-history-after-a-reconnect).
 - **Resizing needs nothing extra.** `wrapEntry()` wraps each entry for the width that it is given, and `#changeWidth` clears the row cache on every change. For a banner, `wrapEntry` wraps as now, then pads each row with spaces to the width and puts it on a background color, `\e[48;5;236m … \e[49m`. A row of exactly the width is still one row, so the height estimate stays right. Search, scrolling and the cap treat it like any other entry. Nothing else in the drawing code changes.
 - **Text:** ` new session · HH:MM `, in the default foreground. The connected line below it names the place.
 - **Without color,** as with `NO_COLOR`, it is a dim rule of the same width: `── new session · HH:MM ──────`, padded with `─` in `wrapEntry`.
@@ -122,7 +122,7 @@ Today `HistoryBackfill` calls `list.prepend()`, and `VirtualList.prepend` insert
 - **Only the current section moves the cursor.** Today `#show` passes the `through` of every evicted entry to `HistoryBackfill.evicted()`. After a reconnect, an evicted line of an earlier session carries that session's sequence number, which would move the new session's cursor. `removeOldest` reports whether the entry was before the boundary, and only entries of the current section reach `evicted()`.
 - **Keeping the view still.** `prepend` restores the top entry today by shifting it by the number inserted. It shifts it only when the top entry is at or after the boundary. If the player is reading the old session above the boundary, the rows below grow and the view does not move. If they are following the end, it keeps following.
 - **The cap.** It counts entries from every session. Until Increment 4, earlier sessions' entries are not evicted to make room for a page, and if they fill the cap, Ctrl-Shift-O says "scrollback is full". Increment 4 changes that. See [Making room in earlier sessions](#making-room-in-earlier-sessions).
-- **The automatic modes.** `backfill-at-top` now means the viewport's top is at or above the boundary, not at row 0, so scrolling to the top of an earlier session does not fetch pages for it. `backfill-all` is unchanged.
+- **The automatic modes.** `backfill-at-top` now means the viewport's top is at or above the boundary, not at row 0 (`VirtualList.isAtOrAboveSection`). It compares the row of the view's top with the row of the section's start, both from the same heights, so it holds where heights are still estimates. An exact row number for the section would need every entry above it wrapped, so scrolling to the top of an earlier session does not fetch pages for it. `backfill-all` is unchanged.
 - **A new `HistoryBackfill` on each reconnect.** The old one is closed. A page reply for the old session that arrives late is ignored, because its ID and session no longer match.
 
 ### Making room in earlier sessions
@@ -151,8 +151,8 @@ Out of scope. It still exits when the session ends.
 ## Increments
 
 0. **Workplan.** Agree on this plan and record its [decisions](#decisions-in-this-plan) in `decisions.md`. Link it from the handoff.
-1. **The divider and sections.** Add `banner` to `Entry` and its padding in `wrapEntry`. Add the section boundary to `VirtualList`, and point the at-top check at it. These need no kernel, so most of the review is the unit tests, with a look at the divider in the packaged TUI behind a test-only trigger.
-2. **Reconnect.** Pass `start` and `connect` to the session screen. Add Ctrl-R, the Ended, Reconnecting and Failed states, the wait for the old kernel, moving to a session that another client started, and the client swap. Pass only the current section's evictions to `HistoryBackfill.evicted()`. Review in the packaged TUI with the practice game, which can be stopped and started again.
+1. **The divider and sections.** Add `banner` to `Entry` and its padding in `wrapEntry`. Add the section boundary to `VirtualList`, and point the at-top check at it. Pass only the current section's evictions to `HistoryBackfill.evicted()`, using `VirtualList.earlierCount`. These need no kernel, so the review is the unit tests. Nothing calls `startSection()` yet, so the TUI behaves as before. The divider is first seen in the packaged TUI in Increment 2, rather than behind a trigger that exists only for testing.
+2. **Reconnect.** Pass `start` and `connect` to the session screen. Add Ctrl-R, the Ended, Reconnecting and Failed states, the wait for the old kernel, moving to a session that another client started, and the client swap. Test that only the current section's evictions reach `HistoryBackfill.evicted()`. Review in the packaged TUI with the practice game, which can be stopped and started again.
 3. **Rejoin.** Add the Lost and Rejoining states, the automatic attempt, missed output, the limit for a long absence, settling commands in flight, and the state restored after rejoining. Add the relay for the tests. Review in the packaged TUI.
 4. **Making room in earlier sessions.** Let a page, manual or automatic, evict entries before the boundary, oldest first, as [described above](#making-room-in-earlier-sessions). Review in the packaged TUI after several reconnects that fill the cap.
 5. **Documentation.** Update `docs/usage.md` (the keys, "The game disconnects", and troubleshooting), `architecture.md` (known limits) and the handoff.
@@ -164,8 +164,8 @@ Each of 1 to 4 is reviewed in the packaged TUI before the next begins. Its tests
 - **Unit tests** in `test/txiki/` for choosing between reconnecting and rejoining: the name becomes free on the second try, another session took the name, the same session is still connected and is rejoined with `after` set to the last number shown, the ended session is still there after 3 seconds, and cancelling while waiting. For rejoining: `last` is used when the estimate exceeds the cap and `after` at or below it, and the notice counts what was left out.
 - **Unit tests** in `test/txiki/` for `CommandQueue` across a rejoin: commands kept while lost, settled by request ID from replayed `input` and `input-failed` events, returned when no `input` event matches by `live`, hidden ones dropped, ones in a skipped range reported as possibly sent, and `ended()` still clearing everything for a reconnect.
 - **Unit tests** for the session screen's state changes: one automatic attempt to rejoin when the socket closes without `bye`, none after `bye`, and it never reconnects. Ctrl-R only when ended or lost, Ctrl-C while reconnecting or rejoining cancels without leaving, a failure keeps the screen ended with its reason, and a second Ctrl-R while reconnecting does nothing. The ended status line suggests connecting again and the lost one suggests rejoining, and Enter in either says so.
-- **Unit tests** for `wrapEntry` with a banner: every row is exactly the width, a narrow width wraps the text and pads each row, the rows follow a change of width, and the dim rule is used without color.
-- **Unit tests** in `test/txiki/test-virtual-list.ts` for the section boundary:
+- **Unit tests** in `test/txiki/test-virtual-list-sections.ts`, for `wrapEntry` with a banner: every row is exactly the width, a narrow width wraps the text and pads each row, the rows follow a change of width, and the dim rule is used without color.
+- **Unit tests** in `test/txiki/test-virtual-list-sections.ts` for the section boundary. The existing tests in `test/txiki/test-virtual-list.ts` cover a list without sections:
   - Before any reconnect, `prepend` behaves exactly as now. The existing tests pass unchanged.
   - After `startSection()`, a page lands between the divider and the first entry of the current section, in order, and nothing above the divider moves.
   - With the top entry above the boundary, the view stays on the same wrapped row after a page. With it below, it moves by the inserted rows as now. Following the end keeps following.
@@ -173,8 +173,8 @@ Each of 1 to 4 is reviewed in the packaged TUI before the next begins. Its tests
   - Compaction after many evictions keeps the boundary and the cached rows right. Check against a list rebuilt from scratch, as the random check does.
   - Three sections in a row: each `startSection()` moves the boundary, and pages go only into the newest section.
   - The unfinished line stays last across all of these.
-- **Unit tests** in `test/txiki/test-history-backfill.ts`: a late reply for a closed backfill is ignored, the at-top trigger uses the boundary, and "scrollback is full" when earlier sessions fill the cap, until Increment 4. An evicted entry of an earlier session does not move the cursor, and one of the current section does.
-- **Unit tests** for Increment 4, in `test/txiki/test-history-backfill.ts` and `test/txiki/test-virtual-list.ts`:
+- **Unit tests** in `test/txiki/test-history-backfill.ts`: a late reply for a closed backfill is ignored, and "scrollback is full" when earlier sessions fill the cap, until Increment 4. An evicted entry of an earlier session does not move the cursor, and one of the current section does.
+- **Unit tests** for Increment 4, in `test/txiki/test-history-backfill.ts` and `test/txiki/test-virtual-list-sections.ts`:
   - Space for a page counts the entries before the boundary. A page larger than the free space evicts exactly what it needs from the head, and nothing at or after the boundary.
   - A page larger than the free space and everything before the boundary inserts its newest entries that fit and keeps the cursor right for the rest, as partial pages do now.
   - Eviction runs through an earlier session, its divider, then the next session, in order. The boundary ends at the head once nothing is left before it.

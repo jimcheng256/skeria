@@ -98,12 +98,13 @@ class SessionScreen {
       session: id,
       list: this.#screen.list,
       mode: historyBackfillMode,
+      // At or above the start of this session, after any earlier ones.
       atTop: () => {
-        const { scroll } = this.#screen;
+        const { scroll, list } = this.#screen;
         return (
           scroll.viewportHeight > 0 &&
           !scroll.isFollowingEnd &&
-          scroll.scrollTop === 0
+          list.isAtOrAboveSection
         );
       },
       request: (page) =>
@@ -264,8 +265,10 @@ class SessionScreen {
     const { list } = this.#screen;
     list.add(entry);
     if (list.count > maximumScrollbackEvents) {
+      // An earlier session's numbers are not this one's.
+      const isEarlier = list.earlierCount > 0;
       const evicted = list.removeOldest()?.through;
-      if (evicted !== undefined) this.#history.evicted(evicted);
+      if (evicted !== undefined && !isEarlier) this.#history.evicted(evicted);
     }
     this.#history.activity();
   }
