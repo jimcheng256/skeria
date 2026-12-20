@@ -9,6 +9,8 @@ Two workplans are complete and archived:
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
 
+A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`, whose simple `ske play` remains.
+
 No new workplan exists, and no next increment has been agreed.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
@@ -21,13 +23,13 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Suggested first, because it is the most likely to show what the others need.
-2. **A configuration file.** It would also hold the user's own policy for removing sessions and rotating logs. The GMCP packages, terminal type, window size and history limit can be changed only in code. Its place would be `$XDG_CONFIG_HOME/skeria`, and `src/kernel/serve.ts` is where it would supply a `ClientDescription`.
+1. **A full terminal client**, in which output does not interrupt typing. The spike's `play-it` already plays a session through the client protocol. A workplan would first decide its name, where it lives and how it is installed. The report lists what `play-it` lacks, such as searching, loading older history, reconnecting and telling the game the window's size. Adding its packages to the main project needs the user's approval.
+2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
+3. **A configuration file.** Parked by the user for now. It would also hold the user's own policy for removing sessions and rotating logs. The GMCP packages, terminal type, window size and history limit can be changed only in code. Its place would be `$XDG_CONFIG_HOME/skeria`, and `src/kernel/serve.ts` is where it would supply a `ClientDescription`.
 
 Smaller items and ideas left over from the first workplan:
 
 - Window size and wrapping, including clients of different widths
-- A full terminal client, in which output does not interrupt typing. Pi TUI in a separate process was one candidate
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
 - Richer observers, mappers and script hosts, one at a time

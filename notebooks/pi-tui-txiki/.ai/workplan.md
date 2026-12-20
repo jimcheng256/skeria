@@ -1,6 +1,14 @@
 # Spike: Pi TUI on txiki.js
 
-2026-12-19. [Stage 1](stage-1-loading.md) is done. [Stage 2](stage-2-segmenter.md) is done. [Stage 3](stage-3-lists.md) is done. [Stage 4](stage-4-by-hand.md) is done. [Stage 5](stage-5-report.md), with the recommendation, is done.
+**Finished 2026-12-19.** The [report](stage-5-report.md) recommends using Pi TUI, with an exact version, in a separate program. The plan stays here, with the code it describes.
+
+| Stage | Commits |
+| --- | --- |
+| 1. [Load it](stage-1-loading.md) | `acfa3b6` |
+| 2. [Judge the segmenter](stage-2-segmenter.md) | `c84fd87` |
+| 3. [Find the right list](stage-3-lists.md) | `db4b545`, `534ee36` (an unfinished last line) |
+| 4. [Use it by hand](stage-4-by-hand.md) | `346110e`, `c12f8cc` (what the user noticed) |
+| 5. [Try a real session](stage-5-report.md) | `534ee36`, `47d4054` (the main documentation), `9169f00` and `860e257` (faults noticed by hand) |
 
 ## Questions
 
