@@ -18,8 +18,14 @@ const fixtureLines = 20_000;
 const cap = 10_000;
 const player = process.env["SKERIA_MEASURE_TUI"] ?? ske;
 const mode = process.env["SKERIA_MEASURE_MODE"] ?? "off";
+const insertionPolicy = process.env["SKERIA_MEASURE_INSERTION"];
 assert.ok(
   mode === "off" || mode === "backfill-at-top" || mode === "backfill-all",
+);
+assert.ok(
+  insertionPolicy === undefined ||
+    insertionPolicy === "immediate" ||
+    insertionPolicy === "deferred",
 );
 
 interface Page {
@@ -161,6 +167,12 @@ for (const { name, words, styled } of workloads) {
       crossing: [] as number[],
     };
     const triggerDelays: number[] = [];
+    const overlap = {
+      output: [] as number[],
+      draft: [] as number[],
+      command: [] as number[],
+      insert: [] as number[],
+    };
     // Each initialized line costs this much in the kernel's memory journal.
     const cost = 256 + 2 * (11 + text.length) + (styled ? 3 * 200 : 0);
     let liveEvents = 0;
@@ -189,10 +201,49 @@ for (const { name, words, styled } of workloads) {
       retained += 2;
     }
 
+    /** Release the buffered wire reply in the same turn as output and input. */
+    async function probeInsertion(page: Page, index: number): Promise<number> {
+      const command = `overlap command ${index}`;
+      const last = `end of live burst ${index}`;
+      screen.type(bottom);
+      screen.type(command);
+      await screen.until(command);
+      const started = performance.now();
+      const burst = Array.from(
+        { length: 39 },
+        () => `${styled ? `\x1b[31m${text}\x1b[0m` : text}\r\n`,
+      );
+      game.write(burst.join("") + `${last}\r\n`);
+      const draft = index % 2 === 0;
+      const received = draft ? undefined : once(game, "data");
+      const delivered = page.show();
+      screen.type(draft ? "!" : "\r");
+      await Promise.all([
+        screen.until(last).then(() => {
+          overlap.output.push(performance.now() - started);
+        }),
+        draft
+          ? screen.until(`${command}!`).then(() => {
+              overlap.draft.push(performance.now() - delivered);
+            })
+          : received?.then(([wire]) => {
+              assert.equal(wire, `${command}\r\n`);
+              overlap.command.push(performance.now() - delivered);
+            }),
+      ]);
+      if (draft) screen.type("\x03");
+      else await screen.until(`> ${command}`);
+      if (insertionPolicy === "deferred")
+        await screen.until("waiting to insert older history");
+      liveEvents += draft ? 40 : 41;
+      retained += draft ? 40 : 41;
+      return delivered;
+    }
+
     for (let index = 0; index < 8; index++) await probe("baseline", index);
     const timedAt = performance.now();
     let lastDelivery = timedAt;
-    while (retained < cap) {
+    while (retained < cap && (insertionPolicy === undefined || pages < 24)) {
       const pending = nextPage();
       let triggered = lastDelivery;
       if (mode !== "backfill-all") {
@@ -220,7 +271,8 @@ for (const { name, words, styled } of workloads) {
         );
       }
       await screen.until("loading older history");
-      if (pages < 8) await probe("paging", pages);
+      if (insertionPolicy === undefined && pages < 8)
+        await probe("paging", pages);
       const page = await pending;
       assert.equal(page.items > 0, true);
       triggerDelays.push(page.requested - triggered);
@@ -242,18 +294,43 @@ for (const { name, words, styled } of workloads) {
             ? "disk"
             : "crossing";
       fetch[location].push(page.received - page.requested);
-      const delivered = page.show();
+      const delivered =
+        insertionPolicy === undefined
+          ? page.show()
+          : await probeInsertion(page, pages);
       lastDelivery = delivered;
       await screen.until(
-        () => !screen.has("loading older history"),
+        () =>
+          !screen.has("loading older history") &&
+          !screen.has("waiting to insert older history"),
         "page displayed",
       );
       insert[location].push(performance.now() - delivered);
+      if (insertionPolicy !== undefined)
+        overlap.insert.push(performance.now() - delivered);
       retained = Math.min(cap, retained + page.items);
       peakSamples.push(await rss(pid));
       pages++;
     }
     const capElapsed = performance.now() - timedAt;
+    if (insertionPolicy !== undefined) {
+      screen.type("\x03");
+      console.log(
+        JSON.stringify({
+          workload: name,
+          mode,
+          insertionPolicy,
+          pages,
+          elapsedMs: Math.round(capElapsed),
+          peakRssMiB: Math.max(...peakSamples),
+          outputMs: stats(overlap.output),
+          draftMs: stats(overlap.draft),
+          commandMs: stats(overlap.command),
+          replyToInsertionMs: stats(overlap.insert),
+        }),
+      );
+      return;
+    }
     await screen.until("scrollback is full");
     await sleep(150);
     const capRss = await rss(pid);

@@ -1,6 +1,6 @@
 # Workplan: load older history in the TUI
 
-Increment 3 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+Increment 4 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
 
 ## Goal
 
@@ -72,6 +72,7 @@ The page bounds limit each request. The scrollback cap bounds retained entries a
 1. **Protocol and storage.** Agree on the page shape, bounds and invalid cursor behavior. Implement bounded reads using the existing memory and disk history paths, then expose the request and update `docs/client-protocol.md`. Review the protocol and test results before integrating the TUI.
 2. **TUI integration.** Track the oldest scanned position independently of the rendered rows. Route page replies by request ID, insert older output into the virtual list, and preserve the viewport anchor across wrapping and live appends. Add the load action, scrollback cap and status feedback. Status notices rendered into the transcript also use one entry each. Document the key in `docs/usage.md`. Review the behavior in the packaged TUI.
 3. **Automatic backfill.** Add the three local modes with `off` as the default. Reuse the manual page path and add scroll or idle scheduling. Review responsiveness and memory use on a long session before considering any change to the default.
+4. **Defer automatic insertion during activity.** In both automatic modes, check for user input, live transcript changes, or viewport changes between request and response. If the latest activity was less than 500 ms ago, hold the page and wait for 500 ms of quiet. Use the existing timer to recheck the deadline. Status-only draws do not extend it. Keep only one page in flight or held, and defer validation and rendering with insertion. Apply the page against the current viewport and available capacity. A manual load applies a held page immediately. Screen closure discards it. Compare with immediate insertion before deciding whether to keep the change.
 
 Confirm each increment and its review boundary before implementation. Leave each increment uncommitted for review unless directed otherwise.
 
@@ -86,6 +87,7 @@ Confirm each increment and its review boundary before implementation. Leave each
 - At the Increment 2 review, reuse the local fixture server and pretend terminal in `test/tui.test.ts`. Its 20,000-line styled burst already exercises typing under load. Pair that workload with plain output like the fixture in `test/kernel.test.ts` and a longer styled case that wraps. Sample RSS of the TUI process using the method in `test/measure.ts`, before backfill, at the 10,000-entry cap and after further live output causes eviction. Report peak and settled RSS, confirm the retained count, and check that the composer and viewport stay responsive while pages are inserted. Use these results to review the starting cap before Increment 3.
 - At the same checkpoint, measure live output latency from fixture send to visible render, keystroke-to-visible-draft latency, and submitted-command latency from Enter to receipt at the fixture. Compare runs with manual backfill idle and with pages being loaded concurrently. Measure each page from request to reply and from reply to visible insertion, with both memory-resident and disk-backed history. Report the median and tail latencies with sample counts.
 - At the Increment 3 review, repeat the same workload in `off`, `backfill-at-top` and `backfill-all`. Measure time from reaching the top or the last qualifying activity to the first automatic request, request and insertion times per page, and elapsed time and page count to reach the start of history or the cap in an idle run. For `backfill-all`, report the intentional idle waits separately from page work. Run a mixed workload with live output and typing to check that new activity postpones idle fetches and to compare live latency across modes.
+- At the Increment 4 review, compare immediate and deferred insertion in both automatic modes using the wrapped workload. Deliver a received page during a live burst while the user scrolls or types. Measure visible output, draft and command latency alongside reply-to-insertion delay. Test that quiet replies apply immediately, activity after receipt extends the quiet deadline, and the pending page survives scroll changes and respects capacity when applied. Cover forcing a held page by hand and discarding it on close.
 - Run `npm run check` at each implementation review boundary with local fixtures.
 
 ## Increment 2 measurements
@@ -148,3 +150,18 @@ The idle schedule accounts for 22.5 seconds of intentional waits across the 45 r
 | All, idle | 36.8–51.9 | 131.9–334.6 | 16.6–39.1 | 16.9–18.5 | 11.4–17.5 | 1.6–7.2 |
 
 Each mode had 36 memory fetch samples, 65 disk fetch samples, and 34 samples near the boundary, classified using the same journal estimate as Increment 2. There were eight baseline and eight paging liveness probes per mode and workload. The wrapped styled workload produced the largest change in idle-mode command timing, from 1.4 ms to 7.2 ms p95. Idle-mode live output p95 while paging was 16.9–18.5 ms, with a baseline of 21.2–21.3 ms. Keep `off` as the default and 10,000 as the scrollback cap.
+
+## Increment 4 measurements
+
+Repeat the wrapped styled workload for both automatic modes. Use the same separate build command as in Increment 3, adding `--define:BUILD_DEFER_HISTORY_INSERTION=true` for the deferred build and `--define:BUILD_DEFER_HISTORY_INSERTION=false` for its control. Set `SKERIA_MEASURE_INSERTION` to `deferred` or `immediate` and pass `--test-name-pattern='^wrapped styled$'` to the benchmark. Each run stops after 24 pages.
+
+With a page pending, the test returns to the live end and types a draft. The relay releases the reply in the same turn as a 40-line burst. The test alternates between appending another character and submitting the command as the reply arrives. Output and insertion each have 24 samples per condition. Draft and command each have 12. Values are p50/p95 milliseconds.
+
+| Mode | Policy | Live output | Draft | Command receipt | Reply to insertion |
+| --- | --- | ---: | ---: | ---: | ---: |
+| At top | Immediate | 66.6/72.7 | 5.8/11.5 | 5.8/6.8 | 66.4/72.4 |
+| At top | Deferred | 52.7/55.7 | 5.5/10.7 | 5.9/7.5 | 579.4/585.6 |
+| All | Immediate | 65.0/70.5 | 5.2/5.9 | 6.4/7.6 | 64.7/70.3 |
+| All | Deferred | 47.2/50.3 | 5.1/6.1 | 6.1/7.5 | 570.0/577.5 |
+
+Peak sampled RSS was 16.7–17.2 MiB across the four runs. Deferral reduced live-output p95 by 17–20 ms in this workload, with draft and command p95 changing by less than 1 ms. It added about 0.51 seconds to page insertion p95. The experiment is opt-in through the build define. Automatic modes otherwise retain immediate insertion.

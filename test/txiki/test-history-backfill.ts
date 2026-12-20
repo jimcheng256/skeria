@@ -32,7 +32,11 @@ const gap = (from: number, to: number): Item => ({
   reason: "not-recorded",
 });
 
-function harness(count = 0, mode?: HistoryBackfillMode) {
+function harness(
+  count = 0,
+  mode?: HistoryBackfillMode,
+  deferAutomaticInsertion = false,
+) {
   const entries: Entry[] = [];
   const requests: { id: string; before: number; limit: number }[] = [];
   const clock = new ManualClock();
@@ -49,6 +53,7 @@ function harness(count = 0, mode?: HistoryBackfillMode) {
     session: active,
     list,
     ...(mode !== undefined && { mode }),
+    deferAutomaticInsertion,
     clock,
     now: () => clock.now,
     atTop: () => atTop,
@@ -326,6 +331,99 @@ test("a page error pauses automatic fetching until a manual retry succeeds", () 
     equal(
       requests.map((it) => it.before),
       [100, 100, 80],
+    );
+  }
+});
+
+test("automatic replies insert immediately if quiet or if the activity has already settled", () => {
+  for (const mode of [HistoryBackfillMode.AtTop, HistoryBackfillMode.All]) {
+    for (const wasActive of [false, true]) {
+      const { backfill, clock, entries, reply, viewport } = harness(
+        0,
+        mode,
+        true,
+      );
+      viewport(true);
+      clock.advance(500);
+      if (wasActive) {
+        backfill.activity();
+        clock.advance(500);
+      }
+      backfill.receive(reply());
+      equal(
+        entries.map((entry) => entry.through),
+        [85, 89, 90],
+      );
+    }
+  }
+});
+
+test("activity during an automatic request holds its page until the viewport is quiet", () => {
+  for (const mode of [HistoryBackfillMode.AtTop, HistoryBackfillMode.All]) {
+    const { backfill, clock, entries, requests, reply, viewport } = harness(
+      0,
+      mode,
+      true,
+    );
+    viewport(true);
+    clock.advance(500);
+    viewport(false);
+    clock.advance(100);
+    backfill.receive(reply());
+    backfill.receive(reply()); // A duplicate must leave the held page alone.
+    equal(
+      [entries, requests.length, backfill.notice],
+      [[], 1, "waiting to insert older history"],
+    );
+    clock.advance(399);
+    backfill.activity();
+    clock.advance(499);
+    equal([entries, requests.length, clock.pending], [[], 1, 1]);
+    clock.advance(1);
+    equal(
+      entries.map((entry) => entry.through),
+      [85, 89, 90],
+    );
+    equal(requests.length, 1);
+  }
+});
+
+test("a manual load applies a held page without requesting a duplicate", () => {
+  const { backfill, clock, entries, requests, reply } = harness(
+    0,
+    HistoryBackfillMode.All,
+    true,
+  );
+  clock.advance(500);
+  backfill.activity();
+  backfill.receive(reply());
+  equal(entries, []);
+  backfill.load();
+  equal([entries.length, requests.length], [3, 1]);
+  clock.advance(499);
+  backfill.load();
+  backfill.activity();
+  backfill.receive(reply({ nextBefore: 1, items: [line(50)] }));
+  equal([entries[0]?.through, backfill.notice], [50, "start of history"]);
+});
+
+test("holding a page respects changed capacity and screen closure", () => {
+  for (const close of [false, true]) {
+    const { backfill, clock, entries, requests, reply, arrive } = harness(
+      maximumScrollbackEvents - 2,
+      HistoryBackfillMode.All,
+      true,
+    );
+    clock.advance(500);
+    backfill.activity();
+    backfill.receive(reply({ items: [line(85), line(90)] }));
+    arrive();
+    backfill.activity();
+    if (close) backfill.close();
+    clock.advance(500);
+    equal(
+      [entries.map((entry) => entry.through), requests.length, clock.pending],
+      [close ? [] : [90], 1, 0],
     );
   }
 });
