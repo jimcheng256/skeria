@@ -155,6 +155,23 @@ test("control can be lost, taken and given back", async (t) => {
   await third.ready("in control");
 });
 
+test("pressing a key once does one thing", async (t) => {
+  const { play } = await setUp(t);
+  const screen = await play();
+  screen.press("ctrl+t");
+  await screen.until("watching");
+  await sleep(100);
+  assert.ok(screen.has("watching"), "control came back");
+  screen.type("draft");
+  await screen.until("draft");
+  screen.press("ctrl+c");
+  await screen.until(() => !screen.has("draft"), "an empty composer");
+  await sleep(100);
+  assert.equal(screen.hasEnded, false, "it left as well");
+  screen.press("ctrl+c");
+  assert.equal((await screen.left()).code, 0);
+});
+
 test("leaving keeps the session, and its end keeps the output", async (t) => {
   const { game, pid, play, status } = await setUp(t);
   const first = await play();

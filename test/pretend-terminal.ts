@@ -65,7 +65,7 @@ export class PretendTerminal {
   }
 
   /** The wrapper notes the exit code last. */
-  get #hasEnded(): boolean {
+  get hasEnded(): boolean {
     return this.#noted.length === 5;
   }
 
@@ -78,7 +78,25 @@ export class PretendTerminal {
   /** Wait for the first screen, and answer its question about the keyboard. */
   async ready(text: string): Promise<void> {
     await this.until(text);
-    this.type("\x1b[?7u\x1b[?62c");
+    this.type(`\x1b[?${this.#keyboard}u\x1b[?62c`);
+  }
+
+  /** What the program asked to be told about keys, in the Kitty protocol. */
+  get #keyboard(): number {
+    return Number(/\x1b\[>(\d+)u/.exec(this.raw)?.[1] ?? 0);
+  }
+
+  /** Press and release a key, as a real terminal reports it. */
+  press(key: "up" | "down" | "enter" | "ctrl+c" | "ctrl+t"): void {
+    const [press, release] = {
+      up: ["\x1b[A", "\x1b[1;1:3A"],
+      down: ["\x1b[B", "\x1b[1;1:3B"],
+      enter: ["\r", "\x1b[13;1:3u"],
+      "ctrl+c": ["\x1b[99;5u", "\x1b[99;5:3u"],
+      "ctrl+t": ["\x1b[116;5u", "\x1b[116;5:3u"],
+    }[key] as [string, string];
+    const reportsReleases = (this.#keyboard & 2) !== 0;
+    this.type(reportsReleases ? press + release : press);
   }
 
   type(text: string): void {
@@ -168,7 +186,7 @@ export class PretendTerminal {
    */
   async left(): Promise<{ code: number; after: string }> {
     const deadline = Date.now() + 5_000;
-    while (!this.#hasEnded) {
+    while (!this.hasEnded) {
       assert.ok(Date.now() < deadline, `it goes on\n${this.show()}`);
       await sleep(5);
     }
@@ -181,7 +199,11 @@ export class PretendTerminal {
     for (const [mode, state] of modes)
       assert.equal(state, ["7", "25"].includes(mode) ? "h" : "l", mode);
     const times = (text: string) => this.raw.split(text).length;
-    assert.equal(times("\x1b[>7u"), times("\x1b[<u"), "the keyboard protocol");
+    assert.equal(
+      times(`\x1b[>${this.#keyboard}u`),
+      times("\x1b[<u"),
+      "the keyboard protocol",
+    );
     const [, , before, after, code] = this.#noted;
     assert.equal(after, before, "the terminal's settings");
     const end = this.raw.lastIndexOf("\x1b[?1049l");

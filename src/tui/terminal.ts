@@ -5,8 +5,12 @@ import { readPieces } from "../split-lines.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
 
 const encoder = new TextEncoder();
-/** Ask for all keys to be distinguishable, and what the terminal then does. */
-const askForKeys = "\u001b[>7u\u001b[?u\u001b[c";
+/**
+ * Ask for all keys to be distinguishable (1) and for what they are without
+ * Shift (4), and then what the terminal does. Do not ask for releases (2),
+ * because Pi TUI's matchesKey() takes one for another press.
+ */
+const askForKeys = "\u001b[>5u\u001b[?u\u001b[c";
 
 /** The terminal that the program runs in, for Pi TUI on txiki.js. */
 export class ScreenTerminal implements Terminal {
