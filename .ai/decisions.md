@@ -62,6 +62,18 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 
 **Apply history pages as soon as they arrive.** Keep the separate trigger for each automatic mode and the single pending page limit. In the wrapped synthetic workload, deferring insertion until 500 ms of quiet reduced live-output p95 by 17–20 ms and changed draft and command p95 by less than 1 ms. Page-insertion p95 increased by about 0.51 seconds. The user decided that the gain did not justify the added delay. The experiment, tests and benchmark are preserved in `878b790`. [Increment 4 measurements](archive/tui-history-backfill/workplan.md#increment-4-measurements)
 
+## 2026-12-20: TUI reconnect and rejoin
+
+From the [workplan](tui-reconnect.md#decisions-in-this-plan).
+
+1. **Reconnecting starts a new session** with the same name, host and port: a new kernel, a new connection to the game and a new session ID. Decision 27 stands. A session ends with its connection, and the kernel never reconnects.
+2. **Rejoining attaches a client again to the same running session,** after only its socket was lost. It is never called reconnecting, in code, messages or documentation.
+3. **In the TUI, Ctrl-R acts at once** after a session ends or is lost, including an end that the player chose. The status line says whether it will reconnect or rejoin.
+4. **Nothing reconnects by itself.** Automatic reconnecting may come later, with a configuration file. The TUI tries once to rejoin by itself when its socket closes without `bye`, because rejoining opens no connection to the game.
+5. **A full-width divider drawn by the TUI separates sessions** in one transcript. Older pages are loaded only for the current session, and go between its divider and its first line.
+6. **Rejoining never repeats or skips output.** It resumes after the last event shown, up to the scrollback cap, and says how many events it left out beyond that.
+7. **Rejoining settles commands in flight** by their request IDs in the missed events, and returns those that the kernel never accepted to the composer.
+
 ## Future concerns
 
 Not to be addressed now.

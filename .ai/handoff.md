@@ -1,6 +1,6 @@
 # Skeria handoff
 
-Updated 2026-12-19
+Updated 2026-12-20
 
 ## Where things stand
 
@@ -13,7 +13,7 @@ Four workplans are complete and archived:
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
-No new workplan or next increment has been agreed.
+The [reconnect and rejoin workplan](tui-reconnect.md) is agreed. Increment 0 is done, and Increment 1, the divider and sections, is next. Confirm it with the user before starting.
 
 In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 
@@ -27,7 +27,7 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **More for the TUI:** reconnecting and telling the game the size of the window.
+1. **More for the TUI:** telling the game the size of the window. Reconnecting is in the [workplan](tui-reconnect.md).
 2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 3. **A configuration file.** Parked by the user for now. It would also hold the user's own policy for removing sessions and rotating logs. The GMCP packages, terminal type, window size and history limit can be changed only in code. Its place would be `$XDG_CONFIG_HOME/skeria`, and `src/kernel/serve.ts` is where it would supply a `ClientDescription`.
 
