@@ -1,6 +1,6 @@
 # Workplan: load older history in the TUI
 
-Increment 4 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+Increment 5 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
 
 ## Goal
 
@@ -73,6 +73,7 @@ The page bounds limit each request. The scrollback cap bounds retained entries a
 2. **TUI integration.** Track the oldest scanned position independently of the rendered rows. Route page replies by request ID, insert older output into the virtual list, and preserve the viewport anchor across wrapping and live appends. Add the load action, scrollback cap and status feedback. Status notices rendered into the transcript also use one entry each. Document the key in `docs/usage.md`. Review the behavior in the packaged TUI.
 3. **Automatic backfill.** Add the three local modes with `off` as the default. Reuse the manual page path and add scroll or idle scheduling. Review responsiveness and memory use on a long session before considering any change to the default.
 4. **Defer automatic insertion during activity.** In both automatic modes, check for user input, live transcript changes, or viewport changes between request and response. If the latest activity was less than 500 ms ago, hold the page and wait for 500 ms of quiet. Use the existing timer to recheck the deadline. Status-only draws do not extend it. Keep only one page in flight or held, and defer validation and rendering with insertion. Apply the page against the current viewport and available capacity. A manual load applies a held page immediately. Screen closure discards it. Compare with immediate insertion before deciding whether to keep the change.
+5. **Restore immediate insertion.** Remove the deferred page buffer, insertion timer and build option from the TUI. Preserve the experiment and its tests in `878b790`. Retain the overlapping-output fixture for immediate insertion and add a regression test that applies a reply without waiting after activity in both automatic modes. Check that production source, build scripts and dependencies match Increment 3 (`fe7cca1`), then run the runtime and packaged checks and exercise both modes with the overlapping-output fixture.
 
 Confirm each increment and its review boundary before implementation. Leave each increment uncommitted for review unless directed otherwise.
 
@@ -153,7 +154,7 @@ Each mode had 36 memory fetch samples, 65 disk fetch samples, and 34 samples nea
 
 ## Increment 4 measurements
 
-Repeat the wrapped styled workload for both automatic modes. Use the same separate build command as in Increment 3, adding `--define:BUILD_DEFER_HISTORY_INSERTION=true` for the deferred build and `--define:BUILD_DEFER_HISTORY_INSERTION=false` for its control. Set `SKERIA_MEASURE_INSERTION` to `deferred` or `immediate` and pass `--test-name-pattern='^wrapped styled$'` to the benchmark. Each run stops after 24 pages.
+To reproduce the experiment, build from `878b790` and repeat the wrapped styled workload for both automatic modes. Use the same separate build command as in Increment 3, adding `--define:BUILD_DEFER_HISTORY_INSERTION=true` for the deferred build and `--define:BUILD_DEFER_HISTORY_INSERTION=false` for its control. Set `SKERIA_MEASURE_INSERTION` to `deferred` or `immediate` and pass `--test-name-pattern='^wrapped styled$'` to the benchmark. Each run stops after 24 pages.
 
 With a page pending, the test returns to the live end and types a draft. The relay releases the reply in the same turn as a 40-line burst. The test alternates between appending another character and submitting the command as the reply arrives. Output and insertion each have 24 samples per condition. Draft and command each have 12. Values are p50/p95 milliseconds.
 
@@ -164,4 +165,12 @@ With a page pending, the test returns to the live end and types a draft. The rel
 | All | Immediate | 65.0/70.5 | 5.2/5.9 | 6.4/7.6 | 64.7/70.3 |
 | All | Deferred | 47.2/50.3 | 5.1/6.1 | 6.1/7.5 | 570.0/577.5 |
 
-Peak sampled RSS was 16.7–17.2 MiB across the four runs. Deferral reduced live-output p95 by 17–20 ms in this workload, with draft and command p95 changing by less than 1 ms. It added about 0.51 seconds to page insertion p95. The experiment is opt-in through the build define. Automatic modes otherwise retain immediate insertion.
+Peak sampled RSS was 16.7–17.2 MiB across the four runs. Deferral reduced live-output p95 by 17–20 ms in this workload, with draft and command p95 changing by less than 1 ms. It added about 0.51 seconds to page insertion p95. In the experimental commit, deferral was opt-in through the build define.
+
+The user decided the live-output improvement did not justify the extra insertion delay. Increment 5 restores immediate insertion while keeping the experiment and results available for reference. [Decision record](decisions.md#2026-12-20-tui-history-insertion)
+
+## Increment 5 verification
+
+Production source, build scripts, dependencies and public documentation match `fe7cca1` exactly. `npm run check` passed, including the unit test that applies a page immediately after activity in both automatic modes, then checks the next request against that mode's existing trigger.
+
+The packaged overlapping-output fixture passed 24 pages in each automatic mode. Its reply-to-insertion p95 was 83.6 ms at top and 67.2 ms in idle mode, compared with 72.4 ms and 70.3 ms in the Increment 4 immediate controls. To repeat the fixture with the current code, use the Increment 3 mode builds, set `SKERIA_MEASURE_OVERLAP=1`, and pass `--test-name-pattern='^wrapped styled$'` to the benchmark.

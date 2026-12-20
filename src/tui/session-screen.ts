@@ -54,14 +54,10 @@ const bold = (text: string) => `\u001b[1m${text}\u001b[22m`;
 
 // Separate builds can select a mode for measurement. Normal builds use Off.
 declare const BUILD_HISTORY_BACKFILL: HistoryBackfillMode | undefined;
-declare const BUILD_DEFER_HISTORY_INSERTION: boolean | undefined;
 const historyBackfillMode =
   typeof BUILD_HISTORY_BACKFILL === "undefined"
     ? HistoryBackfillMode.Off
     : BUILD_HISTORY_BACKFILL;
-const deferAutomaticInsertion =
-  typeof BUILD_DEFER_HISTORY_INSERTION !== "undefined" &&
-  BUILD_DEFER_HISTORY_INSERTION;
 
 class SessionScreen {
   readonly #name: string;
@@ -102,7 +98,6 @@ class SessionScreen {
       session: id,
       list: this.#screen.list,
       mode: historyBackfillMode,
-      deferAutomaticInsertion,
       atTop: () => {
         const { scroll } = this.#screen;
         return (
@@ -119,11 +114,7 @@ class SessionScreen {
         this.#screen.draw();
       },
     });
-    if (
-      historyBackfillMode === HistoryBackfillMode.AtTop ||
-      (historyBackfillMode === HistoryBackfillMode.All &&
-        deferAutomaticInsertion)
-    )
+    if (historyBackfillMode === HistoryBackfillMode.AtTop)
       this.#screen.list.onViewportSettled = () => {
         this.#history.viewportSettled();
       };

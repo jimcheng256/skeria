@@ -18,14 +18,9 @@ const fixtureLines = 20_000;
 const cap = 10_000;
 const player = process.env["SKERIA_MEASURE_TUI"] ?? ske;
 const mode = process.env["SKERIA_MEASURE_MODE"] ?? "off";
-const insertionPolicy = process.env["SKERIA_MEASURE_INSERTION"];
+const overlapOnly = process.env["SKERIA_MEASURE_OVERLAP"] === "1";
 assert.ok(
   mode === "off" || mode === "backfill-at-top" || mode === "backfill-all",
-);
-assert.ok(
-  insertionPolicy === undefined ||
-    insertionPolicy === "immediate" ||
-    insertionPolicy === "deferred",
 );
 
 interface Page {
@@ -233,8 +228,6 @@ for (const { name, words, styled } of workloads) {
       ]);
       if (draft) screen.type("\x03");
       else await screen.until(`> ${command}`);
-      if (insertionPolicy === "deferred")
-        await screen.until("waiting to insert older history");
       liveEvents += draft ? 40 : 41;
       retained += draft ? 40 : 41;
       return delivered;
@@ -243,7 +236,7 @@ for (const { name, words, styled } of workloads) {
     for (let index = 0; index < 8; index++) await probe("baseline", index);
     const timedAt = performance.now();
     let lastDelivery = timedAt;
-    while (retained < cap && (insertionPolicy === undefined || pages < 24)) {
+    while (retained < cap && (!overlapOnly || pages < 24)) {
       const pending = nextPage();
       let triggered = lastDelivery;
       if (mode !== "backfill-all") {
@@ -271,8 +264,7 @@ for (const { name, words, styled } of workloads) {
         );
       }
       await screen.until("loading older history");
-      if (insertionPolicy === undefined && pages < 8)
-        await probe("paging", pages);
+      if (!overlapOnly && pages < 8) await probe("paging", pages);
       const page = await pending;
       assert.equal(page.items > 0, true);
       triggerDelays.push(page.requested - triggered);
@@ -294,32 +286,28 @@ for (const { name, words, styled } of workloads) {
             ? "disk"
             : "crossing";
       fetch[location].push(page.received - page.requested);
-      const delivered =
-        insertionPolicy === undefined
-          ? page.show()
-          : await probeInsertion(page, pages);
+      const delivered = !overlapOnly
+        ? page.show()
+        : await probeInsertion(page, pages);
       lastDelivery = delivered;
       await screen.until(
-        () =>
-          !screen.has("loading older history") &&
-          !screen.has("waiting to insert older history"),
+        () => !screen.has("loading older history"),
         "page displayed",
       );
       insert[location].push(performance.now() - delivered);
-      if (insertionPolicy !== undefined)
-        overlap.insert.push(performance.now() - delivered);
+      if (overlapOnly) overlap.insert.push(performance.now() - delivered);
       retained = Math.min(cap, retained + page.items);
       peakSamples.push(await rss(pid));
       pages++;
     }
     const capElapsed = performance.now() - timedAt;
-    if (insertionPolicy !== undefined) {
+    if (overlapOnly) {
       screen.type("\x03");
       console.log(
         JSON.stringify({
           workload: name,
           mode,
-          insertionPolicy,
+          insertionPolicy: "immediate",
           pages,
           elapsedMs: Math.round(capElapsed),
           peakRssMiB: Math.max(...peakSamples),

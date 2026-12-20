@@ -58,6 +58,10 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 46. **All UI code is in `src/tui/`, and everything else reaches it only through `import()`.** It changes globals such as the timers, so a kernel must never load it. ESLint checks this, and that the TUI imports nothing from inside the kernel.
 47. **The first runtime packages are `@earendil-works/pi-tui` 1.10.0 and `unicode-segmenter` 0.17.3,** at exact versions and bundled into `ske`.
 
+## 2026-12-20: TUI history insertion
+
+**Apply history pages as soon as they arrive.** Keep the separate trigger for each automatic mode and the single pending page limit. In the wrapped synthetic workload, deferring insertion until 500 ms of quiet reduced live-output p95 by 17–20 ms and changed draft and command p95 by less than 1 ms. Page-insertion p95 increased by about 0.51 seconds. The user decided that the gain did not justify the added delay. The experiment, tests and benchmark are preserved in `878b790`. [Increment 4 measurements](tui-history-backfill.md#increment-4-measurements)
+
 ## Future concerns
 
 Not to be addressed now.

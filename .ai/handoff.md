@@ -12,7 +12,7 @@ Three workplans are complete and archived:
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
-The [workplan for loading older TUI history](tui-history-backfill.md) is active on `tui-history-backfill`. The first three increments are committed, through automatic fetching in `fe7cca1`. Increment 4 is at review with measurements for immediate and deferred insertion. Deferral is opt-in at build time and the default backfill mode is off.
+The [workplan for loading older TUI history](tui-history-backfill.md) is active on `tui-history-backfill`. Increment 3 added automatic fetching in `fe7cca1`. Increment 4 preserved the deferral experiment in `878b790`. Increment 5 is at review and restores immediate insertion in both automatic modes. The default backfill mode is off.
 
 In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 

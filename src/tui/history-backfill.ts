@@ -24,12 +24,6 @@ interface PendingPage {
   readonly limit: number;
 }
 
-interface ActivePage {
-  readonly request: PendingPage;
-  /** Captured only for automatic requests that can defer insertion. */
-  readonly activity: number | undefined;
-}
-
 interface BackfillOptions {
   readonly session: string;
   readonly list: Pick<VirtualList, "count" | "prepend">;
@@ -37,7 +31,6 @@ interface BackfillOptions {
   readonly render: (item: HistoryItem) => Entry | undefined;
   readonly draw: () => void;
   readonly mode?: HistoryBackfillMode;
-  readonly deferAutomaticInsertion?: boolean;
   readonly atTop?: () => boolean;
   readonly clock?: Clock;
   readonly now?: () => number;
@@ -54,9 +47,7 @@ export class HistoryBackfill {
   #live = false;
   #closed = false;
   #count = 0;
-  #pending: ActivePage | undefined;
-  #held: { request: PendingPage; reply: HistoryReply } | undefined;
-  #activity = 0;
+  #pending: PendingPage | undefined;
   #notice = "";
   #cancelTimer: (() => void) | undefined;
   #paused = false;
@@ -100,27 +91,20 @@ export class HistoryBackfill {
   close(): void {
     this.#closed = true;
     this.#pending = undefined;
-    this.#held = undefined;
     this.#notice = "";
     this.#clearTimer();
   }
 
   /** User input or a transcript change restarts the idle wait. */
   activity(): void {
-    if (this.#trackingInsertion) this.#activity++;
-    else if (this.#mode !== HistoryBackfillMode.All) return;
+    if (this.#mode !== HistoryBackfillMode.All) return;
     // An existing timer can recheck the deadline without churning on bursts.
     this.#idleAfter = this.#now() + idleMilliseconds;
     this.#scheduleAutomatic();
   }
 
   viewportSettled(): void {
-    if (this.#trackingInsertion) this.activity();
     if (this.#mode === HistoryBackfillMode.AtTop) this.#scheduleAutomatic();
-  }
-
-  get #trackingInsertion(): boolean {
-    return this.#pending?.activity !== undefined || this.#held !== undefined;
   }
 
   get #canLoadAutomatically(): boolean {
@@ -128,7 +112,6 @@ export class HistoryBackfill {
       !this.#closed &&
       !this.#paused &&
       this.#pending === undefined &&
-      this.#held === undefined &&
       this.#live &&
       this.#before !== undefined &&
       this.#before > 1 &&
@@ -140,23 +123,21 @@ export class HistoryBackfill {
   }
 
   #scheduleAutomatic(): void {
-    if (
-      this.#cancelTimer !== undefined ||
-      (this.#held === undefined && !this.#canLoadAutomatically)
-    )
-      return;
-    const waitForIdle =
-      this.#held !== undefined || this.#mode === HistoryBackfillMode.All;
-    const delay = waitForIdle
-      ? Math.max(0, Math.ceil(this.#idleAfter - this.#now()))
-      : 0;
+    if (this.#cancelTimer !== undefined || !this.#canLoadAutomatically) return;
+    const delay =
+      this.#mode === HistoryBackfillMode.All
+        ? Math.max(0, Math.ceil(this.#idleAfter - this.#now()))
+        : 0;
     // For scroll-triggered pages, recheck the viewport after layout finishes.
     this.#cancelTimer = this.#clock.schedule(delay, () => {
       this.#cancelTimer = undefined;
-      if (waitForIdle && this.#now() < this.#idleAfter)
+      if (!this.#canLoadAutomatically) return;
+      if (
+        this.#mode === HistoryBackfillMode.All &&
+        this.#now() < this.#idleAfter
+      )
         this.#scheduleAutomatic();
-      else if (this.#held !== undefined) this.#applyHeld();
-      else if (this.#canLoadAutomatically) this.#load(true);
+      else this.load();
     });
   }
 
@@ -177,11 +158,6 @@ export class HistoryBackfill {
   }
 
   load(): void {
-    if (this.#held !== undefined) this.#applyHeld();
-    else this.#load(false);
-  }
-
-  #load(automatic: boolean): void {
     if (this.#closed || this.#pending !== undefined) return;
     const before = this.#before;
     if (!this.#live || before === undefined) {
@@ -192,21 +168,14 @@ export class HistoryBackfill {
       this.#say("scrollback is full");
     } else {
       this.#clearTimer();
-      const request = {
+      const page = {
         id: `${historyIdPrefix}${++this.#count}`,
         before,
         limit: Math.min(this.#space, pageLimit),
       };
-      const page = {
-        request,
-        activity:
-          automatic && this.#options.deferAutomaticInsertion === true
-            ? this.#activity
-            : undefined,
-      };
       this.#pending = page;
       this.#say("loading older history");
-      void this.#options.request(request).catch((error: unknown) => {
+      void this.#options.request(page).catch((error: unknown) => {
         if (this.#pending !== page) return;
         this.#pending = undefined;
         this.#failed(messageOf(error));
@@ -221,48 +190,27 @@ export class HistoryBackfill {
       message.type === "error" &&
       message.id?.startsWith(historyIdPrefix) === true
     ) {
-      if (page !== undefined && message.id === page.request.id) {
+      if (page !== undefined && message.id === page.id) {
         this.#pending = undefined;
         this.#failed(message.message);
       }
       return true;
     }
     if (message.type !== "history") return false;
-    if (page === undefined || message.id !== page.request.id) return true;
+    if (page === undefined || message.id !== page.id) return true;
     this.#pending = undefined;
-    if (
-      page.activity !== undefined &&
-      page.activity !== this.#activity &&
-      this.#now() < this.#idleAfter
-    ) {
-      this.#held = { request: page.request, reply: message };
-      this.#say("waiting to insert older history");
-      this.#scheduleAutomatic();
-    } else this.#apply(message, page.request);
-    return true;
-  }
-
-  #applyHeld(): void {
-    const held = this.#held;
-    if (held === undefined) return;
-    this.#held = undefined;
-    this.#clearTimer();
-    this.#apply(held.reply, held.request);
-  }
-
-  #apply(message: HistoryReply, page: PendingPage): void {
     let entries: Entry[];
     try {
       entries = this.#entries(message, page);
     } catch {
       this.#failed("invalid history reply");
-      return;
+      return true;
     }
     this.#paused = false;
     const space = this.#space;
     if (space === 0) {
       this.#say("scrollback is full");
-      return;
+      return true;
     }
     const excess = Math.max(0, entries.length - space);
     const droppedThrough = entries[excess - 1]?.through;
@@ -277,6 +225,7 @@ export class HistoryBackfill {
           : "",
     );
     this.#afterPage();
+    return true;
   }
 
   get #space(): number {
