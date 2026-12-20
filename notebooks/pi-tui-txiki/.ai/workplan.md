@@ -1,6 +1,6 @@
 # Spike: Pi TUI on txiki.js
 
-2026-12-19. [Stage 1](stage-1-loading.md) is done. [Stage 2](stage-2-segmenter.md) is done. [Stage 3](stage-3-lists.md) is done. [Stage 4](stage-4-by-hand.md) is done except for trying it by hand. Stage 5 has not been approved to start.
+2026-12-19. [Stage 1](stage-1-loading.md) is done. [Stage 2](stage-2-segmenter.md) is done. [Stage 3](stage-3-lists.md) is done. [Stage 4](stage-4-by-hand.md) is done. Stage 5 is under way.
 
 ## Questions
 
@@ -123,6 +123,7 @@ Start with C's main question: whether it can work inside `ScrollView`, with an a
 
 - Connect to a running `ske` session through its client protocol, with the practice game. Show the unfinished line, colors, hidden input, and losing and taking control.
 - Use only the [documented protocol](../../../docs/client-protocol.md), and share no code with `src/`.
+- Review the [faults noticed by hand](stage-4-by-hand.md#tried-by-hand) in stage 4, and decide which to look into.
 
 **Exit**: a short report that recommends using Pi TUI, copying parts of it, or writing our own, with the reasons.
 

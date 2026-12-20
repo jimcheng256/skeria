@@ -1,6 +1,6 @@
 # Stage 4: use it by hand
 
-Built and tested automatically 2026-12-19. **Still open: trying it by hand, in the usual terminal and in Rex.** [Workplan](workplan.md)
+Done 2026-12-19, tested automatically and by hand. [Workplan](workplan.md)
 
 `try-it` shows made-up output in the virtual list, with Pi TUI's composer below. Nothing is sent anywhere. Type `/help` in it.
 
@@ -40,9 +40,12 @@ Memory is 11 MB with 10,000 entries and 23 MB with 50,000.
 - The scrollbar covers the last column for a second after scrolling.
 - Not done: suspending with ctrl+z, and slowing down for a terminal that reads slower than we write.
 
-## To try by hand
+## Tried by hand
 
-1. Type while output arrives, also with `/rate 100`.
-2. Scroll back with the wheel and page up, resize the window, and go back with ctrl+end.
-3. Paste several lines. Select and copy some text.
-4. Leave with `/quit`, and with `/fail timer`. The shell should work as before.
+By the user, in Ghostty, in Rex (locally, and remotely from an iPhone) and in macOS's Terminal.app. It is fast and looks very good in Ghostty and Rex. Leaving by `/quit` and by `/fail timer` both work. The second prints a stack trace after leaving, as intended.
+
+To consider later, at the end of this spike or after it. None has been looked into, so the causes are not known:
+
+1. **Selection color left behind.** After selecting and copying text of several lines in the composer, part of the divider line just above it occasionally keeps the selection's background color.
+2. **Terminal.app: the scroll position line is misplaced.** While scrolling, it is occasionally shown a few cells too far to the left. Low priority.
+3. **Terminal.app: slightly choppier** than the others, but still quite fast. Low priority.
