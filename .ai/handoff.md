@@ -4,15 +4,16 @@ Updated 2026-12-19
 
 ## Where things stand
 
-Three workplans are complete and archived:
+Four workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
 - [A small built-in TUI](archive/built-in-tui/workplan.md): plain `ske` and `ske play` on the whole screen.
+- [Older history in the TUI](archive/tui-history-backfill/workplan.md): manual paging, a 10,000-entry scrollback cap and two internal automatic modes. The default is manual loading.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
-The [workplan for loading older TUI history](tui-history-backfill.md) is active on `tui-history-backfill`. Increment 3 added automatic fetching in `fe7cca1`. Increment 4 preserved the deferral experiment in `878b790`. Increment 5 is at review and restores immediate insertion in both automatic modes. The default backfill mode is off.
+No new workplan or next increment has been agreed.
 
 In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 

@@ -1,6 +1,19 @@
 # Workplan: load older history in the TUI
 
-Increment 5 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+Complete and archived · [Handoff](../../handoff.md) · [Client protocol](../../../docs/client-protocol.md)
+
+## Commits
+
+| Increment | Commit |
+| --- | --- |
+| Workplan | `a6cf93c` |
+| 1. Protocol and storage | `adddc77` |
+| 2. TUI integration | `ae7615b` |
+| 3. Automatic backfill | `fe7cca1` |
+| 4. Deferred insertion experiment | `878b790` |
+| 5. Restore immediate insertion | `45bd9c7` |
+
+The completed TUI loads older history on request by default. The two internal automatic modes use immediate insertion. The deferred insertion experiment and its results are preserved below.
 
 ## Goal
 
@@ -167,7 +180,7 @@ With a page pending, the test returns to the live end and types a draft. The rel
 
 Peak sampled RSS was 16.7–17.2 MiB across the four runs. Deferral reduced live-output p95 by 17–20 ms in this workload, with draft and command p95 changing by less than 1 ms. It added about 0.51 seconds to page insertion p95. In the experimental commit, deferral was opt-in through the build define.
 
-The user decided the live-output improvement did not justify the extra insertion delay. Increment 5 restores immediate insertion while keeping the experiment and results available for reference. [Decision record](decisions.md#2026-12-20-tui-history-insertion)
+The user decided the live-output improvement did not justify the extra insertion delay. Increment 5 restored immediate insertion. [Decision record](../../decisions.md#2026-12-20-tui-history-insertion)
 
 ## Increment 5 verification
 
