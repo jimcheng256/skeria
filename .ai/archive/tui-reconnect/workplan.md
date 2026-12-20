@@ -1,6 +1,6 @@
 # Workplan: reconnect and rejoin from the TUI
 
-Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Architecture](architecture.md)
+Complete and archived · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md) · [Usage](../../../docs/usage.md#when-the-session-ends)
 
 ## Commits
 
@@ -11,6 +11,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 | 2. Reconnect | `7ef7010` |
 | 3. Rejoin | `649166c` |
 | 4. Making room in earlier sessions | `f1cd15e` (a fix to 2), `de9dda8` |
+| 5. Documentation | `f6eae3c` |
 
 ## Goal
 
@@ -25,7 +26,7 @@ This plan uses two words, and never one for the other:
 
 The kernel never reconnects. It has one connection to the game for its whole life.
 
-This does not reopen the old session. [Decision 27](decisions.md) stands: a session ends with its connection. Reconnecting starts a new kernel with a new session ID, and the old history stays saved and readable as before. The TUI only makes that step quick.
+This does not reopen the old session. [Decision 27](../../decisions.md) stands: a session ends with its connection. Reconnecting starts a new kernel with a new session ID, and the old history stays saved and readable as before. The TUI only makes that step quick.
 
 Telling the game the window size is a separate workplan.
 
@@ -220,7 +221,7 @@ Each of 1 to 4 is reviewed in the packaged TUI before the next begins. Its tests
 
 ## Decisions in this plan
 
-Agreed with the user on 2026-12-20, and recorded in [decisions.md](decisions.md#2026-12-20-tui-reconnect-and-rejoin).
+Agreed with the user on 2026-12-20, and recorded in [decisions.md](../../decisions.md#2026-12-20-tui-reconnect-and-rejoin).
 
 1. **Reconnecting starts a new session** with the same name, host and port. Decision 27 stands: a session still ends with its connection, and the kernel never reconnects.
 2. **Rejoining attaches the TUI again to the same running session,** and is never called reconnecting. The [terms](#terms) are kept apart in code, messages and documentation.

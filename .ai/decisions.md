@@ -64,7 +64,7 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 
 ## 2026-12-20: TUI reconnect and rejoin
 
-From the [workplan](tui-reconnect.md#decisions-in-this-plan).
+From the [workplan](archive/tui-reconnect/workplan.md#decisions-in-this-plan).
 
 1. **Reconnecting starts a new session** with the same name, host and port: a new kernel, a new connection to the game and a new session ID. Decision 27 stands. A session ends with its connection, and the kernel never reconnects.
 2. **Rejoining attaches a client again to the same running session,** after only its socket was lost. It is never called reconnecting, in code, messages or documentation.

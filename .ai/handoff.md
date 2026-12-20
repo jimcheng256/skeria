@@ -4,16 +4,15 @@ Updated 2026-12-20
 
 ## Where things stand
 
-Four workplans are complete and archived:
+Five workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
 - [A small built-in TUI](archive/built-in-tui/workplan.md): plain `ske` and `ske play` on the whole screen.
 - [Older history in the TUI](archive/tui-history-backfill/workplan.md): manual paging, a 10,000-entry scrollback cap and two internal automatic modes. The default is manual loading.
+- [Reconnect and rejoin in the TUI](archive/tui-reconnect/workplan.md): Ctrl-R connects again after a session ends, with a divider between sessions. One automatic attempt, or Ctrl-R, rejoins a session that is still running after the TUI loses its socket. Earlier sessions give way to older pages of the current one.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
-
-The [reconnect and rejoin workplan](tui-reconnect.md) is implemented on the `tui-reconnect` branch, which is local and not yet merged into `main`. Increments 0 to 4 are committed, and Increment 5, the documentation, is the last. Once the user confirms that the workplan is finished, archive it under `archive/tui-reconnect/` with its commit hashes, and check them again after the merge. In the TUI, Ctrl-R connects again after a session ends, and rejoins one that is still running after the TUI loses its socket. Earlier sessions give way to older pages of the current one.
 
 In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 
