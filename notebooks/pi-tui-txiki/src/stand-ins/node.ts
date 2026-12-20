@@ -1,6 +1,7 @@
 /*
  * Replaces the Node modules that Pi TUI imports while bundling for txiki.js.
- * terminal-image.js needs them only to look at tmux and to make file links.
+ * terminal-image.js needs most of them only to look at tmux and to make file
+ * links. stdin-buffer.js is an EventEmitter.
  */
 const missing = (name: string) => (): never => {
   throw new Error(`${name} is not available in txiki.js`);
@@ -17,3 +18,18 @@ export const resolve = missing("resolve");
 export const pathToFileURL = missing("pathToFileURL");
 // node:perf_hooks
 export const { performance } = globalThis;
+// events
+export class EventEmitter {
+  readonly #listeners = new Map<string, ((value: unknown) => void)[]>();
+
+  on(name: string, listener: (value: unknown) => void): this {
+    this.#listeners.set(name, [...(this.#listeners.get(name) ?? []), listener]);
+    return this;
+  }
+
+  emit(name: string, value?: unknown): boolean {
+    const listeners = this.#listeners.get(name) ?? [];
+    for (const listener of listeners) listener(value);
+    return listeners.length > 0;
+  }
+}

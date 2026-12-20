@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p dist
 name=$1
-aliases=
+aliases=--alias:events=./src/stand-ins/node.ts
 for module in child_process os path url perf_hooks; do
   aliases="$aliases --alias:node:$module=./src/stand-ins/node.ts"
 done

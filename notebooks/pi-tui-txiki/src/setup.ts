@@ -6,10 +6,39 @@ import { Segmenter } from "./segmenter.ts";
 
 const scope = globalThis as unknown as Record<string, unknown>;
 
+/**
+ * What to do with an error that nobody caught. txiki.js ends the program at
+ * once for one in a timer or a microtask, without any event, and that would
+ * leave the terminal unusable. So both run inside of this.
+ */
+let fail: ((error: unknown) => void) | undefined;
+export function onUncaught(handler: (error: unknown) => void): void {
+  fail = handler;
+}
+const guard = (run: () => void) => () => {
+  try {
+    run();
+  } catch (error) {
+    if (fail === undefined) throw error;
+    fail(error);
+  }
+};
+
 if (scope["Intl"] === undefined) scope["Intl"] = { Segmenter };
 
 if (scope["process"] === undefined) {
   const { env } = (scope["tjs"] ?? {}) as { env?: object };
+  const microtask = queueMicrotask;
+  scope["queueMicrotask"] = (run: () => void) => {
+    microtask(guard(run));
+  };
+  addEventListener("unhandledrejection", (event) => {
+    if (fail === undefined) return;
+    event.preventDefault();
+    fail((event as unknown as { reason: unknown }).reason);
+  });
+  // Its input is always text here.
+  scope["Buffer"] = { isBuffer: () => false };
   scope["process"] = {
     env: env ?? {},
     platform: "darwin",
@@ -41,7 +70,7 @@ if (typeof setTimeout(() => undefined, 0) === "number") {
   for (const name of ["setTimeout", "setInterval"]) {
     const start = scope[name] as Start;
     scope[name] = (run: () => void, delay?: number) =>
-      new Timer(start(run, delay));
+      new Timer(start(guard(run), delay));
   }
   for (const name of ["clearTimeout", "clearInterval"]) {
     const clear = scope[name] as (id: unknown) => void;

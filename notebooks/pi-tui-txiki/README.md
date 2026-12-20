@@ -10,4 +10,9 @@ sh scripts/compare.sh        # the same session in Node and txiki.js
 sh scripts/segmenter.sh      # our text segmenter and Node's, about a minute
 sh scripts/lists.sh check    # three lists against a simple layout
 sh scripts/lists.sh speed    # how long they take, about a minute
+
+sh scripts/build.sh try-it
+dist/try-it                  # try it by hand, with made-up output
+dist/try-it 10000 100        # 10,000 entries first, then 100 lines a second
+python3 scripts/drive-try-it.py use|leave|speed    # or automatically
 ```
