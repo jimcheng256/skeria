@@ -10,6 +10,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 | 1. The divider and sections | `ed00e0b` |
 | 2. Reconnect | `7ef7010` |
 | 3. Rejoin | `649166c` |
+| 4. Making room in earlier sessions | `f1cd15e` (a fix to 2), `de9dda8` |
 
 ## Goal
 

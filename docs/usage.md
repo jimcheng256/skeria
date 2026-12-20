@@ -63,7 +63,8 @@ Type `client` in the practice game to see [what Skeria tells a game about itself
 ## Leaving and coming back
 
 - **You close a client or its terminal.** The session goes on. Run `ske play demo` again.
-- **The game disconnects.** The session is over and its history is saved. Run `ske start` again for a new one.
+- **The game disconnects.** The session is over and its history is saved. In `ske play`, press Ctrl-R to connect again: that starts a new session with the same name, host and port, below a divider in the same window. Otherwise, run `ske start` again for a new one. Nothing connects again by itself.
+- **`ske play` loses touch with a session that is still running**, without the game disconnecting. It tries once to rejoin by itself. If that fails, press Ctrl-R. Rejoining shows what you missed, and says what became of commands that were on their way. See [When the session ends](#when-the-session-ends).
 - **Skeria crashes, or the computer restarts.** The connection to the game is lost, but not the history, except perhaps its last moments. `ske list --all` shows the session, and `ske replay` marks anything missing.
 
 The history holds everything the game sent and everything you typed, with one exception: what you type while the game hides it, as for a password.
@@ -139,12 +140,29 @@ A session that you start here runs in the background, just as with `ske start`. 
 | Ctrl-Shift-F                          | Searches the output. See [below](#searching-the-output)                 |
 | Ctrl-Shift-O                          | Load one page of older output in the current session                    |
 | Ctrl-T                                | Takes control from another client, or gives it back                     |
+| Ctrl-R                                | After the session has ended or been lost, connects again                |
 | Ctrl-C                                | Clears what you typed. If there is nothing, leaves                      |
 | Ctrl-D                                | Leaves, if you have typed nothing                                       |
 
-If you do not have control, Enter sends nothing and keeps what you typed. When the session ends, its output stays until you leave. Selecting text with the mouse copies it, if your terminal allows programs to do that. Terminal.app does not. A double click selects a word, and a triple click a line.
+If you do not have control, Enter sends nothing and keeps what you typed. When the session ends, its output stays until you leave or connect again. Selecting text with the mouse copies it, if your terminal allows programs to do that. Terminal.app does not. A double click selects a word, and a triple click a line.
 
-Press Ctrl-Shift-O once for each page of older history. While you are scrolled back, the same line stays at the top as the page is inserted. If you are following new output, the view stays at the end. The TUI keeps up to 10,000 transcript entries. At capacity, new output replaces the oldest entries and loading older pages stops. The saved session is still available through `ske replay`.
+Press Ctrl-Shift-O once for each page of older history. While you are scrolled back, the same line stays at the top as the page is inserted. If you are following new output, the view stays at the end. The TUI keeps up to 10,000 transcript entries. At capacity, new output replaces the oldest entries. Earlier sessions in the same window make way for older pages of the current one, oldest first, and the line about the session says `earlier sessions trimmed`. Loading stops at the start of the current session, or when it alone fills the 10,000 entries. The saved session is still available through `ske replay`.
+
+#### When the session ends
+
+The line about the session says what happened, and which keys work:
+
+| Line                                        | What happened, and what Ctrl-R does                                                                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session ended · ctrl+r connects again`     | The connection to the game ended, or someone stopped the session. Ctrl-R starts a new session with the same name, host and port                               |
+| `lost the session · ctrl+r tries to rejoin` | `ske play` lost touch with the session, which may still be running. Ctrl-R rejoins it if it is still connected to the game. Otherwise it starts a new session |
+| `connecting to HOST:PORT · ctrl+c cancels`  | A new session is starting. Ctrl-C cancels it, and leaves nothing running                                                                                      |
+| `rejoining · ctrl+c cancels`                | `ske play` is rejoining the session                                                                                                                           |
+| `no connection · ctrl+r tries again`        | A new session could not start. The output says why. Ctrl-R tries again                                                                                        |
+
+A new session begins below a full-width divider, `new session · HH:MM`, and the output of the earlier ones stays above it. If another client has already started a new session with that name, Ctrl-R joins it instead of starting another. Older pages of the new session go below the divider, never among an earlier session's output.
+
+Rejoining adds `-- rejoined`, then the output that you missed, each line once. After a long absence, it shows only as many events as fit in the 10,000 entries, and says how many it left out: `ske replay` has those. Commands that were on their way are settled by what the session recorded, and a line sums them up, such as `-- commands while the session was lost: 1 sent, 1 not sent`. Those that were not sent go back where you type, before anything typed since, unless the game was hiding them. Those that may or may not have been sent are counted as such. Skeria never sends a command twice, so look at the game before you repeat one.
 
 #### Searching the output
 
@@ -182,7 +200,7 @@ While the game hides what you type, only Backspace and Ctrl-U edit it. Ctrl-U cl
 
 #### Without the whole screen
 
-With `--plain`, `play` instead prints the output line by line and sends each line you type, so output can arrive in the middle of what you are typing. Ctrl-C or Ctrl-D leaves. It does the same when its input or output is not a terminal, as in a script, and when `TERM` is `dumb`.
+With `--plain`, `play` instead prints the output line by line and sends each line you type, so output can arrive in the middle of what you are typing. Ctrl-C or Ctrl-D leaves. It leaves, too, when the session ends or is lost, and neither connects again nor rejoins. It does the same when its input or output is not a terminal, as in a script, and when `TERM` is `dumb`.
 
 ## Who can send
 
@@ -227,7 +245,8 @@ txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 ## When something goes wrong
 
 - **`"demo" is not running`**: the name is wrong, the session has stopped, or the XDG variables differ from those used to start it.
-- **`"demo" is already running`**: join it with `ske play demo`, choose another name, or stop it first.
+- **`"demo" is already running`**: join it with `ske play demo`, choose another name, or stop it first. After Ctrl-R, it means that the earlier session kept the name for longer than 3 seconds, perhaps because it is stopped. Press Ctrl-R again later.
+- **`ske play` says `lost the session` again and again**: the session may be stuck. `ske status demo` shows whether it answers, and `ske stop demo` ends it.
 - **`no connection to …`**: the game did not answer. The message says why.
 - **A session has gone from the list**: its connection ended. `ske list --all` gives its ID, and `ske replay` shows the reason at the end.
 - **`it is being recorded or removed`**: the session is still running, so stop it first. Otherwise, another `ske remove` is deleting it.
