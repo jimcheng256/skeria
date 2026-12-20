@@ -50,6 +50,14 @@ Decisions confirmed by the user. They take precedence over draft text in the oth
 41. **The kernel's logs are for debugging and may be trimmed.** They are not play history. They are files because `console` calls can block the kernel.
 42. **`ske list --all` shows the last 8 characters of a session's ID, and commands accept them.** The beginning is the time, so it does not tell sessions apart. If it fits several sessions, refuse and list them. `--json` always has the full ID.
 
+### The built-in TUI
+
+43. **`ske` has a small TUI of its own.** This replaces the spike's advice to make it a separate program. In a terminal, `ske play NAME` opens it, and plain `ske` opens a start screen with the running sessions and a form for a new one. `--plain`, a pipe or `TERM=dumb` gives the line client.
+44. **The TUI and the kernel are always distinct processes, and the Unix socket is their only interface.** They may be the same binary. The TUI uses only the public client protocol. If something is missing, the protocol gains it.
+45. **A kernel started from the TUI is detached and is not its child.** The TUI runs `ske start`, which launches the kernel, reports and exits. Closing or killing the TUI never ends a session.
+46. **All UI code is in `src/tui/`, and everything else reaches it only through `import()`.** It changes globals such as the timers, so a kernel must never load it. ESLint checks this, and that the TUI imports nothing from inside the kernel.
+47. **The first runtime packages are `@earendil-works/pi-tui` 1.10.0 and `unicode-segmenter` 0.17.3,** at exact versions and bundled into `ske`.
+
 ## Future concerns
 
 Not to be addressed now.

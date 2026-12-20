@@ -11,7 +11,7 @@ Two workplans are complete and archived:
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`, whose simple `ske play` remains.
 
-No new workplan exists, and no next increment has been agreed.
+The current [workplan](workplan.md) builds a small TUI into `ske`. Increments 0 and 1 are done and wait for review: the packages, and the terminal, screen and list in `src/tui/`. No command uses them yet. Increment 2 makes `ske play` the TUI.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
@@ -23,7 +23,7 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **A full terminal client**, in which output does not interrupt typing. The spike's `play-it` already plays a session through the client protocol. A workplan would first decide its name, where it lives and how it is installed. The report lists what `play-it` lacks, such as searching, loading older history, reconnecting and telling the game the window's size. Adding its packages to the main project needs the user's approval.
+1. **More for the TUI,** after the current workplan: searching, loading older history, reconnecting, and telling the game the size of the window.
 2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 3. **A configuration file.** Parked by the user for now. It would also hold the user's own policy for removing sessions and rotating logs. The GMCP packages, terminal type, window size and history limit can be changed only in code. Its place would be `$XDG_CONFIG_HOME/skeria`, and `src/kernel/serve.ts` is where it would supply a `ClientDescription`.
 

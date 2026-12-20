@@ -17,7 +17,8 @@ build() {
   tjs bundle --log-level=warning "$@" "$source" "dist/$name.js"
   tjs compile "dist/$name.js" "dist/$name"
 }
-build src/main.ts ske "--define:BUILD_VERSION=\"$version ($commit)\"" &
+# shellcheck disable=SC2046
+build src/main.ts ske $(sh scripts/pi-tui-aliases.sh) "--define:BUILD_VERSION=\"$version ($commit)\"" &
 kernel=$!
 build probe/main.ts skeria-probe
 wait "$kernel"
