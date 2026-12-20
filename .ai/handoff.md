@@ -26,7 +26,7 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **More for the TUI:** testing and documenting the search that Pi TUI already provides (Ctrl-Shift-F), loading older history, reconnecting, and telling the game the size of the window.
+1. **More for the TUI:** loading older history, reconnecting, and telling the game the size of the window.
 2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 3. **A configuration file.** Parked by the user for now. It would also hold the user's own policy for removing sessions and rotating logs. The GMCP packages, terminal type, window size and history limit can be changed only in code. Its place would be `$XDG_CONFIG_HOME/skeria`, and `src/kernel/serve.ts` is where it would supply a `ClientDescription`.
 

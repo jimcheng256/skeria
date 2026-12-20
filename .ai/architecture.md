@@ -111,6 +111,7 @@ These apply to `@earendil-works/pi-tui` 1.10.0. Check them at every upgrade, too
 
 - Never ask the terminal to report key releases. `matchesKey()` takes one for another press, and input listeners receive them unfiltered. `terminal.ts` therefore asks for the Kitty keyboard flags 1 and 4, but not 2.
 - Draw every underline as a single one. Pi TUI does not understand the codes for the other kinds where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` replaces them.
+- It brings its own keys for editing, scrolling and search, which [docs/usage.md](../docs/usage.md#on-the-whole-screen) lists and `test/tui.test.ts` tries. Its keys for jumping between prompts do nothing here, because Skeria marks none for it.
 - It expects Node. The build points its imports at the stand-ins in `src/tui/` (see `scripts/pi-tui-aliases.sh`), and `setup.ts` changes global timers. This is why a kernel must never load it.
 
 ## Targets
@@ -132,7 +133,7 @@ With the built-in TUI, on 2026-12-19: a worst p99 latency of 2.6 ms, 6.8 MB idle
 - Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. A log is set aside when a kernel starts and finds it over 1 MB, so one long session can still exceed that. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
 - Output that arrives while a player types in `ske play --plain` appears in the middle of the line.
-- The TUI cannot load older history or reconnect, and does not tell the game the size of its window. Ctrl-Shift-F opens the search that comes with Pi TUI, which finds text only in the output that is loaded. It worked in one quick try, but has no test and is not in the user documentation.
+- The TUI cannot load older history or reconnect, and does not tell the game the size of its window. Its search (Ctrl-Shift-F) finds text only in the output that is loaded.
 - A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.
 - 32 clients can connect. When they have, `ske status`, `stop` and `shutdown` cannot.
 - Text in an encoding other than UTF-8 or US-ASCII is damaged.

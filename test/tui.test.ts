@@ -301,3 +301,98 @@ test("the practice game, from its login to the end", async (t) => {
   await screen.until("ended, ctrl+c leaves");
   assert.doesNotMatch(screen.raw, /s3cret/);
 });
+
+/** A key with Ctrl (5), Alt (3), or Ctrl and others, in the Kitty protocol. */
+const key = (name: string, modifiers = 5) =>
+  `\x1b[${name.charCodeAt(0)};${modifiers}u`;
+
+test("the composer has the editing keys that the documentation lists", async (t) => {
+  const { play } = await setUp(t);
+  const screen = await play();
+  const composer = () => screen.rows.get(29) ?? "";
+  for (const [typed, expected] of [
+    ["one two three", "one two three"],
+    [`${key("a")}X`, "Xone two three"],
+    [key("-"), "one two three"],
+    [`${key("e")}X`, "one two threeX"],
+    ["\x7f", "one two three"],
+    [key("w"), "one two"],
+    [key("y"), "one two three"],
+    [`${key("b", 3)}X`, "one two Xthree"],
+    [`\x7f${key("k")}`, "one two"],
+    [key("y"), "one two three"],
+    [`\x1b[1;3DX`, "one two Xthree"],
+    [`\x7f${key("d", 3)}`, "one two"],
+    [`\x1b[1;5DX`, "one Xtwo"],
+    [`\x7f${key("u")}`, "two"],
+    [key("y"), "one two"],
+    [key("y", 3), "threetwo"],
+    // There is a space at the end.
+    [`\x1b[F${key("b")}${key("b")}X`, "threetwXo"],
+    ["\x7f\x1b[HX", "Xthreetwo"],
+    [`${key("f")}Y`, "XtYhreetwo"],
+    [`${key("]")}eZ`, "XtYhrZeetwo"],
+    [`${key("]", 7)}tW`, "XWtYhrZeetwo"],
+    [`\x1b[H\x1b[3~${key("d")}`, "tYhrZeetwo"],
+    [`${key("f", 3)}X`, "tYhrZeetwoX"],
+    ["\x1b\x7f", ""],
+    ["one two\x1b[H\x1b[3;3~", " two"],
+    ["\x1b[1;3CX", " twoX"],
+    ["\x1b[H\x1b[1;5CY", " twoXY"],
+  ] as const) {
+    screen.type(typed);
+    await screen.until(
+      () => composer() === expected,
+      `${expected} after ${JSON.stringify(typed)}`,
+    );
+  }
+});
+
+test("several lines are sent as several commands", async (t) => {
+  const { game, play } = await setUp(t);
+  const received = collect(game);
+  const screen = await play();
+  screen.type(`north\x1b[13;2ueast${key("j")}south`);
+  await screen.until("south");
+  await received("");
+  screen.type("\r");
+  await received("north\r\neast\r\nsouth\r\n");
+});
+
+test("searching finds older output and leaves the draft alone", async (t) => {
+  const { game, play } = await setUp(t);
+  const received = collect(game);
+  const filler = (name: string) =>
+    Array.from({ length: 100 }, (_, at) => `${name} ${at}\r\n`).join("");
+  game.write(`Needle one\r\n${filler("a")}Needle two\r\n${filler("b")}`);
+  const screen = await play();
+  await screen.until("b 99");
+  screen.type(`draft${key("f", 6)}`);
+  await screen.until("Find in transcript");
+  screen.type("needle");
+  const matches = async (...keys: string[]) => {
+    for (const typed of keys) {
+      const isOne = screen.has("Needle one");
+      screen.type(typed);
+      await screen.until(isOne ? "Needle two" : "Needle one");
+    }
+  };
+  await screen.until(
+    () => screen.has("Needle one") || screen.has("Needle two"),
+    "match",
+  );
+  await matches("\r", "\x1b[13;2u", key("g"), key("g", 6));
+  screen.type("\x1b[27u");
+  await screen.until(() => !screen.has("Shift+Enter"), "closed search");
+  assert.ok(screen.has("Needle"), "it scrolled away");
+  screen.type(key("f", 6));
+  await screen.until("Find in transcript");
+  screen.type(key("f", 6));
+  await screen.until(() => !screen.has("Shift+Enter"), "closed search");
+  screen.type("\x1b[1;5H");
+  await screen.until("Needle one");
+  screen.type("\x1b[1;5F");
+  await screen.until("b 99");
+  assert.equal(screen.rows.get(29), "draft");
+  await received("");
+});
