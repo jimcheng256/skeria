@@ -74,7 +74,7 @@ A client can have one subscription at a time.
 | `event`     | One `event`. `replay` is true if it happened before you subscribed                                                                    |
 | `gap`       | Events `from` to `to` cannot be returned. `reason` is `not-recorded`, `damaged` or `truncated`                                        |
 | `live`      | The replay is complete. What follows is new                                                                                           |
-| `tail`      | The unfinished line at the end of the output. Replaces the last one                                                                   |
+| `tail`      | The unfinished line at the end of the output. See [below](#the-unfinished-line)                                                       |
 | `recording` | Whether history is being saved: `state` is `recording` or `degraded`, and `lost` counts lost events                                   |
 | `end`       | An earlier session has been sent to its end. You can subscribe again                                                                  |
 | `error`     | A request failed, with a `code` and a `message`                                                                                       |
@@ -87,6 +87,33 @@ A client can have one subscription at a time.
 {"v":1,"type":"tail","tail":{"session":"01a28d88-…","generation":1,"revision":7,"time":"2026-12-19T09:00:51.020Z","text":"Name: "}}
 ```
 
+### Status
+
+The `status` in a `status` message has these fields:
+
+| Field                               | Meaning                                                                                       |
+| ----------------------------------- | --------------------------------------------------------------------------------------------- |
+| `session`, `name`, `started`, `pid` | The session's ID, its name, when it started and its process                                   |
+| `host`, `port`                      | The game's address                                                                            |
+| `connection`                        | Its `name`: `idle`, `connecting`, `connected`, `closing` or `closed`, the last with a `cause` |
+| `generation`                        | The number of the connection, from 1                                                          |
+| `controlled`                        | Whether any client has control                                                                |
+| `serverEchoes`                      | Whether the game has turned off echo, as for a password. See [Hidden input](#hidden-input)    |
+| `latest`, `written`                 | The number of the newest event, and of the newest one that is saved                           |
+| `recording`                         | As in a `recording` message                                                                   |
+| `clients`                           | How many clients are connected                                                                |
+
+### The unfinished line
+
+A `tail` holds all of the unfinished line so far, with `spans` and `controls` like a `line` event. Each one replaces the one before. The next `line` event with the same `generation` ends it, and no empty `tail` follows. If you choose `kinds`, you get a `tail` only if `line` is among them.
+
+### Hidden input
+
+While the game has turned off echo, do not show what the user types. To know when:
+
+1. Subscribe, with `option` among your `kinds` if you choose them. Then ask for `status`, and begin with its `serverEchoes`.
+2. After that, follow the `option` events that are not a `replay`, with `side` `remote` and `option` 1. Input is hidden while `enabled` is true.
+
 ## Events
 
 `session` and `seq` identify an event for good. `seq` counts up from 1 without skipping and alone decides the order. `generation` counts connections to the game.
@@ -98,7 +125,7 @@ A client can have one subscription at a time.
 | `control`      | `state`: `acquired` or `released`, with the `grant`. If `acquired`, `takeover` says whether another client lost control                                                                                                                |
 | `input-failed` | `input`, the `seq` of the command or GMCP message, and `outcome`: `discarded` or `uncertain`                                                                                                                                           |
 | `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause`                                                                                                                                                           |
-| `option`       | A Telnet option that changed: `side`, `option` and `enabled`                                                                                                                                                                           |
+| `option`       | A Telnet option that changed: its number `option`, `enabled`, and `side`: `remote` for what the game does, `local` for what Skeria does                                                                                                |
 | `charset`      | `charset`: `UTF-8` or `US-ASCII`, agreed with the game. After `US-ASCII`, commands with other characters are refused                                                                                                                   |
 | `gmcp`         | A GMCP message: `direction` (`received` or `sent`), `package`, and `data` as text if there is any. If a client sent it, also the `grant` and `request`. `"omitted":"echo"` replaces the `data` sent while the game had turned off echo |
 | `diagnostic`   | `message`: something the game sent that Skeria could not use                                                                                                                                                                           |

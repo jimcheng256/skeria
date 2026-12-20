@@ -53,13 +53,13 @@ The list got a last entry that can be replaced, for the unfinished line. The ran
 
 ## Gaps in the client protocol's documentation
 
-The protocol was enough for everything. But these had to be found by trying, and belong in `docs/client-protocol.md`:
+The protocol was enough for everything. But these had to be found by trying. They have since been added to the documentation:
 
 1. The fields of `status` are not listed. Among them is `serverEchoes`, the only way to know on joining that input is hidden.
 2. How to follow that afterwards: an `option` event with `side` `remote` and `option` 1.
 3. A `tail` has `spans` and `controls`, like a line.
 4. A finished `line` ends the `tail`, without an empty one.
-5. With `XDG_RUNTIME_DIR`, the sockets are in its folder `skeria`, not `skeria/run`. This one belongs in `docs/usage.md`.
+5. With `XDG_RUNTIME_DIR`, the sockets are in its folder `skeria`, not `skeria/run`.
 
 ## If this continues
 

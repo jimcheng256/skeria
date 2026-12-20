@@ -140,7 +140,7 @@ Skeria follows the XDG layout. Only you can read these files.
 | Logs              | `~/.local/state/skeria/log/NAME.log` | `XDG_STATE_HOME`                            |
 | Sockets and locks | `~/.local/state/skeria/run/`         | `XDG_RUNTIME_DIR`, or else `XDG_STATE_HOME` |
 
-A variable must hold an absolute path, or it is ignored. Use the same values for every command, or the commands will not find each other.
+A variable must hold an absolute path, or it is ignored. Use the same values for every command, or the commands will not find each other. Skeria uses a `skeria` folder inside each one. With `XDG_RUNTIME_DIR`, the sockets are directly in it, as in `$XDG_RUNTIME_DIR/skeria/demo.sock`.
 
 A log over 1 MB is renamed to `NAME.log.old` at the next start, replacing the one before. Logs are only for finding problems with Skeria and hold none of your play.
 
