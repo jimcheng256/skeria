@@ -440,4 +440,33 @@ test("within the cap, nothing is evicted", () => {
   equal(removed, []);
 });
 
+test("a lost socket drops the page on its way, and a rejoin loads it again", () => {
+  const { backfill, entries, requests, reply } = harness();
+  backfill.load();
+  equal(backfill.notice, "loading older history");
+  backfill.lost();
+  equal(backfill.notice, "");
+  // The reply of the lost socket never comes. A new one is asked for.
+  backfill.rejoined();
+  backfill.load();
+  equal(requests.length, 2);
+  equal(requests[1]?.before, requests[0]?.before);
+  backfill.receive(reply());
+  equal(
+    entries.map((entry) => entry.through),
+    [85, 89, 90],
+  );
+});
+
+test("while lost, nothing loads by itself", () => {
+  const { backfill, requests, clock } = harness(0, HistoryBackfillMode.All);
+  backfill.lost();
+  backfill.activity();
+  clock.advance(10_000);
+  equal(requests.length, 0);
+  backfill.rejoined();
+  clock.advance(1_000);
+  equal(requests.length, 1);
+});
+
 await runSuite();

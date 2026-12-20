@@ -1,6 +1,7 @@
 import type { KernelClient } from "../../src/cli/kernel-client.ts";
 import { Cancelled } from "../../src/runtime/launch.ts";
 import {
+  findRunning,
   reconnect,
   reconnectRetryMilliseconds,
   reconnectWaitMilliseconds,
@@ -175,6 +176,47 @@ test("a new session that is gone at once is a failure", async () => {
   let error: unknown;
   await it.run().catch((caught: unknown) => (error = caught));
   equal(String(error), "Error: the new session ended at once");
+});
+
+/** A kernel that answers as told, for findRunning. */
+function kernel(session: string, connection: string, isBroken = false) {
+  const closed: string[] = [];
+  const client = {
+    expect: (type: string) =>
+      isBroken
+        ? Promise.reject(new Error("the kernel disconnected"))
+        : Promise.resolve(
+            type === "hello"
+              ? { type, session, name: "demo", latest: 7 }
+              : { type, status: { session, connection: { name: connection } } },
+          ),
+    request: () => Promise.resolve(),
+    close: () => {
+      closed.push(session);
+    },
+  } as unknown as KernelClient;
+  return { closed, connect: () => Promise.resolve(client) };
+}
+
+test("a session that is still connected is found to rejoin", async () => {
+  const it = kernel("old", "connected");
+  const found = await findRunning(it.connect, "old");
+  equal([found?.hello.latest, found?.status.connection.name], [7, "connected"]);
+  equal(it.closed, []);
+});
+
+test("nothing is found to rejoin unless it is the same session, still connected", async () => {
+  equal(await findRunning(() => Promise.resolve(undefined), "old"), undefined);
+  const refuses = () => Promise.reject(new Error("EINVAL"));
+  equal(await findRunning(refuses, "old"), undefined, "a socket that refuses");
+  for (const [it, what] of [
+    [kernel("other", "connected"), "another session"],
+    [kernel("old", "closed"), "the session has ended"],
+    [kernel("old", "connected", true), "it goes away while asked"],
+  ] as const) {
+    equal(await findRunning(it.connect, "old"), undefined, what);
+    equal(it.closed.length, 1, `${what}: closed`);
+  }
 });
 
 await runSuite();

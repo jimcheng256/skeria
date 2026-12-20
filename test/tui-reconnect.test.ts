@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { createConnection, type Socket } from "node:net";
+import { rename } from "node:fs/promises";
+import { createConnection, createServer, type Socket } from "node:net";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PretendTerminal } from "./pretend-terminal.ts";
@@ -194,10 +196,15 @@ test("reconnecting three times in a row keeps each session apart", async (t) => 
 });
 
 test("a kernel that was killed can be replaced", async (t) => {
-  const { pid, connection, play, current } = await setUp(t);
+  const { pid, connection, play, current, root } = await setUp(t);
   const screen = await play();
   process.kill(pid, "SIGKILL");
-  await screen.until("the session stopped answering · ctrl+r connects again");
+  await screen.until("lost the session · ctrl+r tries to rejoin");
+  assert.equal(
+    processes(root).length,
+    0,
+    "the automatic attempt starts nothing",
+  );
   screen.type(reconnectKey);
   await screen.until(
     () => screen.has("new session ·") && screen.has("in control"),
@@ -390,4 +397,235 @@ test("older pages of a session go below its own divider", async (t) => {
     screen.type("\x03");
     assert.equal((await screen.left()).code, 0);
   }
+});
+
+/**
+ * Stands between the TUI and the kernel's socket, so that a test can lose only
+ * that link while the session goes on. The kernel's socket moves aside, and the
+ * relay listens in its place. Nothing in the kernel changes.
+ */
+async function relay(t: TestContext, root: string) {
+  const path = join(root, "run", "skeria", "demo.sock");
+  const kernelPath = `${path}.kernel`;
+  await rename(path, kernelPath);
+  let refusals = 0;
+  let holdsReplies = false;
+  let dropsRequests = false;
+  const links = new Set<Socket>();
+  const server = createServer((client) => {
+    client.on("error", () => undefined);
+    if (refusals > 0) {
+      refusals--;
+      client.destroy();
+      return;
+    }
+    const kernel = createConnection(kernelPath);
+    kernel.on("error", () => undefined);
+    links.add(client).add(kernel);
+    client.on("data", (bytes) => {
+      // The kernel never receives these.
+      if (!dropsRequests) kernel.write(bytes);
+    });
+    kernel.on("data", (bytes) => {
+      if (!holdsReplies) client.write(bytes);
+    });
+    for (const [one, other] of [
+      [client, kernel],
+      [kernel, client],
+    ] as const)
+      one.on("close", () => {
+        other.destroy();
+        links.delete(one);
+      });
+  });
+  server.listen(path);
+  await once(server, "listening");
+  t.after(() => {
+    for (const link of links) link.destroy();
+    server.close();
+  });
+  return {
+    kernelPath,
+    /** The kernel's replies to the TUI stop arriving. */
+    holdReplies() {
+      holdsReplies = true;
+    },
+    /** What the TUI sends from now on never reaches the kernel. */
+    dropRequests() {
+      dropsRequests = true;
+    },
+    /** Lose every link, and turn the next ones away. */
+    drop(refuse = 0) {
+      refusals = refuse;
+      holdsReplies = false;
+      dropsRequests = false;
+      for (const link of links) link.destroy();
+    },
+  };
+}
+
+/** How many rows show exactly this text. */
+const count = (screen: PretendTerminal, text: string) =>
+  [...screen.rows.values()].filter((row) => row === text).length;
+
+test("a lost socket is rejoined by itself while the session goes on", async (t) => {
+  const { game, play, root, current, session, sessions } = await setUp(t);
+  const link = await relay(t, root);
+  const received = collect(game);
+  const screen = await play();
+  game.write("before 1\r\nbefore 2\r\n");
+  await screen.until("before 2");
+  for (let round = 1; round <= 2; round++) {
+    link.drop();
+    await screen.until(
+      () => count(screen, "-- rejoined") === round,
+      "rejoined",
+    );
+    await screen.until("in control");
+    game.write(`after ${round}\r\n`);
+    await screen.until(`after ${round}`);
+  }
+  for (const line of ["before 1", "before 2", "after 1", "after 2"])
+    assert.equal(count(screen, line), 1, line);
+  assert.equal(dividers(screen).length, 0);
+  screen.type("look\r");
+  await received("look\r\n");
+  assert.equal((await current()).session, session);
+  assert.equal(await sessions(), 1);
+  screen.type("\x03");
+  assert.equal((await screen.left()).code, 0);
+});
+
+test("ctrl+r rejoins with the missed output, and settles the commands", async (t) => {
+  const { game, play, root, current, session, sessions } = await setUp(t);
+  const link = await relay(t, root);
+  const received = collect(game);
+  const screen = await play();
+  screen.resize(60, 100);
+  let expected = "";
+  for (let round = 1; round <= 2; round++) {
+    game.write(`Prompt ${round}A> `);
+    await screen.until(`Prompt ${round}A>`);
+    // The kernel writes this one, but its answer never comes back.
+    link.holdReplies();
+    screen.type(`alpha ${round}\r`);
+    expected += `alpha ${round}\r\n`;
+    await received(expected);
+    // This one never reaches the kernel.
+    link.dropRequests();
+    screen.type(`beta ${round}\r`);
+    await sleep(100);
+    // The automatic attempt is turned away, so the screen is lost.
+    link.drop(1);
+    await screen.until(
+      "lost the session · ctrl+r tries to rejoin · ctrl+c leaves",
+    );
+    screen.type(`gamma ${round}\r`);
+    await screen.until("nothing was sent: ctrl+r tries to rejoin");
+    const before = (await current()).latest;
+    game.write(
+      `\r\nmissed ${round}a\r\nmissed ${round}b\r\nPrompt ${round}B> `,
+    );
+    // The prompt that it finishes, and the two lines.
+    for (let waited = 0; (await current()).latest < before + 3; waited += 20) {
+      assert.ok(waited < 5_000, "the kernel has not seen the game's lines");
+      await sleep(20);
+    }
+
+    screen.type(reconnectKey);
+    await screen.until(
+      () => count(screen, "-- rejoined") === round && screen.has("in control"),
+      "rejoined",
+    );
+    await screen.until(`Prompt ${round}B>`);
+    await screen.until(
+      "-- commands while the session was lost: 1 sent, 1 not sent",
+    );
+    // Each line once, in order, after the notice.
+    for (const line of [`missed ${round}a`, `missed ${round}b`])
+      assert.equal(count(screen, line), 1, line);
+    const rejoined = [...screen.rows]
+      .filter(([, text]) => text === "-- rejoined")
+      .map(([row]) => row)
+      .at(-1);
+    assert.ok((rejoined ?? Infinity) < (screen.row(`missed ${round}a`) ?? -1));
+    // What was not sent is back, before what was typed since.
+    await screen.until(`beta ${round}`);
+    assert.ok(screen.has(`gamma ${round}`));
+    assert.ok(
+      (screen.row(`beta ${round}`) ?? 0) < (screen.row(`gamma ${round}`) ?? 0),
+    );
+    // Clear the composer for the next round.
+    screen.type("\x03");
+    await screen.until(
+      () => !screen.has(`gamma ${round}`),
+      "an empty composer",
+    );
+  }
+  await received(expected);
+  assert.equal(dividers(screen).length, 0);
+  assert.equal((await current()).session, session);
+  assert.equal(await sessions(), 1);
+  screen.type("\x03");
+  assert.equal((await screen.left()).code, 0);
+});
+
+test("a long absence rejoins with at most the scrollback's worth", async (t) => {
+  const { game, play, root, current } = await setUp(t);
+  const link = await relay(t, root);
+  const screen = await play();
+  link.drop(1);
+  await screen.until("lost the session");
+  game.write(
+    Array.from({ length: 10_050 }, (_, at) => `line ${at + 1}\r\n`).join(""),
+  );
+  for (let waited = 0; (await current()).latest < 10_051; waited += 50) {
+    assert.ok(waited < 20_000, "the kernel has not seen the game's lines");
+    await sleep(50);
+  }
+  screen.type(reconnectKey);
+  await screen.until("line 10050", "the newest line", 20_000);
+  // The notice is the oldest entry kept, and the newest events follow it.
+  screen.type("\x1b[1;5H");
+  const notice =
+    /^-- rejoined; [\d,]+ earlier events not shown, ske replay has them$/;
+  await screen.until(
+    () => [...screen.rows.values()].some((row) => notice.test(row)),
+    "the notice at the top",
+  );
+  const at = [...screen.rows].find(([, row]) => notice.test(row))?.[0] ?? 0;
+  const first = /^line (\d+)$/.exec(screen.rows.get(at + 1) ?? "");
+  assert.ok(Number(first?.[1]) > 1, screen.show());
+  screen.type("\x03");
+  assert.equal((await screen.left()).code, 0);
+});
+
+test("after a rejoin, the unfinished line and hidden input are as the session has them", async (t) => {
+  const { game, play, root, ok } = await setUp(t);
+  const link = await relay(t, root);
+  const received = collect(game);
+  const screen = await play();
+  game.write("Line A\r\nHP 1");
+  await screen.until("HP 1");
+  link.drop(1);
+  await screen.until("lost the session");
+  // Meanwhile another client takes control, and the game asks for a password.
+  await ok("send", "demo", "--take", "taken");
+  await received("taken\r\n");
+  game.write("0\r\nPassword: ");
+  game.write(Buffer.from([0xff, 0xfb, 1]));
+  await sleep(200);
+  screen.type(reconnectKey);
+  await screen.until("-- rejoined");
+  // The other client let go of control when it left.
+  await screen.until("in control");
+  await screen.until("Password:");
+  assert.equal(count(screen, "HP 10"), 1, "the line as it ended");
+  assert.equal(count(screen, "HP 1"), 0, "the old unfinished line is gone");
+  await screen.until("hidden:");
+  screen.type("hunter2");
+  await sleep(100);
+  assert.equal(screen.has("hunter2"), false, "hidden input is not drawn");
+  screen.type("\x15\x03");
+  assert.equal((await screen.left()).code, 0);
 });

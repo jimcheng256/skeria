@@ -1,4 +1,5 @@
 import type { Message } from "../service/messages.ts";
+import type { SessionEvent } from "../session/event.ts";
 import {
   maximumCommandBacklog,
   maximumCommandBytes,
@@ -14,6 +15,16 @@ export interface Command {
   readonly text: string;
   /** It was typed while the game hid input, so never show it. */
   readonly isHidden?: boolean;
+}
+
+/** What became of the commands that were on their way when a socket was lost. */
+export interface Rejoined {
+  /** The kernel accepted them, and wrote them to the game. */
+  readonly sent: number;
+  /** They may or may not have reached the game. */
+  readonly uncertain: number;
+  /** They were not sent, and have been refused, so they can be typed again. */
+  readonly returned: number;
 }
 
 export interface CommandQueueOptions {
@@ -37,6 +48,10 @@ export class CommandQueue {
   readonly #prefix = crypto.randomUUID();
   readonly #waiting: Command[] = [];
   readonly #unsettled = new Map<string, Command>();
+  /** While lost: what the kernel did with each command, by request ID. */
+  readonly #accepted = new Map<number, string>();
+  readonly #outcomes = new Map<string, "written" | "discarded" | "uncertain">();
+  #isLost = false;
   #count = 0;
   #grant: number | undefined;
   #isAcquiring = false;
@@ -106,12 +121,73 @@ export class CommandQueue {
    */
   ended(): void {
     this.#unsettled.clear();
+    this.#isLost = false;
+    this.#accepted.clear();
+    this.#outcomes.clear();
     this.acquired();
   }
 
   settled(id: string): void {
     this.#unsettled.delete(id);
     this.#sendWaiting();
+  }
+
+  /**
+   * The socket was lost, but the session may go on. Keep what was on its way,
+   * and send nothing until it is rejoined or has ended.
+   */
+  lost(): void {
+    this.#isLost = true;
+    this.#grant = undefined;
+    this.#isAcquiring = false;
+    this.#accepted.clear();
+    this.#outcomes.clear();
+  }
+
+  /** While lost, an event of the session that may tell what became of one. */
+  observe(event: SessionEvent): void {
+    if (!this.#isLost) return;
+    if (event.kind === "input" && event.request !== undefined) {
+      if (!this.#unsettled.has(event.request)) return;
+      this.#accepted.set(event.seq, event.request);
+      this.#outcomes.set(event.request, "written");
+    } else if (event.kind === "input-failed") {
+      const id = this.#accepted.get(event.input);
+      if (id !== undefined) this.#outcomes.set(id, event.outcome);
+    }
+  }
+
+  /**
+   * The session was rejoined, and every event since the socket was lost has
+   * been observed, unless `isComplete` is false. Settle what was on its way:
+   * what the kernel never accepted, or discarded, is refused so that it can be
+   * typed again. Without all of the events, a command without an outcome may
+   * have been sent.
+   */
+  async rejoined(isComplete: boolean): Promise<Rejoined> {
+    let [sent, uncertain, returned] = [0, 0, 0];
+    const unsettled = [...this.#unsettled];
+    const waiting = this.#waiting.splice(0);
+    this.#unsettled.clear();
+    this.#isLost = false;
+    for (const [id, command] of unsettled) {
+      const outcome =
+        this.#outcomes.get(id) ?? (isComplete ? "discarded" : "uncertain");
+      if (outcome === "written") sent++;
+      else if (outcome === "uncertain") uncertain++;
+      else {
+        returned++;
+        await this.#options.refused(command, "the session was lost");
+      }
+    }
+    for (const command of waiting) {
+      returned++;
+      await this.#options.refused(command, "the session was lost");
+    }
+    this.#accepted.clear();
+    this.#outcomes.clear();
+    if (this.isIdle) this.#options.idle();
+    return { sent, uncertain, returned };
   }
 
   /** Returns false if the error is not about a command. */
@@ -128,6 +204,7 @@ export class CommandQueue {
 
   get #canSend(): boolean {
     return (
+      !this.#isLost &&
       this.#waiting.length > 0 &&
       !this.#isAcquiring &&
       this.#unsettled.size < maximumUnsettled

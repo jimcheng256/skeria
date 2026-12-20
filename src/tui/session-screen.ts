@@ -11,9 +11,10 @@ import type { Message } from "../service/messages.ts";
 import {
   HistoryBackfill,
   HistoryBackfillMode,
+  maximumScrollbackEvents,
   trimScrollback,
 } from "./history-backfill.ts";
-import { reconnect } from "./reconnect.ts";
+import { findRunning, reconnect, type Running } from "./reconnect.ts";
 import { Secret } from "./secret.ts";
 import { dim } from "./styles.ts";
 import type { Entry } from "./virtual-list.ts";
@@ -69,8 +70,15 @@ type State =
   | { readonly name: "playing" }
   /** The session has ended, and why, if that is known. */
   | { readonly name: "ended"; readonly reason: string }
+  /** The socket closed without `bye`, so the session may still be running. */
+  | { readonly name: "lost" }
+  | { readonly name: "rejoining"; readonly stopping: AbortController }
   | { readonly name: "reconnecting"; readonly stopping: AbortController }
   | { readonly name: "failed"; readonly reason: string };
+
+/** Groups of three digits, because txiki.js has no Intl. */
+const grouped = (count: number) =>
+  String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 const twoDigits = (value: number) => String(value).padStart(2, "0");
 
@@ -105,6 +113,13 @@ class SessionScreen {
   #commands: CommandQueue;
   #history: HistoryBackfill | undefined;
   #state: State = { name: "playing" };
+  /** The newest event shown, live or replayed, so that rejoining goes on from it. */
+  #latest = 0;
+  /**
+   * While catching up after a rejoin: whether every event missed will arrive,
+   * so that commands on their way can be settled.
+   */
+  #catchingUp: boolean | undefined;
   #isHidden = false;
   #notice = "";
   #tailText = "";
@@ -120,7 +135,7 @@ class SessionScreen {
       plainUnderlines: true,
     });
     this.#screen = options.screen;
-    this.#commands = this.#newCommands(options.client);
+    this.#commands = this.#newCommands();
     if (historyBackfillMode === HistoryBackfillMode.AtTop)
       this.#screen.list.onViewportSettled = () => {
         this.#history?.viewportSettled();
@@ -140,9 +155,14 @@ class SessionScreen {
     this.#listenToKeys();
   }
 
-  #newCommands(client: KernelClient): CommandQueue {
+  /** The client of the session shown, which changes on a rejoin. */
+  get #current(): KernelClient {
+    return this.#client ?? this.#options.client;
+  }
+
+  #newCommands(): CommandQueue {
     return new CommandQueue({
-      request: (op, fields) => client.request(op, fields),
+      request: (op, fields) => this.#current.request(op, fields),
       refused: (command, reason) => {
         this.#refused(command, reason);
       },
@@ -154,7 +174,7 @@ class SessionScreen {
     });
   }
 
-  #newHistory(client: KernelClient, id: string): HistoryBackfill {
+  #newHistory(id: string): HistoryBackfill {
     const history = new HistoryBackfill({
       session: id,
       list: this.#screen.list,
@@ -169,7 +189,7 @@ class SessionScreen {
         );
       },
       request: (page) =>
-        client.request("history", { ...page, kinds: readableKinds }),
+        this.#current.request("history", { ...page, kinds: readableKinds }),
       render: (item) =>
         this.#entry(item.type === "event" ? { ...item, replay: true } : item),
       draw: () => {
@@ -200,13 +220,17 @@ class SessionScreen {
       this.#screen.list.setUnfinished();
       this.#screen.list.add(divider(this.#options.color));
       this.#screen.list.startSection();
-      this.#commands = this.#newCommands(client);
+      // What was on its way after a lost socket was for the last session.
+      this.#commands.ended();
+      this.#commands = this.#newCommands();
+      this.#latest = 0;
+      this.#catchingUp = undefined;
     }
     this.#id = id;
     this.#host = status.host;
     this.#port = status.port;
     this.#history?.close();
-    this.#history = this.#newHistory(client, id);
+    this.#history = this.#newHistory(id);
     this.#state = { name: "playing" };
     this.#notice = "";
     this.hide(status.serverEchoes);
@@ -232,7 +256,9 @@ class SessionScreen {
   /** Stop what goes on in the background, and close the session shown. */
   dispose(): void {
     this.#history?.close();
-    if (this.#state.name === "reconnecting") this.#state.stopping.abort();
+    const { name } = this.#state;
+    if (name === "reconnecting" || name === "rejoining")
+      this.#state.stopping.abort();
     if (this.#client !== this.#options.client) this.#client?.close();
   }
 
@@ -268,6 +294,19 @@ class SessionScreen {
           "ctrl+r connects again",
           "ctrl+c leaves",
         ].join(" · ");
+      case "lost":
+        return [
+          this.#name,
+          "lost the session",
+          ...notice,
+          ...scrolled,
+          "ctrl+r tries to rejoin",
+          "ctrl+c leaves",
+        ].join(" · ");
+      case "rejoining":
+        return [this.#name, "rejoining", ...scrolled, "ctrl+c cancels"].join(
+          " · ",
+        );
       case "reconnecting":
         return [
           this.#name,
@@ -320,7 +359,17 @@ class SessionScreen {
       await this.#handle(message);
       this.#screen.draw();
     }
-    if (!this.#hasEnded) this.#end("the session stopped answering");
+    if (!this.#hasEnded) this.#lose();
+  }
+
+  /** The socket closed without `bye`. The session may still be running. */
+  #lose(): void {
+    this.#state = { name: "lost" };
+    this.#catchingUp = undefined;
+    this.#history?.lost();
+    this.#notice = "";
+    this.#commands.lost();
+    this.#again(true);
   }
 
   #end(reason: string): void {
@@ -332,22 +381,44 @@ class SessionScreen {
     this.#screen.draw();
   }
 
-  /** Reconnect: start a new session with the same name, host and port. */
-  #reconnect(): void {
+  /**
+   * Rejoin the session shown, if it is still connected to the game. Otherwise
+   * reconnect: start a new session with the same name, host and port. The
+   * automatic attempt after a lost socket only ever rejoins.
+   */
+  #again(isAutomatic: boolean): void {
+    const back = this.#state;
     const stopping = new AbortController();
-    const ended = this.#state;
-    this.#state = { name: "reconnecting", stopping };
+    this.#state =
+      back.name === "lost"
+        ? { name: "rejoining", stopping }
+        : { name: "reconnecting", stopping };
     this.#notice = "";
     const { links } = this.#options;
+    const connect = () => links.connect(this.#name);
+    // A key may stop it during any await.
+    const isStopped = () => stopping.signal.aborted;
     const work = async () => {
+      const running = await findRunning(connect, this.#id);
+      if (isStopped()) {
+        running?.client.close();
+        throw new Cancelled();
+      }
+      if (running !== undefined) {
+        await this.#rejoin(running);
+        return;
+      }
+      if (isAutomatic) throw new Cancelled();
+      this.#state = { name: "reconnecting", stopping };
+      this.#screen.draw();
       const { client, hello } = await reconnect({
         previous: this.#id,
         signal: stopping.signal,
         start: (signal) =>
           links.start(this.#name, this.#host, this.#port, signal),
-        connect: () => links.connect(this.#name),
+        connect,
       });
-      if (stopping.signal.aborted) {
+      if (isStopped()) {
         client.close();
         throw new Cancelled();
       }
@@ -359,8 +430,10 @@ class SessionScreen {
       }
     };
     work().catch((error: unknown) => {
-      if (this.#state.name !== "reconnecting") return;
-      if (error instanceof Cancelled) this.#state = ended;
+      const { name } = this.#state;
+      if (name !== "reconnecting" && name !== "rejoining") return;
+      // The automatic attempt only ever goes back to being lost.
+      if (error instanceof Cancelled || isAutomatic) this.#state = back;
       else {
         const reason = messageOf(error);
         this.#state = { name: "failed", reason };
@@ -371,11 +444,78 @@ class SessionScreen {
     this.#screen.draw();
   }
 
+  /**
+   * Rejoin the session shown, from the newest event shown. After a long
+   * absence, only as many of the missed events as the scrollback holds.
+   */
+  async #rejoin({ client, hello, status }: Running): Promise<void> {
+    const previous = this.#client;
+    this.#client = client;
+    if (previous !== this.#options.client) previous?.close();
+    const { list } = this.#screen;
+    // The kernel sends the unfinished line as it is now.
+    this.#tailText = "";
+    list.setUnfinished();
+    const missed = Math.max(0, hello.latest - this.#latest);
+    // One place is for the notice, so that the newest events do not evict it.
+    const room = maximumScrollbackEvents - 1;
+    const isComplete = missed <= room;
+    list.add({
+      text: dim(
+        isComplete
+          ? "-- rejoined"
+          : `-- rejoined; ${grouped(missed - room)} earlier events not shown, ske replay has them`,
+      ),
+    });
+    this.#catchingUp = isComplete;
+    this.#state = { name: "playing" };
+    this.#notice = "";
+    this.hide(status.serverEchoes);
+    this.#listen(client).catch((error: unknown) => {
+      this.#screen.close(
+        error instanceof Error ? error : new Error(messageOf(error)),
+      );
+    });
+    await client.request(
+      "subscribe",
+      isComplete
+        ? { after: this.#latest, kinds: readableKinds }
+        : { last: room, kinds: readableKinds },
+    );
+    this.#history?.rejoined();
+    if (status.connection.name === "connected")
+      await this.#commands.acquire(false);
+    this.#screen.draw();
+  }
+
+  /** Once caught up after a rejoin, say what became of the commands. */
+  async #caughtUp(isComplete: boolean): Promise<void> {
+    this.#catchingUp = undefined;
+    const { sent, uncertain, returned } =
+      await this.#commands.rejoined(isComplete);
+    // What was not sent is back in the composer, unless it was hidden.
+    const parts = [
+      ...(sent === 0 ? [] : [`${sent} sent`]),
+      ...(uncertain === 0 ? [] : [`${uncertain} may have been sent`]),
+      ...(returned === 0 ? [] : [`${returned} not sent`]),
+    ];
+    if (parts.length > 0)
+      this.#screen.list.add({
+        text: dim(
+          `-- commands while the session was lost: ${parts.join(", ")}`,
+        ),
+      });
+  }
+
   async #handle(message: Message): Promise<void> {
     const history = this.#history;
     if (history === undefined) return;
     history.observe(message);
     if (history.receive(message)) return;
+    if (message.type === "event")
+      this.#latest = Math.max(this.#latest, message.event.seq);
+    else if (message.type === "gap")
+      this.#latest = Math.max(this.#latest, message.to);
     const { list } = this.#screen;
     switch (message.type) {
       case "acquired":
@@ -415,10 +555,15 @@ class SessionScreen {
         }
         const isHidden = hidesInput(event);
         if (isHidden !== undefined) this.hide(isHidden);
+        if (this.#catchingUp !== undefined) this.#commands.observe(event);
         if (event.kind === "connection" && event.state === "open" && !replay)
           await this.#commands.acquire(false);
         break;
       }
+      case "live":
+        if (this.#catchingUp !== undefined)
+          await this.#caughtUp(this.#catchingUp);
+        break;
       case "bye":
         this.#end("");
         break;
@@ -506,7 +651,10 @@ class SessionScreen {
       ? this.#secret.isEmpty
       : editor.getText() === "";
     const { name } = this.#state;
-    if (matchesKey(key, "ctrl+c") && this.#state.name === "reconnecting")
+    if (
+      matchesKey(key, "ctrl+c") &&
+      (this.#state.name === "reconnecting" || this.#state.name === "rejoining")
+    )
       this.#state.stopping.abort();
     else if (matchesKey(key, "ctrl+c")) {
       if (isEmpty) this.#screen.close();
@@ -517,9 +665,9 @@ class SessionScreen {
     else if (matchesKey(key, "ctrl+shift+o")) this.#history?.load();
     else if (
       matchesKey(key, "ctrl+r") &&
-      (name === "ended" || name === "failed")
+      (name === "ended" || name === "failed" || name === "lost")
     )
-      this.#reconnect();
+      this.#again(false);
     else if (
       matchesKey(key, "enter") &&
       (this.#hasEnded || (!hasControl && !isAcquiring))
@@ -528,9 +676,11 @@ class SessionScreen {
       this.#say(
         name === "playing"
           ? "nothing was sent: ctrl+t takes control first"
-          : name === "reconnecting"
+          : name === "reconnecting" || name === "rejoining"
             ? "nothing was sent"
-            : "nothing was sent: ctrl+r connects again",
+            : name === "lost"
+              ? "nothing was sent: ctrl+r tries to rejoin"
+              : "nothing was sent: ctrl+r connects again",
       );
     else return false;
     this.#screen.draw();

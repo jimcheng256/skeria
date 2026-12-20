@@ -1,7 +1,7 @@
 import { CommandQueue } from "../../src/cli/command-queue.ts";
 import { canFillScreen } from "../../src/cli/full-screen.ts";
 import { hidesInput } from "../../src/cli/hidden-input.ts";
-import type { EventBody } from "../../src/session/event.ts";
+import type { EventBody, SessionEvent } from "../../src/session/event.ts";
 import { equal, runSuite, test } from "./suite.ts";
 
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -135,6 +135,87 @@ test("when the session ends, what waits is refused and nothing is left", async (
   queue.ended();
   await quiet();
   equal([sent.length, refused], [1, ["late: you do not have control"]]);
+  equal(queue.isIdle, true);
+});
+
+/** Events of the session that a rejoin replays. */
+const header = (seq: number) =>
+  ({ v: 1, session: "s", seq, time: "t", generation: 1 }) as const;
+const input = (seq: number, request: string): SessionEvent => ({
+  ...header(seq),
+  kind: "input",
+  text: "x",
+  request,
+});
+const failed = (
+  seq: number,
+  input: number,
+  outcome: "discarded" | "uncertain",
+): SessionEvent => ({ ...header(seq), kind: "input-failed", input, outcome });
+
+/** Five commands on their way, and one still waiting, when the socket is lost. */
+async function lostWithCommands() {
+  const it = setUp();
+  it.queue.acquired(1);
+  for (const text of ["written", "discarded", "uncertain", "never", "secret"])
+    it.queue.add({ text, ...(text === "secret" && { isHidden: true }) });
+  await quiet();
+  const ids = Object.fromEntries(it.sent.map(({ id, text }) => [text, id]));
+  it.queue.lost();
+  it.queue.add({ text: "typed while lost" });
+  await quiet();
+  return { ...it, ids };
+}
+
+test("after a rejoin, each command is settled by what the kernel recorded", async () => {
+  const { queue, ids, sent, refused, idle } = await lostWithCommands();
+  equal(sent.length, 5, "nothing is sent while lost");
+  equal(queue.hasControl, false);
+  queue.observe(input(10, ids["written"] ?? ""));
+  queue.observe(input(11, ids["discarded"] ?? ""));
+  queue.observe(input(12, ids["uncertain"] ?? ""));
+  queue.observe(input(13, "another client"));
+  queue.observe(failed(14, 11, "discarded"));
+  queue.observe(failed(15, 12, "uncertain"));
+  queue.observe(failed(16, 13, "discarded"));
+  const before = idle();
+  equal(await queue.rejoined(true), { sent: 1, uncertain: 1, returned: 4 });
+  equal(refused, [
+    "discarded: the session was lost",
+    "never: the session was lost",
+    "secret: the session was lost",
+    "typed while lost: the session was lost",
+  ]);
+  equal([queue.isIdle, idle() > before], [true, true]);
+  // It works as before once control is back.
+  queue.acquired(2);
+  queue.add({ text: "after" });
+  await quiet();
+  equal(sent.at(-1)?.text, "after");
+});
+
+test("without all the events, a command with no record may have been sent", async () => {
+  const { queue, ids, refused } = await lostWithCommands();
+  queue.observe(input(10, ids["written"] ?? ""));
+  equal(await queue.rejoined(false), { sent: 1, uncertain: 4, returned: 1 });
+  equal(refused, ["typed while lost: the session was lost"]);
+});
+
+test("events are not taken as records unless the socket was lost", async () => {
+  const { queue, sent } = setUp();
+  queue.acquired(1);
+  queue.add({ text: "a" });
+  await quiet();
+  queue.observe(input(10, sent[0]?.id ?? ""));
+  queue.lost();
+  equal(await queue.rejoined(true), { sent: 0, uncertain: 0, returned: 1 });
+});
+
+test("a reconnect after a lost socket refuses what waits, as at any end", async () => {
+  const { queue, refused } = await lostWithCommands();
+  queue.ended();
+  await quiet();
+  equal(refused, ["typed while lost: you do not have control"]);
   equal(queue.isIdle, true);
 });
 

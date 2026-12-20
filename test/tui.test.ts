@@ -228,7 +228,7 @@ test("a kernel that is killed leaves a readable screen", async (t) => {
   game.write("The last words.\r\n");
   await screen.until("The last words.");
   process.kill(pid, "SIGKILL");
-  await screen.until("stopped answering");
+  await screen.until("lost the session · ctrl+r tries to rejoin");
   assert.ok(screen.has("The last words."));
   screen.type("\x03");
   assert.equal((await screen.left()).code, 0);

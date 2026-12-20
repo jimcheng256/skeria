@@ -100,6 +100,21 @@ export class HistoryBackfill {
     }
   }
 
+  /** The socket was lost, and any page on its way with it. Pause until rejoined. */
+  lost(): void {
+    this.#pending = undefined;
+    this.#paused = true;
+    this.#clearTimer();
+    this.#say("");
+  }
+
+  /** The same session was rejoined. Go on from the same place. */
+  rejoined(): void {
+    if (this.#closed) return;
+    this.#paused = false;
+    this.#afterPage();
+  }
+
   evicted(through: number): void {
     this.#before = Math.max(this.#before ?? 1, through + 1);
   }

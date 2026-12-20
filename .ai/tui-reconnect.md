@@ -8,6 +8,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 | --- | --- |
 | 0. Workplan | `2eb3602`, `9237db7` |
 | 1. The divider and sections | `ed00e0b` |
+| 2. Reconnect | `7ef7010` |
 
 ## Goal
 
@@ -81,14 +82,14 @@ This decides between reconnecting and rejoining. The automatic attempt after a l
 
 **Missed output.** The screen keeps the highest sequence number that it has shown, from live events and gaps. It subscribes with `after` set to that number, so the kernel sends what was missed through the usual catch-up, from memory or disk, marked as replayed. Then live output goes on. Nothing appears twice and nothing is skipped. A range that could not be saved arrives as a gap notice, as it does anywhere else. A dim `-- rejoined` notice goes before the missed output. There is no divider, and the same `HistoryBackfill` carries on.
 
-**A long absence.** If the TUI was lost for hours, there can be more missed events than the scrollback holds. They would evict everything shown before, and take seconds to draw. The TUI estimates the count from `latest` in the `status` reply, minus the last number shown. If that exceeds `maximumScrollbackEvents`, it subscribes with `last` set to that cap instead, and the notice says how many were left out: `-- rejoined; 40,213 earlier events not shown, ske replay has them`. The estimate counts every kind, so it can be high. It decides only which request to send. The TUI does not fill the hole later. Ctrl-Shift-O still loads only above the section's first line, so the hole stays a hole.
+**A long absence.** If the TUI was lost for hours, there can be more missed events than the scrollback holds. They would evict everything shown before, and take seconds to draw. The TUI estimates the count from `latest` in the `hello` message, minus the last number shown. If that exceeds the cap less one, it subscribes with `last` set to the cap less one instead, so that the notice is the oldest entry kept and is not evicted at once, and the notice says how many were left out: `-- rejoined; 40,213 earlier events not shown, ske replay has them`. The estimate counts every kind, so it can be high. It decides only which request to send. The TUI does not fill the hole later. Ctrl-Shift-O still loads only above the section's first line, so the hole stays a hole.
 
 **Commands in flight.** Today, losing the socket clears the commands that were on their way (`CommandQueue.ended()`), so they may or may not have been sent. While Lost, the queue keeps them instead. On rejoin, the missed events settle each one by its request ID:
 
 - An `input` event with its request ID means that the kernel accepted it. A later `input-failed` for that `seq` gives `discarded` or `uncertain`. Otherwise it was written, because leaving control does not discard what was queued (decision 25).
 - If no `input` event has its ID by the time catch-up ends at `live`, the kernel never accepted it. It goes back into the composer, as refused commands do now. Hidden commands are dropped as now, never shown.
 - Commands still waiting in the TUI were never sent, and go back into the composer the same way.
-- A notice says what happened, for example `-- 2 commands were sent while the session was lost, 1 was not and is back in the composer`.
+- A notice says what happened, for example `-- commands while the session was lost: 2 sent, 1 not sent`. It says "may have been sent" for the uncertain ones. It does not say that the unsent ones are back in the composer, because hidden ones are not.
 - If the catch-up skipped events because of a long absence, commands whose events fall in the skipped range cannot be settled this way. They are reported as possibly sent, as today.
 - If the TUI reconnects instead, every command in flight is treated as today: the old session is over.
 
@@ -154,7 +155,7 @@ Out of scope. It still exits when the session ends.
 0. **Workplan.** Agree on this plan and record its [decisions](#decisions-in-this-plan) in `decisions.md`. Link it from the handoff.
 1. **The divider and sections.** Add `banner` to `Entry` and its padding in `wrapEntry`. Add the section boundary to `VirtualList`, and point the at-top check at it. Pass only the current section's evictions to `HistoryBackfill.evicted()`, using `VirtualList.earlierCount`. These need no kernel, so the review is the unit tests. Nothing calls `startSection()` yet, so the TUI behaves as before. The divider is first seen in the packaged TUI in Increment 2, rather than behind a trigger that exists only for testing.
 2. **Reconnect.** Pass `start` and `connect` to the session screen. Add Ctrl-R, the Ended, Reconnecting and Failed states, the wait for the old kernel, moving to a session that another client started, and the client swap. Test that only the current section's evictions reach `HistoryBackfill.evicted()`. Move the eviction loop into `trimScrollback()` in `src/tui/history-backfill.ts`, so that it can be tested without a screen. Until Increment 3, a socket that closes without `bye` shows Ended with "the session stopped answering", and Ctrl-R reconnects. Review in the packaged TUI with the practice game, which can be stopped and started again. The packaged tests are in `test/tui-reconnect.test.ts`.
-3. **Rejoin.** Add the Lost and Rejoining states, the automatic attempt, missed output, the limit for a long absence, settling commands in flight, and the state restored after rejoining. Add the relay for the tests. Review in the packaged TUI.
+3. **Rejoin.** Add the Lost and Rejoining states, the automatic attempt, missed output, the limit for a long absence, settling commands in flight, and the state restored after rejoining. Add the relay for the tests. Review in the packaged TUI. `findRunning()` in `src/tui/reconnect.ts` decides whether to rejoin: the same session ID, still connected to the game. The automatic attempt goes back to Lost whatever happens, and never shows Failed.
 4. **Making room in earlier sessions.** Let a page, manual or automatic, evict entries before the boundary, oldest first, as [described above](#making-room-in-earlier-sessions). Review in the packaged TUI after several reconnects that fill the cap.
 5. **Documentation.** Update `docs/usage.md` (the keys, "The game disconnects", and troubleshooting), `architecture.md` (known limits) and the handoff.
 

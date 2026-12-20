@@ -1,5 +1,6 @@
 /* Starting a new session with the name of one that has ended. */
 import type { KernelClient } from "../cli/kernel-client.ts";
+import type { Message, Status } from "../service/messages.ts";
 import { Cancelled } from "../runtime/launch.ts";
 
 /** What reconnecting needs: a way to start a session, and to find one. */
@@ -106,4 +107,36 @@ function abortableSleep(
     };
     signal.addEventListener("abort", cancel, { once: true });
   });
+}
+
+export interface Running {
+  readonly client: KernelClient;
+  readonly hello: Extract<Message, { type: "hello" }>;
+  readonly status: Status;
+}
+
+/**
+ * Rejoin: the session with this ID, if it still has the name and is connected
+ * to the game. Only a client's socket was lost, then.
+ */
+export async function findRunning(
+  connect: () => Promise<KernelClient | undefined>,
+  session: string,
+): Promise<Running | undefined> {
+  // A socket that refuses, or is gone, has no session to rejoin.
+  const client = await connect().catch(() => undefined);
+  if (client === undefined) return undefined;
+  try {
+    const hello = await client.expect("hello");
+    if (hello.session === session) {
+      await client.request("status");
+      const { status } = await client.expect("status");
+      if (status.connection.name === "connected")
+        return { client, hello, status };
+    }
+  } catch {
+    // It went away while being asked.
+  }
+  client.close();
+  return undefined;
 }
