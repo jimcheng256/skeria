@@ -1,6 +1,6 @@
 # Workplan: load older history in the TUI
 
-Increment 1 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+Increment 2 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
 
 ## Goal
 
@@ -70,7 +70,7 @@ The page bounds limit each request. The scrollback cap bounds retained entries a
 ## Increments
 
 1. **Protocol and storage.** Agree on the page shape, bounds and invalid cursor behavior. Implement bounded reads using the existing memory and disk history paths, then expose the request and update `docs/client-protocol.md`. Review the protocol and test results before integrating the TUI.
-2. **TUI integration.** Track the oldest scanned position independently of the rendered rows. Route page replies by request ID, insert older output into the virtual list, and preserve the viewport anchor across wrapping and live appends. Add the load action and status feedback. Document the key in `docs/usage.md`. Review the behavior in the packaged TUI.
+2. **TUI integration.** Track the oldest scanned position independently of the rendered rows. Route page replies by request ID, insert older output into the virtual list, and preserve the viewport anchor across wrapping and live appends. Add the load action, scrollback cap and status feedback. Status notices rendered into the transcript also use one entry each. Document the key in `docs/usage.md`. Review the behavior in the packaged TUI.
 3. **Automatic backfill.** Add the three local modes with `off` as the default. Reuse the manual page path and add scroll or idle scheduling. Review responsiveness and memory use on a long session before considering any change to the default.
 
 Confirm each increment and its review boundary before implementation. Leave each increment uncommitted for review unless directed otherwise.
@@ -87,3 +87,29 @@ Confirm each increment and its review boundary before implementation. Leave each
 - At the same checkpoint, measure live output latency from fixture send to visible render, keystroke-to-visible-draft latency, and submitted-command latency from Enter to receipt at the fixture. Compare runs with manual backfill idle and with pages being loaded concurrently. Measure each page from request to reply and from reply to visible insertion, with both memory-resident and disk-backed history. Report the median and tail latencies with sample counts.
 - At the Increment 3 review, repeat the same workload in `off`, `backfill-at-top` and `backfill-all`. Measure time from reaching the top or the last qualifying activity to the first automatic request, request and insertion times per page, and elapsed time and page count to reach the start of history or the cap in an idle run. For `backfill-all`, report the intentional idle waits separately from page work. Run a mixed workload with live output and typing to check that new activity postpones idle fetches and to compare live latency across modes.
 - Run `npm run check` at each implementation review boundary with local fixtures.
+
+## Increment 2 measurements
+
+Run `npm run build` and `node --test test/measure-tui-history.ts`. Each workload starts a local game, saves 20,000 synthetic lines, opens the packaged TUI at its default initial history size, and loads to the 10,000-entry cap. A Unix socket relay timestamps requests and replies and holds each reply until the terminal has drawn the loading notice. Fetch timing excludes that hold. Insertion timing runs from forwarding the page to observing the updated terminal, with 5 ms polling. The relay estimates the memory/disk boundary from journal accounting and labels pages near it separately.
+
+| Workload | Pages | Initial RSS (MiB) | At cap (MiB) | After 500 live evictions (MiB) | Peak sampled (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Plain | 45 | 7.8 | 16.0 | 16.0 | 16.0 |
+| Styled | 45 | 7.6 | 14.7 | 14.7 | 14.7 |
+| Wrapped styled | 45 | 8.6 | 21.8 | 21.9 | 21.9 |
+
+Latency pairs are p50/p95 in milliseconds. Each liveness cell uses eight probes per condition. These are terminal-visible timings for output and drafts, and fixture receipt timings for commands.
+
+| Workload | Live output, idle → paging | Draft, idle → paging | Command, idle → paging |
+| --- | --- | --- | --- |
+| Plain | 16.6/22.6 → 16.4/20.6 | 16.2/17.7 → 11.2/16.7 | 1.4/1.7 → 1.1/1.5 |
+| Styled | 16.1/21.6 → 16.3/20.7 | 16.6/17.2 → 15.3/16.7 | 1.4/1.7 → 1.3/2.4 |
+| Wrapped styled | 16.9/22.3 → 15.4/22.1 | 17.3/20.5 → 10.9/16.9 | 1.4/1.7 → 2.6/6.9 |
+
+| Workload | Memory fetch | Disk fetch | Crossing fetch | Memory insertion | Disk insertion | Crossing insertion |
+| --- | --- | --- | --- | --- | --- | --- |
+| Plain | 29.6/32.6 (29) | 110.8/123.0 (4) | 132.7/148.2 (12) | 26.0/28.5 | 27.6/28.6 | 28.9/32.8 |
+| Styled | 46.5/50.1 (7) | 193.0/251.3 (26) | 118.3/252.5 (12) | 22.9/23.4 | 22.9/28.8 | 21.6/26.5 |
+| Wrapped styled | No samples | 238.2/299.4 (35) | 185.0/281.3 (10) | No samples | 44.1/49.4 | 33.5/44.0 |
+
+Parentheses show the sample count for both fetch and insertion. The scripted manual runs reached the cap in 4.7, 8.7 and 13.0 seconds respectively, including the liveness probes and relay holds. Keep 10,000 as the starting cap for Increment 3 and repeat the liveness measurements there. These are synthetic fixtures with eight liveness probes per condition, so use the observed ranges when comparing modes.

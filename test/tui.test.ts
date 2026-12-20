@@ -275,6 +275,38 @@ test("much output at once stays quick to type into", async (t) => {
   const last = "20000 the road runs north";
   assert.equal(screen.has(last), false, "it did not wait for the output");
   await screen.until(last, "", 30_000);
+  screen.type("\x1b[1;5H");
+  await screen.until("10001 the road runs north");
+  assert.equal(screen.has("10000 the road runs north"), false);
+  screen.type(key("o", 6));
+  await screen.until("scrollback is full");
+});
+
+test("older history keeps the view and draft while live output continues", async (t) => {
+  const { game, play, status } = await setUp(t);
+  game.write(
+    Array.from(
+      { length: 110 },
+      (_, index) => `road marker ${index + 1}\r\n`,
+    ).join(""),
+  );
+  while ((await status()).latest < 111) await sleep(10);
+  const screen = await play("--last", "40");
+  await screen.until("road marker 110");
+  screen.type("look at the road");
+  await screen.until("look at the road");
+  screen.type("\x1b[1;5H");
+  await screen.until("road marker 71");
+  const anchor = screen.row("road marker 71");
+  screen.type(key("o", 6));
+  game.write("new live output\r\n");
+  await screen.until("start of history");
+  assert.equal(screen.row("road marker 71"), anchor);
+  assert.equal(screen.has("look at the road"), true);
+  screen.type("\x1b[5~");
+  await screen.until("road marker 50");
+  screen.type("\x1b[1;5F");
+  await screen.until("new live output");
 });
 
 test("the practice game, from its login to the end", async (t) => {

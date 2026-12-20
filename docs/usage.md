@@ -137,11 +137,14 @@ A session that you start here runs in the background, just as with `ske start`. 
 | Page Up, Page Down or the mouse wheel | Scroll                                                                  |
 | Ctrl-Home and Ctrl-End                | Go to the oldest output that is loaded, and back to the newest          |
 | Ctrl-Shift-F                          | Searches the output. See [below](#searching-the-output)                 |
+| Ctrl-Shift-O                          | Load one page of older output in the current session                    |
 | Ctrl-T                                | Takes control from another client, or gives it back                     |
 | Ctrl-C                                | Clears what you typed. If there is nothing, leaves                      |
 | Ctrl-D                                | Leaves, if you have typed nothing                                       |
 
 If you do not have control, Enter sends nothing and keeps what you typed. When the session ends, its output stays until you leave. Selecting text with the mouse copies it, if your terminal allows programs to do that. Terminal.app does not. A double click selects a word, and a triple click a line.
+
+Press Ctrl-Shift-O once for each page of older history. While you are scrolled back, the same line stays at the top as the page is inserted. If you are following new output, the view stays at the end. The TUI keeps up to 10,000 transcript entries. At capacity, new output replaces the oldest entries and loading older pages stops. The saved session is still available through `ske replay`.
 
 #### Searching the output
 
@@ -153,7 +156,7 @@ Ctrl-Shift-F opens a search box, and closes it again. The output moves to what y
 | Shift-Enter or Ctrl-Shift-G | Goes to the previous match                                               |
 | Escape                      | Closes the search and stays there. Ctrl-End returns to the newest output |
 
-It searches only the output that is loaded: the last 1,000 events, or as many as `--last` says, and everything since. Ctrl-C still belongs to what you typed to the game, so it leaves `ske` if that is empty.
+Search covers the retained output, including pages loaded with Ctrl-Shift-O. The initial view loads the last 1,000 matching events by default, or as many as `--last` says. Ctrl-C still belongs to what you typed to the game, so it leaves `ske` if that is empty.
 
 Your terminal must be able to tell Ctrl-Shift-F from Ctrl-F. Terminal.app cannot, and some terminals use Ctrl-Shift-F for a search of their own.
 

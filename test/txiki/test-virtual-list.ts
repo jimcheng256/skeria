@@ -237,4 +237,47 @@ test("a finished line takes the place of the unfinished one", () => {
   tui.stop();
 });
 
+test("prepending keeps the same wrapped row and unfinished tail", () => {
+  const list = new VirtualList(10);
+  const { tui, scroll, shown } = stage(list, 40, 12);
+  list.add({ text: "first ".repeat(30) });
+  for (let index = 0; index < 20; index++) list.add({ text: `line ${index}` });
+  list.setUnfinished({ text: "tail" });
+  tui.renderNow();
+  scroll.scrollTo(2);
+  tui.renderNow();
+  equal(list.top.row, 2);
+  const before = shown();
+  list.prepend([{ text: "older ".repeat(20) }, { text: "oldest page ends" }]);
+  tui.renderNow();
+  equal(list.top, { entry: 2, row: 2 });
+  equal(shown(), before);
+  scroll.scrollToEnd();
+  tui.renderNow();
+  list.prepend([{ text: "earlier still" }]);
+  tui.renderNow();
+  equal([scroll.isFollowingEnd, shown().at(-1)], [true, "tail"]);
+  list.dispose();
+  tui.stop();
+});
+
+test("oldest entries are evicted without moving a surviving anchor", () => {
+  const list = new VirtualList(10);
+  const { tui, scroll, shown } = stage(list, 40, 12);
+  for (let index = 0; index < 290; index++)
+    list.add({ text: `line ${index}`, through: index + 1 });
+  tui.renderNow();
+  scroll.scrollTo(260);
+  tui.renderNow();
+  for (let index = 0; index < 256; index++)
+    equal(list.removeOldest()?.through, index + 1);
+  tui.renderNow();
+  equal([list.count, shown()[0]], [34, "line 260"]);
+  for (let index = 0; index < 5; index++) list.removeOldest();
+  tui.renderNow();
+  equal([list.count, shown()[0], scroll.scrollTop], [29, "line 261", 0]);
+  list.dispose();
+  tui.stop();
+});
+
 await runSuite();

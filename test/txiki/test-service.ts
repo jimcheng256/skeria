@@ -3,6 +3,8 @@ import {
   encodeMessage,
   maximumRequestBytes,
   parseObject,
+  parseRequest,
+  RequestError,
   type Message,
 } from "../../src/service/messages.ts";
 import {
@@ -398,6 +400,30 @@ async function historyPage(client: TestClient) {
     throw new Error(`expected history, got ${brief(page)}`);
   return page;
 }
+
+test("history request parsing checks field types and accepts the maximum limit", () => {
+  const request = (fields: object) =>
+    parseRequest(
+      encoder.encode(
+        JSON.stringify({ v: 1, op: "history", id: "page", ...fields }),
+      ),
+    );
+  for (const fields of [{}, { before: "42" }, { before: 42, limit: 1.5 }]) {
+    let result: unknown;
+    try {
+      result = request(fields);
+    } catch (error) {
+      result = error instanceof RequestError && [error.id, error.code];
+    }
+    equal(result, ["page", "bad-request"]);
+  }
+  equal(request({ before: 42, limit: 500 }), {
+    op: "history",
+    id: "page",
+    before: 42,
+    limit: 500,
+  });
+});
 
 test("history pages are exclusive, filtered, and can reach the start", async () => {
   const harness = await new Harness().connect();

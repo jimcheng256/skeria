@@ -5,10 +5,15 @@ import { CommandQueue, type Command } from "../cli/command-queue.ts";
 import { hidesInput } from "../cli/hidden-input.ts";
 import type { KernelClient } from "../cli/kernel-client.ts";
 import { readableKinds, Renderer, styled } from "../cli/render.ts";
-import { messageOf } from "../runtime/errors.ts";
+import { hasCode, messageOf } from "../runtime/errors.ts";
 import type { Message } from "../service/messages.ts";
+import {
+  HistoryBackfill,
+  maximumScrollbackEvents,
+} from "./history-backfill.ts";
 import { Secret } from "./secret.ts";
 import { dim } from "./styles.ts";
+import type { Entry } from "./virtual-list.ts";
 
 export interface SessionScreenOptions {
   readonly screen: Screen;
@@ -26,10 +31,10 @@ export async function showSession(
 ): Promise<void> {
   const { screen, client, last, takeover } = options;
   try {
-    const { name } = await client.expect("hello");
+    const { name, session: id } = await client.expect("hello");
     await client.request("status");
     const { status } = await client.expect("status");
-    const session = new SessionScreen(name, options);
+    const session = new SessionScreen(name, id, options);
     session.hide(status.serverEchoes);
     await client.request("subscribe", { last, kinds: readableKinds });
     if (status.connection.name === "connected") await session.acquire(takeover);
@@ -53,13 +58,14 @@ class SessionScreen {
   readonly #secret: Secret;
   readonly #commands: CommandQueue;
   readonly #renderer: Renderer;
+  readonly #history: HistoryBackfill;
   #isHidden = false;
   #hasEnded = false;
   #notice = "";
   /** Commands that were not sent, to be put back into the composer. */
   #returned: string[] = [];
 
-  constructor(name: string, options: SessionScreenOptions) {
+  constructor(name: string, id: string, options: SessionScreenOptions) {
     this.#name = name;
     this.#options = options;
     this.#renderer = new Renderer({
@@ -79,6 +85,17 @@ class SessionScreen {
       failed: () => undefined,
     });
     this.#screen = options.screen;
+    this.#history = new HistoryBackfill({
+      session: id,
+      list: this.#screen.list,
+      request: (page) =>
+        options.client.request("history", { ...page, kinds: readableKinds }),
+      render: (item) =>
+        this.#entry(item.type === "event" ? { ...item, replay: true } : item),
+      draw: () => {
+        this.#screen.draw();
+      },
+    });
     this.#screen.status = () => this.#describe();
     this.#screen.compose(this.#screen.editor);
     this.#secret = new Secret(() => {
@@ -93,7 +110,11 @@ class SessionScreen {
         error instanceof Error ? error : new Error(messageOf(error)),
       );
     });
-    await this.#screen.closed;
+    try {
+      await this.#screen.closed;
+    } finally {
+      this.#history.close();
+    }
   }
 
   async acquire(takeover: boolean): Promise<void> {
@@ -122,6 +143,7 @@ class SessionScreen {
             : "watching, ctrl+t takes control",
       ...(this.#screen.scroll.isFollowingEnd ? [] : ["scrolled back"]),
       ...(this.#notice === "" ? [] : [this.#notice]),
+      ...(this.#history.notice === "" ? [] : [this.#history.notice]),
     ].join(" · ");
   }
 
@@ -136,7 +158,7 @@ class SessionScreen {
         .receive()
         .catch((error: unknown) => {
           // A kernel that was killed may reset the connection.
-          if (this.#hasEnded) return undefined;
+          if (this.#hasEnded || hasCode(error, "ECONNRESET")) return undefined;
           throw error;
         });
       if (message === undefined) break;
@@ -148,6 +170,7 @@ class SessionScreen {
 
   #end(notice: string): void {
     this.#hasEnded = true;
+    this.#history.close();
     this.#notice = notice;
     this.#commands.ended();
     this.hide(false);
@@ -155,6 +178,8 @@ class SessionScreen {
   }
 
   async #handle(message: Message): Promise<void> {
+    this.#history.observe(message);
+    if (this.#history.receive(message)) return;
     const { list } = this.#screen;
     switch (message.type) {
       case "acquired":
@@ -201,14 +226,28 @@ class SessionScreen {
   }
 
   #show(message: Message): void {
+    const entry = this.#entry(message);
+    if (entry === undefined) return;
+    const { list } = this.#screen;
+    list.add(entry);
+    if (list.count > maximumScrollbackEvents) {
+      const evicted = list.removeOldest()?.through;
+      if (evicted !== undefined) this.#history.evicted(evicted);
+    }
+  }
+
+  #entry(message: Message): Entry | undefined {
     // Each is whole, so it ends with a line break. Many show nothing.
     const text = this.#renderer.render(message).replace(/\n$/, "");
-    const kind = message.type === "event" ? message.event.kind : undefined;
-    if (kind === "line") this.#screen.list.add({ text });
-    else if (text !== "")
-      this.#screen.list.add({
-        text: kind === "input" ? bold(text) : dim(text),
-      });
+    const event = message.type === "event" ? message.event : undefined;
+    if (event?.kind === "line") return { text, through: event.seq };
+    if (text === "") return undefined;
+    const through =
+      event?.seq ?? (message.type === "gap" ? message.to : undefined);
+    return {
+      text: event?.kind === "input" ? bold(text) : dim(text),
+      ...(through !== undefined && { through }),
+    };
   }
 
   async #failed(error: Extract<Message, { type: "error" }>): Promise<void> {
@@ -270,6 +309,7 @@ class SessionScreen {
       else editor.setText("");
     } else if (matchesKey(key, "ctrl+d") && isEmpty) this.#screen.close();
     else if (matchesKey(key, "ctrl+t")) this.#changeControl();
+    else if (matchesKey(key, "ctrl+shift+o")) this.#history.load();
     else if (
       matchesKey(key, "enter") &&
       (this.#hasEnded || (!hasControl && !isAcquiring))

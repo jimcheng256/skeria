@@ -8,6 +8,8 @@ import {
 /** One event of a session. Many have no text and take no space. */
 export interface Entry {
   readonly text?: string;
+  /** Last sequence represented by this entry, including the end of a gap. */
+  readonly through?: number;
 }
 
 /** Where a list is shown. */
@@ -63,6 +65,7 @@ export class VirtualList implements Component {
   readonly #blocks: number[] = [];
   #total = 0;
   #width = 0;
+  #first = 0;
   /** Wrapped rows by entry, the least recently used first. */
   readonly #cache = new Map<number, string[]>();
   /** What was at the top when the view was last settled, and its row then. */
@@ -104,11 +107,114 @@ export class VirtualList implements Component {
     return this.#top;
   }
 
+  get count(): number {
+    return (
+      this.#entries.length -
+      this.#first -
+      Number(this.#unfinished !== undefined)
+    );
+  }
+
   add(entry: Entry): void {
     const unfinished = this.#unfinished;
     if (unfinished !== undefined) this.#pop();
     this.#push(entry);
     if (unfinished !== undefined) this.#push(unfinished);
+  }
+
+  prepend(entries: readonly Entry[]): void {
+    if (entries.length === 0) return;
+    const top = this.#readTop();
+    const removed = this.#first;
+    this.#reindex(removed, entries);
+    if (top !== undefined)
+      this.#restoreTop({
+        entry: top.entry - removed + entries.length,
+        row: top.row,
+      });
+  }
+
+  removeOldest(): Entry | undefined {
+    if (this.count === 0) return undefined;
+    const top = this.#readTop();
+    const index = this.#first++;
+    const entry = this.#entries[index];
+    // Keep indexes stable during live appends and release the evicted text.
+    this.#entries[index] = {};
+    this.#cells[index] = -1;
+    this.#isKnown[index] = true;
+    this.#setHeight(index, 0);
+    this.#cache.delete(index);
+    this.#found = undefined;
+    this.#apart = undefined;
+    this.#settledFor = "";
+    const removed = this.#first >= blockSize ? this.#first : 0;
+    if (removed > 0) this.#reindex(removed, []);
+    if (top !== undefined)
+      this.#restoreTop(
+        top.entry > index
+          ? { entry: top.entry - removed, row: top.row }
+          : { entry: this.#first, row: 0 },
+      );
+    return entry;
+  }
+
+  #readTop(): Position | undefined {
+    if (
+      this.#place === undefined ||
+      this.#place.scroll.isFollowingEnd ||
+      this.#total === 0
+    )
+      return undefined;
+    this.#settle();
+    return this.#top;
+  }
+
+  #restoreTop(top: Position): void {
+    const place = this.#place;
+    if (place === undefined || top.entry >= this.#entries.length) return;
+    this.#top = top;
+    this.#topRow = this.#rowOf(top);
+    const { scroll } = place;
+    scroll.updateLayout(this.#total, scroll.viewportHeight, place.draw);
+    scroll.scrollTo(this.#topRow, { disableFollow: true });
+  }
+
+  /** Compact retired entries, or insert a page ahead of the live list. */
+  #reindex(removed: number, older: readonly Entry[]): void {
+    this.dispose();
+    for (const values of [
+      this.#entries,
+      this.#cells,
+      this.#heights,
+      this.#isKnown,
+    ])
+      values.splice(0, removed);
+    this.#entries.unshift(...older);
+    this.#cells.unshift(
+      ...older.map(({ text }) =>
+        text === undefined ? -1 : visibleWidth(withoutTabs(text)),
+      ),
+    );
+    this.#heights.unshift(...older.map(() => 0));
+    this.#isKnown.unshift(...older.map(() => false));
+    const cached = [...this.#cache];
+    this.#cache.clear();
+    for (const [index, rows] of cached)
+      if (index >= removed)
+        this.#cache.set(index - removed + older.length, rows);
+    this.#first = 0;
+    this.#found = undefined;
+    this.#apart = undefined;
+    this.#settledFor = "";
+    this.#blocks.length = Math.ceil(this.#entries.length / blockSize);
+    this.#blocks.fill(0);
+    for (const [index, height] of this.#heights.entries()) {
+      const block = Math.floor(index / blockSize);
+      this.#blocks[block] = (this.#blocks[block] ?? 0) + height;
+    }
+    if (this.#width > 0)
+      for (let index = 0; index < older.length; index++) this.#estimate(index);
   }
 
   /** Show an entry after all others until the next call, or none. */
@@ -277,7 +383,7 @@ export class VirtualList implements Component {
   #walk({ entry, row }: Position, by: number): Position {
     const last = this.#entries.length - 1;
     let at = row + by;
-    while (at < 0 && entry > 0) at += this.#height(--entry);
+    while (at < 0 && entry > this.#first) at += this.#height(--entry);
     while (entry < last && at >= this.#height(entry))
       at -= this.#height(entry++);
     return { entry, row: Math.max(0, at) };
@@ -338,7 +444,7 @@ export class VirtualList implements Component {
     // one nobody can tell, and walking would wrap everything in between.
     this.#top =
       scroll.scrollTop === 0
-        ? { entry: 0, row: 0 }
+        ? { entry: this.#first, row: 0 }
         : Math.abs(by) <= 4 * rows
           ? this.#walk(this.#top, by)
           : this.#positionOf(Math.max(0, scroll.scrollTop));
@@ -362,7 +468,7 @@ export class VirtualList implements Component {
   /** Get the heights right for some rows before an entry. */
   #measureAbove(end: number, rows: number): void {
     let filled = 0;
-    for (let entry = end - 1; filled < rows && entry >= 0; entry--)
+    for (let entry = end - 1; filled < rows && entry >= this.#first; entry--)
       filled += this.#height(entry);
   }
 
