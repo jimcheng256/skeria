@@ -4,108 +4,34 @@
  *
  *     try-it [ENTRIES] [LINES-PER-SECOND]
  */
-import { onUncaught } from "./setup.ts";
-import { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
-import { ScrollView } from "@earendil-works/pi-tui/dist/components/scroll-view.js";
-import { VStack } from "@earendil-works/pi-tui/dist/components/v-stack.js";
+import { openScreen, dim } from "./screen.ts";
 import { matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
-import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
-import { truncateToWidth } from "@earendil-works/pi-tui/dist/utils.js";
 import { Samples } from "./lists/samples.ts";
-import { VirtualList } from "./lists/virtual-list.ts";
-import { TxikiTerminal, txiki } from "./txiki-terminal.ts";
-
-const same = (text: string) => text;
-const dim = (text: string) => `\u001b[2m${text}\u001b[22m`;
-const print = async (text: string, to: "stdout" | "stderr") => {
-  const { [to]: stream } = txiki as unknown as Record<string, WritableStream>;
-  const writer = stream?.getWriter();
-  await writer?.write(new TextEncoder().encode(`${text}\n`));
-};
+import { txiki } from "./txiki-terminal.ts";
 
 const [entries = 1_000, rate = 5] = txiki.args
   .slice(1)
   .map(Number)
   .filter((value) => Number.isInteger(value) && value >= 0);
-if (!txiki.stdin.isTerminal || !txiki.stdout.isTerminal) {
-  await print("try-it needs a terminal", "stderr");
-  txiki.exit(64);
-}
 
-let isLeaving = false;
-/** Restore the terminal, and then leave. */
-function leave(code: number, message?: string): void {
-  if (isLeaving) return;
-  isLeaving = true;
-  clearInterval(feed);
-  list.dispose();
-  try {
-    // Pi TUI would print the whole list again after leaving its screen.
-    tui.stop({ preserveScreen: true });
-  } finally {
-    // Do not wait forever for a terminal that is gone.
-    const limit = new Promise((done) => setTimeout(done, 500));
-    if (message !== undefined) terminal.write(`${message}\r\n`);
-    void Promise.race([terminal.flushed, limit]).then(() => txiki.exit(code));
-  }
-}
-const crash = (error: unknown) => {
-  const text =
-    error instanceof Error
-      ? `${String(error)}\n${error.stack ?? ""}`
-      : String(error);
-  leave(1, `try-it stopped: ${text.trimEnd().replaceAll("\n", "\r\n")}`);
-};
-onUncaught(crash);
-
-const terminal = new TxikiTerminal(() => {
-  leave(0);
-}, crash);
-for (const [signal, number] of [
-  ["SIGHUP", 1],
-  ["SIGINT", 2],
-  ["SIGTERM", 15],
-] as const)
-  txiki.addSignalListener(signal, () => {
-    leave(128 + number);
-  });
-
-const tui = new TuiAltScreen(terminal, false, undefined, {
-  mouse: true,
-  scrollToEndIndicator: () => "\u001b[7m newest below: ctrl+end \u001b[27m",
-  copySelection: (text) => {
-    // The terminal decides whether a program may set the clipboard.
-    const bytes = new TextEncoder().encode(text);
-    const base64 = btoa(
-      Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""),
-    );
-    terminal.write(`\u001b]52;c;${base64}\u0007`);
-    return Promise.resolve(true);
+let count = 0;
+let linesPerSecond = rate;
+const screen = await openScreen(
+  "try-it",
+  ({ scroll }) =>
+    `${count} entries, ${linesPerSecond} lines a second, ${scroll.isFollowingEnd ? "at the end" : "scrolled back"}. /help for help`,
+  () => {
+    clearInterval(feed);
   },
-});
+);
+const { terminal, tui, list, scroll, editor, leave } = screen;
 
 const samples = new Samples(Date.now() % 100_000);
-const list = new VirtualList(3_000);
-let count = 0;
 let seq = 1_000_000;
 const add = (text?: string) => {
   list.add(text === undefined ? samples.next() : { seq: ++seq, text });
   count++;
 };
-const scroll = new ScrollView(list, {
-  follow: "end",
-  primary: true,
-  scrollbar: "auto",
-});
-list.attach({
-  scroll,
-  rows: () => terminal.rows,
-  draw: () => {
-    tui.requestRender();
-  },
-});
-
-let linesPerSecond = rate;
 let owed = 0;
 const tick = 50;
 const feed = setInterval(() => {
@@ -114,33 +40,6 @@ const feed = setInterval(() => {
   for (; owed >= 1; owed--) add();
   tui.requestRender();
 }, tick);
-
-const status = {
-  render: (width: number) => [
-    truncateToWidth(
-      dim(
-        `${count} entries, ${linesPerSecond} lines a second, ${scroll.isFollowingEnd ? "at the end" : "scrolled back"}. /help for help`,
-      ),
-      width,
-    ),
-  ],
-  invalidate: () => undefined,
-};
-const selectList = {
-  selectedPrefix: same,
-  selectedText: same,
-  description: same,
-  scrollInfo: same,
-  noMatch: same,
-};
-const editor = new Editor(tui, { borderColor: dim, selectList });
-tui.setLayoutRoot(
-  new VStack([
-    { component: scroll, basis: 0, grow: 1 },
-    { component: status, shrink: 0 },
-    { component: editor, shrink: 0 },
-  ]),
-);
 
 const summary = () => {
   const times = terminal.delays.toSorted((a, b) => a - b);
@@ -208,5 +107,4 @@ tui.addInputListener((key) => {
 });
 
 for (let left = entries; left > 0; left--) add();
-tui.setFocus(editor);
 tui.start();

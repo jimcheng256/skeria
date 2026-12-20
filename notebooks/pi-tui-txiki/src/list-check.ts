@@ -47,7 +47,11 @@ async function run(kind: string, seed: number, steps: number): Promise<number> {
   let rows: { text: string; entry: number; row: number }[] = [];
   let wrappedFor = 0;
   let wrapped = 0;
+  let unfinished: Entry | undefined;
+  let unfinishedRows = 0;
   const layOut = () => {
+    rows.length -= unfinishedRows;
+    unfinishedRows = 0;
     if (terminal.columns !== wrappedFor) {
       wrappedFor = terminal.columns;
       wrapped = 0;
@@ -59,6 +63,11 @@ async function run(kind: string, seed: number, steps: number): Promise<number> {
         wrappedFor,
       ).entries())
         rows.push({ text: plain(text), entry: wrapped, row });
+    const last =
+      unfinished === undefined ? [] : wrapEntry(unfinished, wrappedFor);
+    unfinishedRows = last.length;
+    for (const [row, text] of last.entries())
+      rows.push({ text: plain(text), entry: entries.length, row });
   };
   /** Where the screen is in all of the rows. Undefined at the end. */
   let at: number | undefined;
@@ -96,8 +105,19 @@ async function run(kind: string, seed: number, steps: number): Promise<number> {
   for (let step = 0; step < steps; step++) {
     const choice = samples.random(100);
     let what: string;
-    if (choice < 35) {
-      const count = choice < 5 && !isShort ? 300 : 1 + samples.random(4);
+    if (kind === "virtual" && choice < 15) {
+      // It stays short, because what to keep at the top when a whole screen
+      // goes away is not defined.
+      const text = samples.next().text?.slice(0, 5 + samples.random(20));
+      what = text === undefined ? "nothing unfinished" : `unfinished ${text}`;
+      unfinished =
+        text === undefined || text.includes("\u001b")
+          ? undefined
+          : { seq: -1, text };
+      virtual.setUnfinished(unfinished);
+      if (at !== undefined) settleAt(at);
+    } else if (choice < 35) {
+      const count = choice > 32 && !isShort ? 300 : 1 + samples.random(4);
       what = `add ${count}`;
       add(count);
     } else if (choice < 70) {

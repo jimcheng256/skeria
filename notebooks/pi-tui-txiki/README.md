@@ -15,4 +15,8 @@ sh scripts/build.sh try-it
 dist/try-it                  # try it by hand, with made-up output
 dist/try-it 10000 100        # 10,000 entries first, then 100 lines a second
 python3 scripts/drive-try-it.py use|leave|speed    # or automatically
+
+sh scripts/build.sh play-it
+dist/play-it NAME            # a running ske session. ctrl+t takes control
+python3 scripts/drive-play-it.py    # or automatically. Needs `npm run build` in the repository
 ```

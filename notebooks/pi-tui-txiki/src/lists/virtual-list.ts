@@ -42,6 +42,8 @@ export class VirtualList implements OutputList {
   #top: Position = { entry: 0, row: 0 };
   #topRow = 0;
   #settledFor = "";
+  #wasFollowing: boolean | undefined = true;
+  #unfinished: Entry | undefined;
   #apart: { entry: number; width: number; rows: string[] } | undefined;
   /** The last row that was looked up, because they are read in order. */
   #found: { at: number; position: Position } | undefined;
@@ -78,6 +80,37 @@ export class VirtualList implements OutputList {
   }
 
   add(entry: Entry): void {
+    const unfinished = this.#unfinished;
+    if (unfinished !== undefined) this.#pop();
+    this.#push(entry);
+    if (unfinished !== undefined) this.#push(unfinished);
+  }
+
+  /** Show an entry after all others until the next call, or none. */
+  setUnfinished(entry?: Entry): void {
+    if (this.#unfinished !== undefined) this.#pop();
+    this.#unfinished = entry;
+    if (entry !== undefined) this.#push(entry);
+  }
+
+  #pop(): void {
+    const index = this.#entries.length - 1;
+    this.#setHeight(index, 0);
+    this.#cache.delete(index);
+    this.#apart = undefined;
+    this.#found = undefined;
+    for (const all of [
+      this.#entries,
+      this.#cells,
+      this.#heights,
+      this.#isKnown,
+    ])
+      all.pop();
+    this.#blocks.length = Math.ceil(index / blockSize);
+    this.#settledFor = "";
+  }
+
+  #push(entry: Entry): void {
     const index = this.#entries.length;
     this.#entries.push(entry);
     this.#cells.push(
@@ -134,7 +167,9 @@ export class VirtualList implements OutputList {
   }
 
   /** Wrap the newest entries, oldest first, a few at a time. */
-  #wrapBatch(from: number, end: number): void {
+  #wrapBatch(from: number, to: number): void {
+    // An unfinished entry may have gone since.
+    const end = Math.min(to, this.#entries.length);
     const started = performance.now();
     const total = this.#total;
     let index = from;
@@ -142,7 +177,7 @@ export class VirtualList implements OutputList {
       this.#wrap(index++);
     if (this.#total !== total) this.#place?.draw();
     this.#timer =
-      index === end
+      index >= end
         ? undefined
         : setTimeout(() => {
             this.#wrapBatch(index, end);
@@ -235,6 +270,11 @@ export class VirtualList implements OutputList {
     if (now !== this.#settledFor) {
       this.#settleView();
       this.#settledFor = this.#state();
+      // When only the position changes, Pi TUI shows all else as it was. But
+      // others may say whether this is at the end.
+      const isFollowing = this.#place?.scroll.isFollowingEnd;
+      if (isFollowing !== this.#wasFollowing) this.#place?.draw();
+      this.#wasFollowing = isFollowing;
     }
     return this.#total;
   }
@@ -249,6 +289,7 @@ export class VirtualList implements OutputList {
     const place = this.#place;
     const count = this.#entries.length;
     if (place === undefined || count === 0) return;
+    if (this.#top.entry >= count) this.#top = { entry: count - 1, row: 0 };
     const { scroll } = place;
     // After a resize, ScrollView does not know its new height yet.
     const rows = Math.max(place.rows(), scroll.viewportHeight);
