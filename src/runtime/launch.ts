@@ -25,6 +25,20 @@ export class Cancelled extends Error {
   }
 }
 
+/** A started process failed, perhaps with a code that a program can check. */
+export class StartFailed extends Error {
+  override name = "StartFailed";
+  readonly code: string | undefined;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Another kernel holds the name, so no new session was started. */
+export const nameHeldCode = "name-held";
+
 export interface LaunchOptions {
   /** Stop the process, unless it has reported. */
   readonly signal?: AbortSignal;
@@ -49,7 +63,9 @@ function selfCommand(): string[] {
 }
 
 export async function reportStartup(
-  report: { readonly ready: object } | { readonly failed: string },
+  report:
+    | { readonly ready: object }
+    | { readonly failed: string; readonly code?: string | undefined },
 ): Promise<void> {
   const writer = tjs.stdout.getWriter();
   await writer.write(new TextEncoder().encode(`${JSON.stringify(report)}\n`));
@@ -102,8 +118,10 @@ export async function launch(
   if (typeof ready === "object" && ready !== null)
     return ready as Record<string, unknown>;
   const failed = report?.["failed"];
-  throw new Error(
+  const code = report?.["code"];
+  throw new StartFailed(
     typeof failed === "string" ? failed : "the process ended without a report",
+    typeof code === "string" ? code : undefined,
   );
 }
 

@@ -1,7 +1,7 @@
 import { endpointFor } from "../kernel/endpoint.ts";
 import { serve as serveKernel } from "../kernel/serve.ts";
 import { withDeadline } from "../runtime/deadline.ts";
-import { messageOf } from "../runtime/errors.ts";
+import { codeOf, messageOf } from "../runtime/errors.ts";
 import { systemFiles } from "../runtime/files.ts";
 import { launch, reportStartup } from "../runtime/launch.ts";
 import type { Locations } from "../runtime/locations.ts";
@@ -98,7 +98,8 @@ export async function start(context: Context): Promise<void> {
         `started "${name}", session ${String(ready["session"])}\n`,
       );
   } catch (error) {
-    if (options.detached) await reportStartup({ failed: messageOf(error) });
+    if (options.detached)
+      await reportStartup({ failed: messageOf(error), code: codeOf(error) });
     throw error;
   }
 }
@@ -151,6 +152,7 @@ export async function serve(context: Context): Promise<void> {
     if (context.options.detached)
       await reportStartup({
         failed: messageOf(error),
+        code: codeOf(error),
       });
     throw error;
   }

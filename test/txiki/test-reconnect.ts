@@ -1,5 +1,9 @@
 import type { KernelClient } from "../../src/cli/kernel-client.ts";
-import { Cancelled } from "../../src/runtime/launch.ts";
+import {
+  Cancelled,
+  nameHeldCode,
+  StartFailed,
+} from "../../src/runtime/launch.ts";
 import {
   findRunning,
   reconnect,
@@ -65,6 +69,9 @@ function name(holders: Holder[], starts: (() => Promise<Holder>)[] = []) {
 }
 
 const failure = (message: string) => () => Promise.reject(new Error(message));
+/** The kernel that was launched found the name taken. */
+const held = () =>
+  Promise.reject(new StartFailed('"demo" is already running', nameHeldCode));
 
 test("with nobody holding the name, a new session is started", async () => {
   const it = name([undefined], [() => Promise.resolve("new")]);
@@ -124,7 +131,7 @@ test("a start that fails says why, and is not tried again", async () => {
 test("a start refused because the old kernel is still ending waits for it", async () => {
   const it = name(
     [undefined, "old", undefined],
-    [failure('"demo" is already running'), () => Promise.resolve("new")],
+    [held, () => Promise.resolve("new")],
   );
   const { hello } = await it.run();
   equal(hello.session, "new");
@@ -139,11 +146,36 @@ test("a start refused because the old kernel is still ending waits for it", asyn
 });
 
 test("a start refused because another client started first joins that one", async () => {
-  const it = name([undefined, "other"], [failure('"demo" is already running')]);
+  const it = name([undefined, "other"], [held]);
   const { hello } = await it.run();
   equal(hello.session, "other");
   equal(it.log, ["look: nobody", "start", "look: other"]);
   equal(it.closed, []);
+});
+
+test("a kernel that holds the name before it listens is waited for", async () => {
+  const it = name([undefined, undefined, undefined, "other"], [held, held]);
+  const { hello } = await it.run();
+  equal(hello.session, "other");
+  equal(it.log, [
+    "look: nobody",
+    "start",
+    "look: nobody",
+    "sleep 100",
+    "look: nobody",
+    "start",
+    "look: other",
+  ]);
+});
+
+test("a name that stays held by nobody who answers fails after the limit", async () => {
+  const starts = Array.from({ length: 100 }, () => held);
+  const it = name([undefined], starts);
+  let error: unknown;
+  await it.run().catch((caught: unknown) => (error = caught));
+  equal(String(error), 'StartFailed: "demo" is already running');
+  const sleeps = it.log.filter((line) => line.startsWith("sleep")).length;
+  equal(sleeps, reconnectWaitMilliseconds / reconnectRetryMilliseconds);
 });
 
 test("cancelling while waiting stops at once, without a start", async () => {

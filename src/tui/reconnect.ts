@@ -1,7 +1,8 @@
 /* Starting a new session with the name of one that has ended. */
 import type { KernelClient } from "../cli/kernel-client.ts";
 import type { Message, Status } from "../service/messages.ts";
-import { Cancelled } from "../runtime/launch.ts";
+import { hasCode } from "../runtime/errors.ts";
+import { Cancelled, nameHeldCode } from "../runtime/launch.ts";
 
 /** What reconnecting needs: a way to start a session, and to find one. */
 export interface SessionLinks {
@@ -62,8 +63,16 @@ export async function reconnect(
       if (error instanceof Cancelled) throw error;
       // Somebody may have the name now: another client, or the old kernel.
       const holder = await look(options);
-      if (holder === undefined) throw error;
-      if (holder !== "ending") return holder;
+      if (holder !== undefined && holder !== "ending") return holder;
+      // A kernel that is starting holds the name before it listens.
+      const isHeld = holder === "ending" || hasCode(error, nameHeldCode);
+      if (!isHeld) throw error;
+      if (holder === undefined && waited >= reconnectWaitMilliseconds)
+        throw error;
+      if (holder === undefined) {
+        await sleep(reconnectRetryMilliseconds, signal);
+        waited += reconnectRetryMilliseconds;
+      }
       continue;
     }
     const started = await look(options);

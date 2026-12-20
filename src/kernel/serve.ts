@@ -1,6 +1,7 @@
 import { systemClock } from "../clock.ts";
 import { setUmask, startNewSession, tryLockFile } from "../runtime/darwin.ts";
 import { hasCode } from "../runtime/errors.ts";
+import { nameHeldCode, StartFailed } from "../runtime/launch.ts";
 import { systemFiles } from "../runtime/files.ts";
 import { listenLocal } from "../runtime/local-server.ts";
 import { LogFile } from "../runtime/log-file.ts";
@@ -48,8 +49,9 @@ export async function serve(
 
   const lock = tryLockFile(endpoint.lock);
   if (lock === undefined)
-    throw new Error(
+    throw new StartFailed(
       `"${name}" is already running, so no new session was started. Join it with "ske play ${name}", or choose another name`,
+      nameHeldCode,
     );
   const log = await LogFile.open(endpoint.log);
   // Holding the lock proves that any socket left here has no owner.
