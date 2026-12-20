@@ -17,6 +17,7 @@ const options = {
   history: "directory",
   detached: "flag",
   take: "flag",
+  plain: "flag",
   force: "flag",
   all: "flag",
   "older-than": "age",
@@ -31,6 +32,7 @@ export interface Options {
   history?: string;
   detached?: true;
   take?: true;
+  plain?: true;
   force?: true;
   all?: true;
   "older-than"?: number;

@@ -1,19 +1,10 @@
 import type { Message } from "../service/messages.ts";
-import {
-  maximumCommandBacklog,
-  maximumCommandBytes,
-} from "../session/session.ts";
 import { readPieces } from "../split-lines.ts";
-import { ECHO } from "../telnet/options/echo.ts";
+import { CommandQueue } from "./command-queue.ts";
+import { hidesInput } from "./hidden-input.ts";
 import type { KernelClient } from "./kernel-client.ts";
 import { readableKinds, type Renderer } from "./render.ts";
 import { Typing } from "./typing.ts";
-
-/**
- * How many commands may be on their way. Few enough that even the longest ones
- * fit in the kernel's backlog.
- */
-const maximumUnsettled = maximumCommandBacklog / maximumCommandBytes;
 
 export interface PlayOptions {
   readonly client: KernelClient;
@@ -42,20 +33,22 @@ export async function play(options: PlayOptions): Promise<void> {
 class Player {
   readonly #options: PlayOptions;
   readonly #typing = new Typing();
-  /** Starts every request ID, so that it is unique among all clients. */
-  readonly #prefix = crypto.randomUUID();
-  readonly #unsettled = new Set<string>();
-  #count = 0;
-  #grant: number | undefined;
-  /** Lines that are typed but not sent yet. */
-  readonly #waiting: string[] = [];
-  #sending: Promise<void> | undefined;
-  #isAcquiring = false;
+  readonly #commands: CommandQueue;
   #hasLeft = false;
   readonly #done = Promise.withResolvers<undefined>();
 
   constructor(options: PlayOptions) {
     this.#options = options;
+    this.#commands = new CommandQueue({
+      request: (op, fields) => options.client.request(op, fields),
+      refused: (_command, reason) => this.#notice(`-- not sent: ${reason}`),
+      idle: () => {
+        this.#finishIfDone();
+      },
+      failed: (error) => {
+        this.#done.reject(error);
+      },
+    });
   }
 
   async run(): Promise<void> {
@@ -66,7 +59,7 @@ class Player {
     this.#hide(status.serverEchoes);
     await client.request("subscribe", { last, kinds: readableKinds });
     if (status.connection.name === "connected")
-      await this.#acquire(this.#options.takeover);
+      await this.#commands.acquire(this.#options.takeover);
     const listening = this.#listen();
     this.#done.promise.catch(() => undefined);
     const typing = this.#type();
@@ -88,17 +81,17 @@ class Player {
   async #handle(message: Message): Promise<void> {
     switch (message.type) {
       case "acquired":
-        this.#grant = message.grant;
-        this.#answered();
+        this.#commands.acquired(message.grant);
         return;
       case "revoked":
-        if (message.grant !== this.#grant) return;
-        this.#grant = undefined;
-        if (message.reason === "takeover")
+        if (
+          this.#commands.revoked(message.grant) &&
+          message.reason === "takeover"
+        )
           await this.#notice("-- another client took control");
         return;
       case "settled":
-        this.#settle(message.id);
+        this.#commands.settled(message.id);
         return;
       case "error":
         await this.#refused(message);
@@ -112,18 +105,16 @@ class Player {
     const isOwn =
       message.type === "event" &&
       message.event.kind === "input" &&
-      message.event.request?.startsWith(this.#prefix) === true;
+      this.#commands.isOwn(message.event.request);
     if (!isOwn) await this.#print(this.#options.renderer.render(message));
   }
 
   async #watch({ event, replay }: Extract<Message, { type: "event" }>) {
-    if (event.kind === "option" && event.option === ECHO) {
-      if (event.side === "remote") this.#hide(event.enabled);
-    } else if (event.kind === "connection") {
-      this.#hide(false);
-      // Control ended with the last connection, so nobody has it now.
-      if (event.state === "open" && !replay) await this.#acquire(false);
-    }
+    const isHidden = hidesInput(event);
+    if (isHidden !== undefined) this.#hide(isHidden);
+    // Control ended with the last connection, so nobody has it now.
+    if (event.kind === "connection" && event.state === "open" && !replay)
+      await this.#commands.acquire(false);
   }
 
   async #refused(error: Extract<Message, { type: "error" }>): Promise<void> {
@@ -132,52 +123,10 @@ class Player {
         await this.#notice(
           "-- only watching: another client has control. Use --take to take it",
         );
-      this.#answered();
+      this.#commands.acquired();
       return;
     }
-    if (error.id === undefined || !this.#unsettled.has(error.id))
-      throw new Error(error.message);
-    await this.#notice(`-- not sent: ${error.message}`);
-    this.#settle(error.id);
-  }
-
-  async #acquire(takeover: boolean): Promise<void> {
-    this.#isAcquiring = true;
-    await this.#options.client.request("acquire", { takeover });
-  }
-
-  /** Control was granted or refused, so typed lines need not wait. */
-  #answered(): void {
-    this.#isAcquiring = false;
-    this.#sendWaiting();
-  }
-
-  /**
-   * Every line goes through here, one at a time, so they leave in the order in
-   * which they were typed.
-   */
-  #sendWaiting(): void {
-    this.#sending ??= (async () => {
-      while (!this.#isAcquiring && this.#unsettled.size < maximumUnsettled) {
-        const line = this.#waiting.shift();
-        if (line === undefined) break;
-        await this.#send(line);
-      }
-    })()
-      .catch((error: unknown) => {
-        this.#done.reject(error);
-      })
-      .finally(() => {
-        this.#sending = undefined;
-        // Something may have changed just after the loop ended.
-        if (
-          this.#waiting.length > 0 &&
-          !this.#isAcquiring &&
-          this.#unsettled.size < maximumUnsettled
-        )
-          this.#sendWaiting();
-        else this.#finishIfDone();
-      });
+    if (!(await this.#commands.rejected(error))) throw new Error(error.message);
   }
 
   async #type(): Promise<void> {
@@ -198,39 +147,12 @@ class Player {
       if (this.#typing.isRaw) await this.#print("\n");
       this.#options.renderer.entered();
     }
-    this.#waiting.push(line);
-    this.#sendWaiting();
-  }
-
-  async #send(text: string): Promise<void> {
-    if (this.#grant === undefined) {
-      await this.#notice("-- not sent: you do not have control");
-      return;
-    }
-    const id = `${this.#prefix}-${++this.#count}`;
-    this.#unsettled.add(id);
-    await this.#options.client.request("send", {
-      id,
-      grant: this.#grant,
-      text,
-    });
-  }
-
-  #settle(id: string): void {
-    this.#unsettled.delete(id);
-    this.#sendWaiting();
+    this.#commands.add({ text: line });
   }
 
   /** After the input ends, wait until every line has been sent. */
   #finishIfDone(): void {
-    if (
-      this.#hasLeft &&
-      !this.#isAcquiring &&
-      this.#sending === undefined &&
-      this.#waiting.length === 0 &&
-      this.#unsettled.size === 0
-    )
-      this.#done.resolve(undefined);
+    if (this.#hasLeft && this.#commands.isIdle) this.#done.resolve(undefined);
   }
 
   #hide(isHidden: boolean): void {

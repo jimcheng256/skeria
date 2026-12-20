@@ -24,6 +24,7 @@ export interface Status {
   latest: number;
   written: number;
   connection: { name: string };
+  clients: number;
 }
 
 /**
@@ -135,7 +136,8 @@ export async function world(t: Pick<TestContext, "after">, program = ske) {
       }
     for (const socket of sockets) socket.destroy();
     server.close();
-    await rm(root, { recursive: true, force: true });
+    // A client may still be leaving, and write its last file.
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   });
   return { root, home, env, port, run, ok, start, status, connection, follow };
 }

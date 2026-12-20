@@ -14,6 +14,11 @@ export interface RenderOptions {
   /** Show unfinished lines as they grow, which needs a terminal. */
   readonly unfinished: boolean;
   readonly color: boolean;
+  /**
+   * Draw every underline as a single one. Pi TUI does not understand the codes
+   * of the others, and loses a style with one where it wraps a line.
+   */
+  readonly plainUnderlines?: boolean;
 }
 
 const underlineCodes = {
@@ -32,12 +37,13 @@ function colorCode(color: Color, base: 38 | 48): string {
   return `${base};2;${channels.join(";")}`;
 }
 
-function styleCodes(style: Style): string {
+function styleCodes(style: Style, plainUnderlines: boolean): string {
   const codes = ["0"];
   if (style.bold) codes.push("1");
   if (style.faint) codes.push("2");
   if (style.italic) codes.push("3");
-  if (style.underline) codes.push(underlineCodes[style.underline]);
+  if (style.underline)
+    codes.push(underlineCodes[plainUnderlines ? "single" : style.underline]);
   if (style.blink) codes.push("5");
   if (style.inverse) codes.push("7");
   if (style.hidden) codes.push("8");
@@ -81,6 +87,35 @@ export const describeUnsaved = (unsaved = 0): string =>
   unsaved === 0
     ? ""
     : `, but its last ${unsaved === 1 ? "event" : `${unsaved} events`} could not be saved`;
+
+/** Text with its styles as escape sequences, from a position on. */
+export function styled(
+  { text, spans = [] }: StyledText,
+  {
+    color,
+    plainUnderlines = false,
+  }: Pick<RenderOptions, "color" | "plainUnderlines">,
+  from = 0,
+): string {
+  if (!color) return printable(text.slice(from));
+  let output = "";
+  let at = from;
+  const add = (end: number, style: Style) => {
+    const part = printable(text.slice(at, Math.max(at, end)));
+    at = Math.max(at, end);
+    if (part === "") return;
+    output +=
+      style === plain
+        ? part
+        : `\u001b[${styleCodes(style, plainUnderlines)}m${part}\u001b[0m`;
+  };
+  for (const { start, end, style } of spans) {
+    add(start, plain);
+    add(end, style);
+  }
+  add(text.length, plain);
+  return output;
+}
 
 /** Turns what the kernel sends into text for people. */
 export class Renderer {
@@ -136,29 +171,10 @@ export class Renderer {
   #extend(content: StyledText): string {
     const continues = content.text.startsWith(this.#shown);
     const output = continues
-      ? this.#styled(content, this.#shown.length)
-      : `${this.#isMidLine ? "\n" : ""}${this.#styled(content, 0)}`;
+      ? styled(content, this.#options, this.#shown.length)
+      : `${this.#isMidLine ? "\n" : ""}${styled(content, this.#options)}`;
     this.#shown = content.text;
     if (output !== "") this.#isMidLine = true;
-    return output;
-  }
-
-  #styled({ text, spans = [] }: StyledText, from: number): string {
-    if (!this.#options.color) return printable(text.slice(from));
-    let output = "";
-    let at = from;
-    const add = (end: number, style: Style) => {
-      const part = printable(text.slice(at, Math.max(at, end)));
-      at = Math.max(at, end);
-      if (part === "") return;
-      output +=
-        style === plain ? part : `\u001b[${styleCodes(style)}m${part}\u001b[0m`;
-    };
-    for (const { start, end, style } of spans) {
-      add(start, plain);
-      add(end, style);
-    }
-    add(text.length, plain);
     return output;
   }
 

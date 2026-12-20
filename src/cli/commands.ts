@@ -29,6 +29,8 @@ import { describeSize } from "./size.ts";
 const stopMilliseconds = 10_000;
 const answerMilliseconds = 2_000;
 const defaultLast = 20;
+/** With a whole screen, there is room to scroll back. */
+const defaultScreenLast = 1_000;
 
 export interface Context {
   readonly words: readonly string[];
@@ -38,6 +40,8 @@ export interface Context {
   /** Show unfinished lines as they grow. */
   readonly terminal: boolean;
   readonly color: boolean;
+  /** Whether a client can take over the whole terminal. */
+  readonly canFillScreen: boolean;
 }
 
 /** Check the words after the command, such as "NAME HOST PORT". */
@@ -527,6 +531,18 @@ export async function tail(context: Context): Promise<void> {
 export async function play(context: Context): Promise<void> {
   const [name = ""] = take(context, "NAME");
   const { output, terminal, color, options } = context;
+  const takeover = options.take ?? false;
+  if (context.canFillScreen && !options.plain) {
+    const client = await connect(name, context.locations);
+    const { showSession } = await import("../tui/session-screen.ts");
+    await showSession({
+      client,
+      color,
+      takeover,
+      last: options.last ?? defaultScreenLast,
+    });
+    return;
+  }
   const { stdin } = tjs;
   await playSession({
     client: await connect(name, context.locations),
@@ -538,7 +554,7 @@ export async function play(context: Context): Promise<void> {
           stdin.setRawMode(isRaw);
         }
       : undefined,
-    takeover: options.take ?? false,
+    takeover,
     last: options.last ?? defaultLast,
   });
 }

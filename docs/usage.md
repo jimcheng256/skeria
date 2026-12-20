@@ -84,7 +84,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                              |
 | `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                   |
 | `status NAME`          | Shows the connection, the history and how many clients are attached                                                                                                               |
-| `play NAME`            | Shows recent events, then follows the session and sends each line you type. Ctrl-C or Ctrl-D leaves, and the session goes on                                                      |
+| `play NAME`            | Plays a session on the whole screen, with its output above what you type. See [playing](#playing). The session goes on when you leave                                             |
 | `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                       |
 | `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                       |
 | `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                             |
@@ -99,26 +99,44 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ## Options
 
-| Option             | Commands                                              | Meaning                                                                                                |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `--all`            | `list`                                                | List every saved session                                                                               |
-| `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                            |
-| `--take`           | `play`, `send`                                        | Take control from another client                                                                       |
-| `--last N`         | `tail`, `play`                                        | Begin N events back. The default is 20. GMCP counts only with `--json`                                 |
-| `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                   |
-| `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md) |
-| `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                      |
-| `--keep SIZE`      | `prune`                                               | Choose the oldest sessions, until the rest fit in this much space                                      |
-| `--delete`         | `prune`                                               | Delete what would otherwise only be listed                                                             |
-| `--history DIR`    | `start`, `serve`, `list`, `replay`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                      |
+| Option             | Commands                                              | Meaning                                                                                                        |
+| ------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--all`            | `list`                                                | List every saved session                                                                                       |
+| `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                                    |
+| `--take`           | `play`, `send`                                        | Take control from another client                                                                               |
+| `--plain`          | `play`                                                | Play line by line, without taking over the screen                                                              |
+| `--last N`         | `tail`, `play`                                        | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json` |
+| `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                           |
+| `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md)         |
+| `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                              |
+| `--keep SIZE`      | `prune`                                               | Choose the oldest sessions, until the rest fit in this much space                                              |
+| `--delete`         | `prune`                                               | Delete what would otherwise only be listed                                                                     |
+| `--history DIR`    | `start`, `serve`, `list`, `replay`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                              |
 
 `AGE` is in hours, days or weeks, such as `12h`, `90d` or `8w`. `SIZE` needs a unit, too, such as `500M` or `1.5G`. With both options, `prune` first chooses by age, and then by size if the rest do not fit.
+
+## Playing
+
+`ske play` shows the game's output above a line about the session and the place where you type. Output that arrives never disturbs what you are typing.
+
+| Key                                   | What it does                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| Enter                                 | Sends what you typed. Several pasted lines are sent as several commands |
+| Up and Down                           | Go through the commands that you sent before                            |
+| Page Up, Page Down or the mouse wheel | Scroll. Ctrl-End returns to the newest output                           |
+| Ctrl-T                                | Takes control from another client, or gives it back                     |
+| Ctrl-C                                | Clears what you typed. If there is nothing, leaves                      |
+| Ctrl-D                                | Leaves, if you have typed nothing                                       |
+
+If you do not have control, Enter sends nothing and keeps what you typed. When the session ends, its output stays until you leave. Selecting text with the mouse copies it, if your terminal allows programs to do that. Terminal.app does not.
+
+With `--plain`, `play` instead prints the output line by line and sends each line you type, so output can arrive in the middle of what you are typing. Ctrl-C or Ctrl-D leaves. It does the same when its input or output is not a terminal, as in a script, and when `TERM` is `dumb`.
 
 ## Who can send
 
 Any number of clients can watch, but only one at a time has control and can send. `play` asks for control when it starts, and `send` takes it just long enough for one command. If another client has it, add `--take`. The other client does not need to agree, and whatever it still had waiting is not sent.
 
-While the game hides what you type, as for a password, `play` does not show it either.
+While the game hides what you type, as for a password, `play` shows only dots, or nothing with `--plain`.
 
 ## Reading the output
 
@@ -128,7 +146,7 @@ While the game hides what you type, as for a password, `play` does not show it e
 | `> (hidden)` | A command was sent while the game had turned off echo, as for a password. Its text is not recorded |
 | `-- …`       | A message from Skeria, such as a lost connection or missing events                                 |
 
-Colors appear only in a terminal. Set `NO_COLOR` to turn them off.
+Colors appear only in a terminal. Set `NO_COLOR` to turn off those of the game.
 
 ## Files
 
@@ -161,7 +179,7 @@ txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 - **`no connection to …`**: the game did not answer. The message says why.
 - **A session has gone from the list**: its connection ended. `ske list --all` gives its ID, and `ske replay` shows the reason at the end.
 - **`it is being recorded or removed`**: the session is still running, so stop it first. Otherwise, another `ske remove` is deleting it.
-- **`another client has control`**: leave the other client, or add `--take`.
+- **`another client has control`**: leave the other client, add `--take`, or press Ctrl-T in `ske play`.
 - **`that command may not have been sent`**: the connection ended while it was being sent. Skeria never sends a command twice, so look at the game before you repeat it.
 - **`history is not being saved`**: the disk is full or cannot be written. The session goes on and tries again every 5 seconds. Events are lost only if they no longer fit in memory, about 4 MB, before saving works again, or if the session ends first. `ske stop` says how many were lost at the end.
 - **`the saved history ends here, before the session did`**: the session is still running, or its end was lost because Skeria crashed or the disk was full.

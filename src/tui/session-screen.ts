@@ -1,0 +1,292 @@
+/* Plays a running session: its output, a line about it, and a composer. */
+import { openScreen, type Screen } from "./screen.ts";
+import { matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
+import { CommandQueue, type Command } from "../cli/command-queue.ts";
+import { hidesInput } from "../cli/hidden-input.ts";
+import type { KernelClient } from "../cli/kernel-client.ts";
+import { readableKinds, Renderer, styled } from "../cli/render.ts";
+import { messageOf } from "../runtime/errors.ts";
+import type { Message } from "../service/messages.ts";
+import { Secret } from "./secret.ts";
+import { dim } from "./styles.ts";
+
+export interface SessionScreenOptions {
+  readonly client: KernelClient;
+  readonly color: boolean;
+  /** Take control from another client. */
+  readonly takeover: boolean;
+  /** How many events back to begin. */
+  readonly last: number;
+}
+
+/** Returns when the player leaves. The session goes on. */
+export async function showSession(
+  options: SessionScreenOptions,
+): Promise<void> {
+  const { client, last, takeover } = options;
+  try {
+    const { name } = await client.expect("hello");
+    await client.request("status");
+    const { status } = await client.expect("status");
+    const session = new SessionScreen(name, options);
+    session.hide(status.serverEchoes);
+    await client.request("subscribe", { last, kinds: readableKinds });
+    if (status.connection.name === "connected") await session.acquire(takeover);
+    await session.run();
+  } finally {
+    client.close();
+  }
+}
+
+const bold = (text: string) => `\u001b[1m${text}\u001b[22m`;
+
+class SessionScreen {
+  readonly #name: string;
+  readonly #options: SessionScreenOptions;
+  readonly #screen: Screen;
+  readonly #secret: Secret;
+  readonly #commands: CommandQueue;
+  readonly #renderer: Renderer;
+  #isHidden = false;
+  #hasEnded = false;
+  #notice = "";
+  /** Commands that were not sent, to be put back into the composer. */
+  #returned: string[] = [];
+
+  constructor(name: string, options: SessionScreenOptions) {
+    this.#name = name;
+    this.#options = options;
+    this.#renderer = new Renderer({
+      unfinished: false,
+      color: options.color,
+      plainUnderlines: true,
+    });
+    this.#commands = new CommandQueue({
+      request: (op, fields) => options.client.request(op, fields),
+      refused: (command, reason) => {
+        this.#refused(command, reason);
+      },
+      idle: () => {
+        this.#giveBack();
+      },
+      // Reading ends as well, and says so.
+      failed: () => undefined,
+    });
+    this.#screen = openScreen(({ scroll }) =>
+      this.#describe(scroll.isFollowingEnd),
+    );
+    this.#secret = new Secret(() => {
+      this.#screen.draw();
+    });
+    this.#listenToKeys();
+  }
+
+  async run(): Promise<void> {
+    this.#screen.tui.start();
+    this.#listen().catch((error: unknown) => {
+      this.#screen.close(
+        error instanceof Error ? error : new Error(messageOf(error)),
+      );
+    });
+    await this.#screen.closed;
+  }
+
+  async acquire(takeover: boolean): Promise<void> {
+    await this.#commands.acquire(takeover);
+  }
+
+  /** Stop or start showing what is typed. */
+  hide(isHidden: boolean): void {
+    if (isHidden === this.#isHidden) return;
+    this.#isHidden = isHidden;
+    // What is in the composer stays there until it returns.
+    this.#secret.clear();
+    this.#screen.compose(isHidden ? this.#secret : this.#screen.editor);
+  }
+
+  #describe(isFollowingEnd: boolean): string {
+    const { hasControl, isAcquiring } = this.#commands;
+    return [
+      this.#name,
+      this.#hasEnded
+        ? "ended, ctrl+c leaves"
+        : hasControl
+          ? "in control"
+          : isAcquiring
+            ? "asking for control"
+            : "watching, ctrl+t takes control",
+      ...(isFollowingEnd ? [] : ["scrolled back"]),
+      ...(this.#notice === "" ? [] : [this.#notice]),
+    ].join(" · ");
+  }
+
+  #say(notice: string): void {
+    this.#notice = notice;
+    this.#screen.draw();
+  }
+
+  async #listen(): Promise<void> {
+    for (;;) {
+      const message = await this.#options.client
+        .receive()
+        .catch((error: unknown) => {
+          // A kernel that was killed may reset the connection.
+          if (this.#hasEnded) return undefined;
+          throw error;
+        });
+      if (message === undefined) break;
+      await this.#handle(message);
+      this.#screen.draw();
+    }
+    if (!this.#hasEnded) this.#end("the session stopped answering");
+  }
+
+  #end(notice: string): void {
+    this.#hasEnded = true;
+    this.#notice = notice;
+    this.#commands.ended();
+    this.hide(false);
+    this.#screen.draw();
+  }
+
+  async #handle(message: Message): Promise<void> {
+    const { list } = this.#screen;
+    switch (message.type) {
+      case "acquired":
+        this.#commands.acquired(message.grant);
+        this.#say("");
+        return;
+      case "revoked":
+        if (this.#commands.revoked(message.grant))
+          this.#say(
+            message.reason === "takeover" ? "another client took control" : "",
+          );
+        return;
+      case "settled":
+        this.#commands.settled(message.id);
+        return;
+      case "error":
+        await this.#failed(message);
+        return;
+      case "tail": {
+        const text = styled(message.tail, {
+          color: this.#options.color,
+          plainUnderlines: true,
+        });
+        list.setUnfinished(text === "" ? undefined : { text });
+        return;
+      }
+      case "event": {
+        const { event, replay } = message;
+        // A finished line takes the place of the unfinished one.
+        if (event.kind === "line") list.setUnfinished();
+        const isHidden = hidesInput(event);
+        if (isHidden !== undefined) this.hide(isHidden);
+        if (event.kind === "connection" && event.state === "open" && !replay)
+          await this.#commands.acquire(false);
+        break;
+      }
+      case "bye":
+        this.#end("");
+        break;
+      default:
+        break;
+    }
+    this.#show(message);
+  }
+
+  #show(message: Message): void {
+    // Each is whole, so it ends with a line break. Many show nothing.
+    const text = this.#renderer.render(message).replace(/\n$/, "");
+    const kind = message.type === "event" ? message.event.kind : undefined;
+    if (kind === "line") this.#screen.list.add({ text });
+    else if (text !== "")
+      this.#screen.list.add({
+        text: kind === "input" ? bold(text) : dim(text),
+      });
+  }
+
+  async #failed(error: Extract<Message, { type: "error" }>): Promise<void> {
+    if (error.id === "acquire") {
+      this.#commands.acquired();
+      this.#say(error.message);
+    } else if (error.id === "release") {
+      // Another client had taken it already.
+    } else if (!(await this.#commands.rejected(error)))
+      throw new Error(error.message);
+  }
+
+  #refused({ text, isHidden }: Command, reason: string): void {
+    if (isHidden !== true) this.#returned.push(text);
+    this.#say(`not sent: ${reason}`);
+  }
+
+  /** Put what was not sent before what has been typed since. */
+  #giveBack(): void {
+    if (this.#returned.length === 0) return;
+    const { editor } = this.#screen;
+    const draft = editor.getText();
+    const parts = draft === "" ? this.#returned : [...this.#returned, draft];
+    this.#returned = [];
+    editor.setText(parts.join("\n"));
+    this.#screen.draw();
+  }
+
+  #send(lines: readonly string[], isHidden: boolean): void {
+    this.#screen.scroll.scrollToEnd();
+    this.#say("");
+    for (const text of lines) this.#commands.add({ text, isHidden });
+  }
+
+  #listenToKeys(): void {
+    const { editor, tui } = this.#screen;
+    editor.onSubmit = (text) => {
+      if (text !== "") editor.addToHistory(text);
+      this.#send(text.split("\n"), false);
+    };
+    this.#secret.onSubmit = (text) => {
+      this.#send([text], true);
+    };
+    tui.addInputListener((key) =>
+      this.#pressed(key) ? { consume: true } : undefined,
+    );
+  }
+
+  /** Returns false if the key is for the composer. */
+  #pressed(key: string): boolean {
+    const { editor } = this.#screen;
+    const { hasControl, isAcquiring } = this.#commands;
+    const isEmpty = this.#isHidden
+      ? this.#secret.isEmpty
+      : editor.getText() === "";
+    if (matchesKey(key, "ctrl+c")) {
+      if (isEmpty) this.#screen.close();
+      else if (this.#isHidden) this.#secret.clear();
+      else editor.setText("");
+    } else if (matchesKey(key, "ctrl+d") && isEmpty) this.#screen.close();
+    else if (matchesKey(key, "ctrl+t")) this.#changeControl();
+    else if (
+      matchesKey(key, "enter") &&
+      (this.#hasEnded || (!hasControl && !isAcquiring))
+    )
+      // Keep what was typed.
+      this.#say(
+        this.#hasEnded
+          ? "nothing was sent"
+          : "nothing was sent: ctrl+t takes control first",
+      );
+    else return false;
+    this.#screen.draw();
+    return true;
+  }
+
+  #changeControl(): void {
+    const { hasControl, isAcquiring } = this.#commands;
+    if (this.#hasEnded || isAcquiring) return;
+    const change = hasControl
+      ? this.#commands.release()
+      : this.#commands.acquire(true);
+    // If the kernel is gone, reading ends as well, and says so.
+    change.catch(() => undefined);
+  }
+}

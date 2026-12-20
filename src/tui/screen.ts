@@ -6,6 +6,7 @@ import { ScrollView } from "@earendil-works/pi-tui/dist/components/scroll-view.j
 import { VStack } from "@earendil-works/pi-tui/dist/components/v-stack.js";
 import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
 import { truncateToWidth } from "@earendil-works/pi-tui/dist/utils.js";
+import { Interrupted } from "../cli/interrupted.ts";
 import { dim, plainList } from "./styles.ts";
 import { ScreenTerminal } from "./terminal.ts";
 import { VirtualList } from "./virtual-list.ts";
@@ -15,18 +16,6 @@ const wrappedEntries = 3_000;
 
 /** How long to wait for a terminal that may be gone. */
 const restoreMilliseconds = 500;
-
-/** The program was told to stop by a signal. The terminal is as before. */
-export class Interrupted extends Error {
-  override name = "Interrupted";
-  /** What a shell reports for a program that the signal ended. */
-  readonly exitCode: number;
-
-  constructor(signal: string, number: number) {
-    super(`stopped by ${signal}`);
-    this.exitCode = 128 + number;
-  }
-}
 
 export interface Screen {
   readonly tui: TuiAltScreen;

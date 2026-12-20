@@ -15,6 +15,8 @@ import {
   tail,
   type Context,
 } from "./cli/commands.ts";
+import { canFillScreen } from "./cli/full-screen.ts";
+import { Interrupted } from "./cli/interrupted.ts";
 import { hasCode, messageOf } from "./runtime/errors.ts";
 import { programArguments } from "./runtime/launch.ts";
 import { locate } from "./runtime/locations.ts";
@@ -50,7 +52,8 @@ Options:
   --keep SIZE            prune: the oldest, until the rest fit in SIZE, such as 1G
   --delete               prune: delete what would otherwise only be listed
   --take                 play, send: take control from another client
-  --last N               tail, play: begin N events back (20 if not given)
+  --plain                play: line by line, without taking over the screen
+  --last N               tail, play: begin N events back
   --after N              tail, replay: begin after event N
   --history DIR          keep or find history in DIR
 `;
@@ -71,7 +74,7 @@ const commands = new Map<string, Command>([
   ["stop", { run: stop, options: [] }],
   ["shutdown", { run: shutdown, options: ["force"] }],
   ["status", { run: status, options: ["json"] }],
-  ["play", { run: play, options: ["last", "take"] }],
+  ["play", { run: play, options: ["last", "take", "plain"] }],
   ["send", { run: send, options: ["take"] }],
   ["disconnect", { run: disconnect, options: [] }],
   ["version", { run: version, options: [] }],
@@ -108,6 +111,11 @@ async function main(): Promise<number> {
     locations: { ...found, history: options.history ?? found.history },
     output,
     terminal: tjs.stdout.isTerminal,
+    canFillScreen: canFillScreen({
+      input: tjs.stdin.isTerminal,
+      output: tjs.stdout.isTerminal,
+      term: tjs.env["TERM"],
+    }),
     color: tjs.stdout.isTerminal && !tjs.env["NO_COLOR"],
   });
   await Promise.race([work, output.failed]);
@@ -120,6 +128,7 @@ try {
 } catch (error) {
   // The reader of a pipe, such as head, has seen enough.
   if (hasCode(error, "EPIPE")) tjs.exit(0);
+  if (error instanceof Interrupted) tjs.exit(error.exitCode);
   console.error(`ske: ${messageOf(error)}`);
   if (error instanceof UsageError) console.error(`Try "ske help".`);
   tjs.exit(error instanceof UsageError ? 64 : 1);

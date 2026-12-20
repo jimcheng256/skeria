@@ -42,6 +42,7 @@ Observers, mappers and script hosts are separate processes, so that each can be 
 | `src/service/` | The client protocol |
 | `src/kernel/` | Puts a running kernel together |
 | `src/cli/` | The `ske` commands. They are ordinary clients of the protocol |
+| `src/tui/` | The full-screen client, loaded only by the commands that show it. It reaches a kernel only through its socket |
 
 `src/telnet/`, `src/session/`, `src/transport/` and `src/service/` use no runtime-specific API.
 
@@ -118,7 +119,7 @@ These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks th
 
 - Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. A log is set aside when a kernel starts and finds it over 1 MB, so one long session can still exceed that. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
-- Output that arrives while a player types in `ske play` appears in the middle of the line.
+- Output that arrives while a player types in `ske play --plain` appears in the middle of the line.
 - A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.
 - 32 clients can connect. When they have, `ske status`, `stop` and `shutdown` cannot.
 - Text in an encoding other than UTF-8 or US-ASCII is damaged.

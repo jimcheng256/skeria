@@ -11,7 +11,7 @@ Two workplans are complete and archived:
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`, whose simple `ske play` remains.
 
-The current [workplan](workplan.md) builds a small TUI into `ske`. Increments 0 and 1 are done and wait for review: the packages, and the terminal, screen and list in `src/tui/`. No command uses them yet. Increment 2 makes `ske play` the TUI.
+The current [workplan](workplan.md) builds a small TUI into `ske`. Increments 0 and 1 are committed. Increment 2, in which `ske play` opens the TUI, is done and waits for review. Increment 3 is the start screen for plain `ske`.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
@@ -30,6 +30,7 @@ Draft, for the user to review. Nothing here is approved.
 Smaller items and ideas left over from the first workplan:
 
 - Window size and wrapping, including clients of different widths
+- Double, curly, dotted and dashed underlines in the TUI, which are drawn as single ones. Pi TUI does not understand their codes where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` is the workaround. Wrapping the plain text ourselves and then styling each row would fix it. The user may not want this fixed
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
 - Richer observers, mappers and script hosts, one at a time
