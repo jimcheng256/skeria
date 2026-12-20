@@ -191,7 +191,9 @@ async function recovery() {
   }
   process.kill(pid, "SIGKILL");
   await sleep(200);
-  const last = (await readdir(folder)).sort().at(-1) ?? "";
+  // The folder also has a lock file.
+  const events = (await readdir(folder)).filter((it) => it.endsWith(".jsonl"));
+  const last = events.sort().at(-1) ?? "";
   const file = await open(join(folder, last), "r+");
   await file.truncate((await file.stat()).size - 10);
   await file.close();
