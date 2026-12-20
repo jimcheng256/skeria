@@ -1,5 +1,29 @@
 # Workplan: a small built-in TUI for `ske`
 
+Complete, archived 2026-12-19 · [Overview](../../overview.md) · [Architecture](../../architecture.md) · [Decisions](../../decisions.md)
+
+## Commits
+
+| Increment | Commits |
+| --- | --- |
+| 0 and 1. Workplan and foundation | `18452d6` |
+| 2. `ske play` as the TUI | `0a7a294`, `c007cf6` |
+| 3 and 4. Plain `ske`, and the documentation | `f261d76` |
+| Found on the way: the recovery step of `npm run measure` | `6ee13ed` |
+
+## What differed from the plan
+
+- **One screen serves both parts.** The start screen hands the open screen to the session, so the shell does not flash up in between.
+- **The start screen draws its own list** instead of using Pi TUI's `SelectList`, so that sessions and fields form one column to move through.
+- **Every underline is drawn as a single one** in the TUI, because Pi TUI loses styles with the other codes where it wraps a line.
+- **The terminal must not be asked to report key releases.** Pi TUI's `matchesKey()` takes one for another press. The spike had this fault, too.
+- **Ctrl-C during `ske start` now stops the kernel that it is launching.** Cancelling from the TUI needed that.
+- **`script` needs `cat` in front of it in the tests,** because Node's pipes are sockets, which it refuses.
+
+The final measurements met every target: 6.8 MB idle, 14.2 MB under load, and a 6.9 MB executable.
+
+The plan as it was approved follows.
+
 ## Context
 
 In `ske play`, output that arrives while you type lands in the middle of your line. The Pi TUI spike showed that a scroll area above a composer works on txiki.js, and recommended a separate program. You would rather have a small client built into `ske`. That still respects the reason for separation: the UI is bundled in the same executable but never runs in a kernel process, and the kernel is already detached (`setsid` in `src/kernel/serve.ts`), so closing the UI never ends a session.

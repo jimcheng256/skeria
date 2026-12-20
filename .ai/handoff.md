@@ -4,14 +4,17 @@ Updated 2026-12-19
 
 ## Where things stand
 
-Two workplans are complete and archived:
+Three workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
+- [A small built-in TUI](archive/built-in-tui/workplan.md): plain `ske` and `ske play` on the whole screen.
 
-A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The workplan below took over the parts that were needed.
+A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
-The current [workplan](workplan.md) builds a small TUI into `ske`. All of it is built, documented and committed. What remains is for the user to confirm that it is finished, and then to archive the workplan with its commit hashes. In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
+No new workplan exists, and no next increment has been agreed.
+
+In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
@@ -23,7 +26,7 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **More for the TUI,** after the current workplan: searching, loading older history, reconnecting, and telling the game the size of the window.
+1. **More for the TUI:** searching, loading older history, reconnecting, and telling the game the size of the window.
 2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 3. **A configuration file.** Parked by the user for now. It would also hold the user's own policy for removing sessions and rotating logs. The GMCP packages, terminal type, window size and history limit can be changed only in code. Its place would be `$XDG_CONFIG_HOME/skeria`, and `src/kernel/serve.ts` is where it would supply a `ClientDescription`.
 
