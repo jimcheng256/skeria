@@ -42,9 +42,12 @@ function harness(count = 0, mode?: HistoryBackfillMode) {
     get count() {
       return count + entries.length;
     },
+    // Earlier sessions are left to test-history-sessions.ts.
+    earlierCount: 0,
     prepend(older: readonly Entry[]) {
       entries.unshift(...older);
     },
+    removeOldest: () => undefined,
   };
   const backfill = new HistoryBackfill({
     session: active,

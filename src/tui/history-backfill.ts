@@ -26,7 +26,10 @@ interface PendingPage {
 
 interface BackfillOptions {
   readonly session: string;
-  readonly list: Pick<VirtualList, "count" | "prepend">;
+  readonly list: Pick<
+    VirtualList,
+    "count" | "earlierCount" | "prepend" | "removeOldest"
+  >;
   readonly request: (page: PendingPage) => Promise<void>;
   readonly render: (item: HistoryItem) => Entry | undefined;
   readonly draw: () => void;
@@ -245,7 +248,14 @@ export class HistoryBackfill {
     }
     const excess = Math.max(0, entries.length - space);
     const droppedThrough = entries[excess - 1]?.through;
-    this.#options.list.prepend(entries.slice(excess));
+    const kept = entries.slice(excess);
+    const { list } = this.#options;
+    // Earlier sessions make room, oldest first, for what the free space lacks.
+    const needed =
+      kept.length - Math.max(0, maximumScrollbackEvents - list.count);
+    for (let at = 0; at < needed && list.earlierCount > 0; at++)
+      list.removeOldest();
+    list.prepend(kept);
     this.#before =
       droppedThrough === undefined ? message.nextBefore : droppedThrough + 1;
     this.#say(
@@ -253,14 +263,20 @@ export class HistoryBackfill {
         ? "start of history"
         : this.#space === 0
           ? "scrollback is full"
-          : "",
+          : needed > 0
+            ? "earlier sessions trimmed"
+            : "",
     );
     this.#afterPage();
     return true;
   }
 
+  /** Free space, and what earlier sessions hold, which a page may take. */
   get #space(): number {
-    return Math.max(0, maximumScrollbackEvents - this.#options.list.count);
+    const { list } = this.#options;
+    return (
+      Math.max(0, maximumScrollbackEvents - list.count) + list.earlierCount
+    );
   }
 
   #say(notice: string): void {
