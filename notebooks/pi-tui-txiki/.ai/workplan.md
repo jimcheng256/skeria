@@ -1,6 +1,6 @@
 # Spike: Pi TUI on txiki.js
 
-2026-12-19. [Stage 1](stage-1-loading.md) is done. [Stage 2](stage-2-segmenter.md) is done. Stage 3 is under way.
+2026-12-19. [Stage 1](stage-1-loading.md) is done. [Stage 2](stage-2-segmenter.md) is done. [Stage 3](stage-3-lists.md) is done. Stage 4 is under way.
 
 ## Questions
 

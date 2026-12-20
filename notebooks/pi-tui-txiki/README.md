@@ -8,4 +8,6 @@ It has its own packages and never goes into `ske`. `ske play` stays as it is. Se
 npm ci --ignore-scripts      # in this folder
 sh scripts/compare.sh        # the same session in Node and txiki.js
 sh scripts/segmenter.sh      # our text segmenter and Node's, about a minute
+sh scripts/lists.sh check    # three lists against a simple layout
+sh scripts/lists.sh speed    # how long they take, about a minute
 ```
