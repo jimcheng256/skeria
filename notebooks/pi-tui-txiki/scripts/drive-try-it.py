@@ -136,6 +136,22 @@ def use_label():
         run.close()
 
 
+def use_scrollbar():
+    """Like the label, it must not depend on the text before it."""
+    run = Run(400, 0)
+    try:
+        for columns in (100, 61):
+            run.size(columns, 30)
+            run.wait(lambda: any(len(text) == columns for text in run.screen.values()), "the new size")
+            run.type("\x1b[5~")
+            run.wait(lambda: any("┃" in text for text in run.styled.values()), "a scrollbar")
+            for text in run.styled.values():
+                assert text.count("┃") == len(re.findall(rf"\x1b\[{columns}G\x1b\[37m┃", text)), repr(text)
+        return "the scrollbar goes to the last column"
+    finally:
+        run.close()
+
+
 def leave(how, act, code, message=None):
     def test():
         run = Run(300, 100)
@@ -156,7 +172,7 @@ def leave(how, act, code, message=None):
 send = lambda number: lambda run: os.kill(run.pid, number)
 asked = "a failure that was asked for"
 tests = {
-    "use": [use_typing, use_scrolling, use_pasting, use_copying, use_highlighting, use_label],
+    "use": [use_typing, use_scrolling, use_pasting, use_copying, use_highlighting, use_label, use_scrollbar],
     "leave": [
         leave("/quit", lambda run: run.type("/quit\r"), 0, "keys"),
         leave("ctrl+c", lambda run: run.type("\x1b[99;5u"), 0, "keys"),

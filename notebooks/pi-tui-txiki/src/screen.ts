@@ -103,6 +103,9 @@ export async function openScreen(
     follow: "end",
     primary: true,
     scrollbar: "auto",
+    // The row before it may be drawn with another width, as for the label.
+    scrollbarThumbStyle: (text) =>
+      `\u001b[${terminal.columns}G\u001b[37m${text}\u001b[39m`,
   });
   const draw = () => {
     tui.requestRender();
