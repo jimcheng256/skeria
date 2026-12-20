@@ -114,6 +114,10 @@ export function openScreen(): Screen {
     render: (width) => [truncateToWidth(dim(screen.status()), width)],
     invalidate: () => undefined,
   };
+  const outputSpacer: Component = {
+    render: () => [],
+    invalidate: () => undefined,
+  };
   let hasStarted = false;
   const show = (layout: VStack, focus: Component) => {
     if (isClosing) return;
@@ -127,7 +131,8 @@ export function openScreen(): Screen {
   const compose = (component: Component) => {
     show(
       new VStack([
-        { component: scroll, basis: 0, grow: 1 },
+        { component: outputSpacer, basis: 0, grow: 1 },
+        { component: scroll, basis: "auto", shrink: 1 },
         { component: line, shrink: 0 },
         { component, shrink: 0 },
       ]),

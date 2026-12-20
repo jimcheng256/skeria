@@ -69,6 +69,10 @@ Not to be addressed now.
 - Policies set by the user for removing sessions and rotating logs. These need the configuration file.
 - How the history limit is configured.
 
+## TUI output alignment
+
+When the wrapped transcript fits, its last row sits immediately above the status line. A layout spacer absorbs the unused height above the scroll view. The spacer has no transcript rows, so history and search continue to use the transcript's own row indices.
+
 ## Toolchain observations, 2026-12-19
 
 - Lodo declares `typescript` ^6.0.3 and `@txikijs/types` ^26.4.0 as dev dependencies, and bundles with `tjs bundle src/main.ts dist/bundle.js`. No global `tsc` is needed.

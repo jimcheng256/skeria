@@ -57,6 +57,36 @@ test("a style goes on where a long line wraps", async (t) => {
   );
 });
 
+test("short output sits above the status line and scrolls when it overflows", async (t) => {
+  const { game, play } = await setUp(t);
+  const screen = await play();
+  game.write("First transcript row.\r\nDraft prompt");
+  await screen.until("Draft prompt");
+  const statusRow = screen.row("in control");
+  assert.ok(statusRow);
+  assert.equal(screen.row("Draft prompt"), statusRow - 1);
+  assert.equal(screen.row("First transcript row."), statusRow - 2);
+  assert.equal(screen.rows.get(1), "");
+
+  game.write("\r\n" + "More transcript.\r\n".repeat(10) + "Newest row.\r\n");
+  await screen.until("Newest row.");
+  assert.equal(screen.row("Newest row."), statusRow - 1);
+
+  screen.resize(8, 80);
+  await screen.until(
+    () => Math.max(...screen.rows.keys()) === 8,
+    "shorter screen",
+  );
+  assert.equal(screen.has("First transcript row."), false);
+  assert.equal(screen.row("More transcript."), 1);
+  assert.equal(screen.row("Newest row."), (screen.row("in control") ?? 0) - 1);
+
+  screen.resize(24, 80);
+  await screen.until("First transcript row.");
+  assert.equal(screen.rows.get(1), "");
+  assert.equal(screen.row("Newest row."), (screen.row("in control") ?? 0) - 1);
+});
+
 test("NO_COLOR leaves only the text", async (t) => {
   const { game, open } = await setUp(t);
   game.write("\x1b[32mGreen\x1b[0m\r\n");
