@@ -29,6 +29,7 @@ It runs on macOS on this machine only, built with txiki.js 26.11.0.
 ## What we learned
 
 - **Separate programs work well.** The kernel needs no knowledge of its clients. A suspended one costs nothing but its place in the history.
+- **The client protocol is enough for a full client.** The built-in TUI uses nothing else to reach a kernel, and needed no additions to it.
 - **History is the center of the design.** Live output, catching up and replay are the same thing read from different positions. This removed the queues and overflow rules first planned for each client.
 - **A session is simpler when it ends with its connection.** Reconnecting within one was built, tried and removed.
 - **Games differ from the standards and from recordings of themselves.** One live game sent data before it had agreed to an option, and held back its login prompt for about 8 seconds when Skeria did not name the GMCP packages it wants. Neither showed in a recording of the same game made by another client.

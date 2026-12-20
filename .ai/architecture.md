@@ -105,9 +105,17 @@ These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks th
 - `DecompressionStream` dropped the bytes after the end of a compressed stream in a quick check. This matters if MCCP2 is ever added.
 - The only built-in compression is DEFLATE, as `gzip`, `deflate` and `deflate-raw`. Brotli, Zstandard and LZ4 are refused. Gzip made 511 KB of saved history 10.8 times smaller in 8 ms, but that history was mostly repetitive test pages, so expect less from real play. If history is ever compressed, compress only finished files, each as a single stream.
 
+## Rules learned from Pi TUI
+
+These apply to `@earendil-works/pi-tui` 1.10.0. Check them at every upgrade, too.
+
+- Never ask the terminal to report key releases. `matchesKey()` takes one for another press, and input listeners receive them unfiltered. `terminal.ts` therefore asks for the Kitty keyboard flags 1 and 4, but not 2.
+- Draw every underline as a single one. Pi TUI does not understand the codes for the other kinds where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` replaces them.
+- It expects Node. The build points its imports at the stand-ins in `src/tui/` (see `scripts/pi-tui-aliases.sh`), and `setup.ts` changes global timers. This is why a kernel must never load it.
+
 ## Targets
 
-`npm run measure` checks the built program against these. All are met. [Stage 0](archive/first-release/stage-0-baseline.md#targets-and-measurement) has the method and [stage 8](archive/first-release/stage-8-independent-clients.md#measurements) the results.
+`npm run measure` checks the built program against these. All are met. [Stage 0](archive/first-release/stage-0-baseline.md#targets-and-measurement) has the method and [stage 8](archive/first-release/stage-8-independent-clients.md#measurements) the results of the first release.
 
 | Measure | Target |
 | --- | --- |
@@ -117,11 +125,14 @@ These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks th
 | Start after a crash with 100 MB of history | 5 s |
 | Executable | 8 MB |
 
+With the built-in TUI, on 2026-12-19: a worst p99 latency of 2.6 ms, 6.8 MB idle, 14.2 MB under load, catch-up in at most 0.55 s, and a start after a crash in 53 ms. The executable is 6.9 MB, which leaves little room for more packages.
+
 ## Known limits
 
 - Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. A log is set aside when a kernel starts and finds it over 1 MB, so one long session can still exceed that. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
 - Output that arrives while a player types in `ske play --plain` appears in the middle of the line.
+- The TUI cannot load older history or reconnect, and does not tell the game the size of its window. Ctrl-Shift-F opens the search that comes with Pi TUI, which finds text only in the output that is loaded. It worked in one quick try, but has no test and is not in the user documentation.
 - A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.
 - 32 clients can connect. When they have, `ske status`, `stop` and `shutdown` cannot.
 - Text in an encoding other than UTF-8 or US-ASCII is damaged.
