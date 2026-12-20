@@ -4,9 +4,9 @@ Skeria is a session kernel for MUDs: a background process that owns the connecti
 
 Each session is its own small process. It handles Telnet, keeps a history, and serves the game's output to local downstream clients as JSON lines over a Unix socket. One client at a time can send upstream commands. Any number can watch, or catch up from any point in the history.
 
-Skeria knows nothing about any particular game. Making sense of the text is up to the clients.
+Skeria's program, `ske`, also provides a lightweight terminal client, so you can play without writing anything. It's an ordinary client that connects to the session kernel from a process of its own: close it, and the session goes on.
 
-**Status:** Very early. It runs on macOS only, and has had little use with real games.
+**Status:** Very early. It currently runs on macOS only, and has had little use with real games.
 
 ## Try it
 
@@ -24,13 +24,17 @@ In another terminal:
 dist/ske                                  # choose a name, host 127.0.0.1 and port 4000
 ```
 
-Ctrl-C leaves, and the session goes on in the background. The same with commands:
+Running `ske` without arguments in a terminal lists the running sessions and lets you start a new one. Once you're connected, the game's output appears above the line you type on. Ctrl-Shift-F searches the output, and Ctrl-C leaves while the session goes on in the background. See [all the keys](docs/usage.md#on-the-whole-screen).
+
+Or use commands instead:
 
 ```sh
 dist/ske start demo 127.0.0.1 4000        # connect, in the background
 dist/ske play demo                        # Ctrl-C leaves; the session goes on
 dist/ske stop demo
 ```
+
+To run it as plain `ske` from anywhere, install it as `~/.local/bin/ske` with `npm run install:bin`.
 
 To see several clients share one session, open three windows or multiplexer panes:
 
@@ -51,13 +55,13 @@ The same example in the [Rex](https://www.superlogical.com/rex) multiplexer:
 
 ![Three panes sharing one session: ske play on the left, with the room observer's map above the raw event feed on the right](docs/images/screenshot.jpg)
 
-## Write a client
+## Write a Skeria client
 
-A client can be in any language that can open a Unix socket and read JSON. Start with the [client protocol](docs/client-protocol.md) and the [room observer](examples/room-observer.ts), a complete example that draws a map.
+A client can be in any language that can open a Unix socket and read and write JSON. Start with the [client protocol](docs/client-protocol.md) documentation and the [room observer](examples/room-observer.ts), a complete example that draws a map.
 
-Unlike a traditional MUD client, a Skeria play session will often involve several client processes at once, each with its own purpose, such as mapping or scripting.
+Unlike a traditional MUD client, a Skeria play session may involve several client processes at once, each communicating with the session kernel and responsible for a different part of the game, such as the interface, scripting or mapping.
 
-**Note:** Skeria does **not** work with normal MUD clients, because it serves its own client protocol rather than Telnet. `ske` includes a small terminal client of its own, `ske play`, which uses the same protocol as any other client. A Telnet interface for traditional clients may come later.
+**Note:** Skeria does **not** work with normal MUD clients, as it serves its own client protocol rather than Telnet. A Telnet server interface for traditional clients may come later.
 
 ## Develop
 
