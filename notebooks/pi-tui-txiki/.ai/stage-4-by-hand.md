@@ -44,7 +44,7 @@ Memory is 11 MB with 10,000 entries and 23 MB with 50,000.
 
 By the user, in Ghostty, in Rex (locally, and remotely from an iPhone) and in macOS's Terminal.app. It is fast and looks very good in Ghostty and Rex. Leaving by `/quit` and by `/fail timer` both work. The second prints a stack trace after leaving, as intended.
 
-To consider later, at the end of this spike or after it. None has been looked into, so the causes are not known:
+These were noticed. The [report](stage-5-report.md#faults-noticed-by-hand) has their causes, and the first two are fixed:
 
 1. **Selection color left behind.** After selecting and copying text of several lines in the composer, part of the divider line just above it occasionally keeps the selection's background color.
 2. **Terminal.app: the scroll position line is misplaced.** While scrolling, it is occasionally shown a few cells too far to the left. Low priority.

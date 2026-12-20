@@ -106,6 +106,17 @@ class Run:
         assert not wrong, ", ".join(wrong)
         return self.process.returncode, text[text.rfind("\x1b[?1049l"):]
 
+    def drag(self, start, end):
+        """Select with the mouse, from one (column, row) to another."""
+        self.type("\x1b[<0;%d;%dM" % start)
+        self.type("\x1b[<32;%d;%dM" % end)
+        self.type("\x1b[<0;%d;%dm" % end)
+
+    def highlighted(self, first):
+        """The rows from `first` on with highlighted text. A cursor is blank."""
+        return [row for row, text in sorted(self.styled.items()) if row >= first
+                and any(part.strip() for part in re.findall(r"\x1b\[7m([^\x1b]*)", text))]
+
     def close(self):
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)

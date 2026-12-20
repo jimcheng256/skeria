@@ -100,6 +100,42 @@ def use_copying():
         run.close()
 
 
+def use_highlighting():
+    """What was selected in the composer must not color what moves there."""
+    for what, key in [("a letter", "x"), ("sending", "\r"), ("deleting a line", "\x15\x7f"), ("a new line", "\x1b[13;2u")]:
+        run = Run(200, 0)
+        try:
+            run.type("\x1b[200~first line\nsecond line\nthird line\x1b[201~")
+            run.wait(lambda: run.find("third line"), "three lines")
+            top = next(row for row, text in run.screen.items() if text.startswith("first line"))
+            divider = top - 1
+            # The second ends on the divider.
+            for end in (top, divider):
+                run.drag((8, top + 2), (3, end))
+                run.wait(lambda: run.highlighted(divider) == list(range(end, top + 3)), f"a selection from row {end}")
+            run.type(key)
+            run.wait(lambda: run.highlighted(divider) == [], f"an end of the selection after {what}", 2)
+        finally:
+            run.close()
+    return "a selection in the composer ends when its text changes"
+
+
+def use_label():
+    """It must not depend on how wide the terminal draws the text before it."""
+    run = Run(400, 0)
+    try:
+        run.type("\x1b[5~")
+        for columns in (100, 81, 60):
+            run.size(columns, 30)
+            label = " newest below: ctrl+end "
+            column = (columns - len(label)) // 2 + 1
+            wanted = f"\x1b[{column}G\x1b[7m{label}"
+            run.wait(lambda: any(wanted in text for text in run.styled.values()), f"label at column {column} of {columns}", 3)
+        return "the label goes to its own column"
+    finally:
+        run.close()
+
+
 def leave(how, act, code, message=None):
     def test():
         run = Run(300, 100)
@@ -120,7 +156,7 @@ def leave(how, act, code, message=None):
 send = lambda number: lambda run: os.kill(run.pid, number)
 asked = "a failure that was asked for"
 tests = {
-    "use": [use_typing, use_scrolling, use_pasting, use_copying],
+    "use": [use_typing, use_scrolling, use_pasting, use_copying, use_highlighting, use_label],
     "leave": [
         leave("/quit", lambda run: run.type("/quit\r"), 0, "keys"),
         leave("ctrl+c", lambda run: run.type("\x1b[99;5u"), 0, "keys"),

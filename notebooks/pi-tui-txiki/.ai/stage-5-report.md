@@ -47,9 +47,28 @@ The list got a last entry that can be replaced, for the unfinished line. The ran
 
 ## Faults noticed by hand
 
-1. **Selection color on the divider: probably explained.** Pi TUI selects whole rows of the screen and does not stop at the edges of the composer. If the mouse ends one row too high, part of the divider is selected, and all of it stays highlighted until the next click. 400 random selections left no color behind after they ended. It would have to be changed in Pi TUI, or by replacing how the mouse is handled.
-2. **The label in Terminal.app: a likely cause, not confirmed there.** Pi TUI writes the label after the text of the row. If the terminal draws an emoji in that row narrower than Pi TUI expects, the label moves to the left. Drawing it at a fixed column would avoid that.
-3. **Terminal.app is slightly choppier**: not looked into.
+Researched 2026-12-19. The first two are fixed in `src/screen.ts`, and `drive-try-it.py use` tests both.
+
+1. **Selection color on the divider: fixed.** Pi TUI keeps a selection outside of the scroll area as rows of the screen, and it lasts until the next click. So when the composer changed height, such as after sending or deleting a line, the divider moved into the old highlight. Pi's issue [#10592](https://github.com/earendil-works/pi/issues/10592), open since October, asks to end a selection on typing. We call the public `tui.resetTextSelection()` when the text in the composer changes, and when the composer is replaced. The text is copied on release, so nothing is lost. A drag that ends on the divider still highlights it until then.
+2. **The label in Terminal.app: fixed.** Pi TUI writes the label after the text of the row, so it lands wrong if the terminal draws something before it with another width. Pi's issue [#11384](https://github.com/earendil-works/pi/issues/11384) describes the same for overlays, and was closed as not planned. The label now begins with a sequence that goes to its column. One thing is not explained: wider emoji should move the label to the right, but it was seen too far to the left.
+3. **Terminal.app is choppier: left as it is.** See below.
+
+### Terminal.app
+
+The user measured four terminals with a small script:
+
+| Terminal | Width of emoji | Shows an update at once |
+| --- | --- | --- |
+| Ghostty, Rex, Tecolot | 2, as Pi TUI expects | Yes |
+| Terminal.app | Some are wider | No |
+
+[Published measurements](https://ucs-detect.readthedocs.io/sw_results/apple_terminal.html) of Terminal.app 488.9 also find both faults.
+
+- **Updates**: one step of the wheel redraws nearly every row, about 6 KB on a screen of 120 by 40. Pi TUI asks the terminal to show that as one update (mode 2026). Terminal.app cannot, so it may show a screen that is half drawn. That is likely the main cause of the choppiness.
+- **Emoji**: the rest of a row with such an emoji is displaced, and its end can be cut off. Only fixed columns, as for the label, avoid that.
+- **Copying**: it does not support OSC 52. See [stage 4](stage-4-by-hand.md).
+
+It is usable, but not a terminal to design for. Nothing more is planned for it.
 
 ## Gaps in the client protocol's documentation
 

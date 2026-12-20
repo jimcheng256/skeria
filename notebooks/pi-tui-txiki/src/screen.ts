@@ -81,7 +81,13 @@ export async function openScreen(
 
   const tui = new TuiAltScreen(terminal, false, undefined, {
     mouse: true,
-    scrollToEndIndicator: () => "\u001b[7m newest below: ctrl+end \u001b[27m",
+    scrollToEndIndicator: () => {
+      const label = " newest below: ctrl+end ";
+      // A terminal may draw an emoji before it with another width than Pi TUI
+      // expects, as Terminal.app does. So go to the column that Pi TUI wants.
+      const column = Math.floor((terminal.columns - label.length) / 2) + 1;
+      return `\u001b[${column}G\u001b[7m${label}\u001b[27m`;
+    },
     copySelection: (text) => {
       // The terminal decides whether a program may set the clipboard.
       const bytes = new TextEncoder().encode(text);
@@ -112,11 +118,17 @@ export async function openScreen(
       noMatch: same,
     },
   });
+  // A selection outside of the list is kept as rows of the screen, so it must
+  // end before something else moves into them.
+  editor.onChange = () => {
+    tui.resetTextSelection();
+  };
   const line: Component = {
     render: (width) => [truncateToWidth(dim(status(screen)), width)],
     invalidate: () => undefined,
   };
   const compose = (component: Component) => {
+    tui.resetTextSelection();
     tui.setLayoutRoot(
       new VStack([
         { component: scroll, basis: 0, grow: 1 },
