@@ -23,6 +23,7 @@ A request needs an `id`, a string of up to 128 characters that comes back in the
 | `sessions`    |                                                   | `sessions`: every saved session     |
 | `subscribe`   | `after`, `last`, `session`, `kinds`, all optional | `subscribed`, then events           |
 | `unsubscribe` |                                                   | `unsubscribed`. No events follow it |
+| `history`     | `before`, optional `limit` and `kinds`            | `history`, one page of older events |
 
 - **`after`** is the number of the last event you have handled. Use 0 for everything. Without it, you get only what is new.
 - **`last`** begins that many events back instead, counting only the `kinds` you ask for. It works only for the running session.
@@ -30,6 +31,20 @@ A request needs an `id`, a string of up to 128 characters that comes back in the
 - **`kinds`** is a list of the event kinds you want, such as `["line"]`.
 
 A client can have one subscription at a time.
+
+### Loading older history
+
+`history` reads the running session. It works while a subscription is active and requires no command grant. Request a page strictly before a sequence number:
+
+```jsonl
+{"v":1,"id":"older","op":"history","before":4210,"limit":200,"kinds":["line"]}
+{"v":1,"id":"older","type":"history","session":"01a28d88-…","before":4210,"nextBefore":2210,"items":[]}
+```
+
+- `before` must be a safe integer from 1 through the newest sequence number plus one. `limit` defaults to 200 and accepts 1–500 items. `kinds` works as it does for `subscribe`.
+- The reply covers sequences from `nextBefore` (included) to `before` (excluded). It returns items in ascending order. Each item is an `event` object with an `event` field, or a `gap` with `from`, `to` and `reason`. These items have no protocol envelope of their own. Gaps ignore the kind filter and are clipped to the covered range.
+- The kernel looks back at most 2,000 sequence positions and targets a reply of at most 256 KiB, including the newline. It can send a single larger item so a large event is still readable. The page may contain fewer items than requested, including zero.
+- Pass `nextBefore` as `before` on the next request. A value of 1 means the start of history. Each connection may have one page request pending, including its reply. Other protocol messages can arrive while a page is pending, so match the reply by `id`.
 
 ### Sending commands
 
@@ -56,8 +71,9 @@ A client can have one subscription at a time.
 | `code`                                 | Cause                                                           |
 | -------------------------------------- | --------------------------------------------------------------- |
 | `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                          |
-| `unknown-session`, `bad-position`      | No such session, or `after` is past its newest event            |
+| `unknown-session`, `bad-position`      | No such session, or `after` or `before` is outside its range    |
 | `already-subscribed`, `not-subscribed` | See `subscribe`                                                 |
+| `history-busy`                         | A history request is already pending on this connection         |
 | `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended           |
 | `not-connected`                        | There is no connection to the game                              |
 | `backlog`                              | The game has stopped reading, and too many commands are waiting |

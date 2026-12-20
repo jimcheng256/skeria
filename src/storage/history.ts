@@ -100,15 +100,22 @@ export class History {
   }
 
   /**
-   * Read events after a cursor, up to the newest at the time of the call. It
+   * Read events after a cursor, through the given sequence (inclusive). It
    * reads from memory what it can and the rest from storage, at the reader's
    * own pace.
    */
-  replay(after: number): AsyncGenerator<HistoryItem> {
-    const { latest } = this.#journal;
-    if (!Number.isSafeInteger(after) || after < 0 || after > latest)
-      throw new RangeError(`no position ${after}; the latest is ${latest}`);
-    return this.#read(after + 1, latest);
+  replay(after: number, through = this.latest): AsyncGenerator<HistoryItem> {
+    if (!Number.isSafeInteger(after) || after < 0 || after > this.latest)
+      throw new RangeError(
+        `no position ${after}; the latest is ${this.latest}`,
+      );
+    if (
+      !Number.isSafeInteger(through) ||
+      through < after ||
+      through > this.latest
+    )
+      throw new RangeError(`no end position ${through} after ${after}`);
+    return this.#read(after + 1, through);
   }
 
   async *#read(from: number, through: number): AsyncGenerator<HistoryItem> {

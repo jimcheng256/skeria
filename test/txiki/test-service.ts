@@ -125,14 +125,15 @@ function brief(message: Message): string {
 
 class Harness {
   readonly files = new MemoryFiles();
-  readonly store = new JsonlStore(this.files, "/h");
+  readonly store: JsonlStore;
   readonly clock = new ManualClock();
   readonly upstream = scriptedDial();
   readonly session: LiveSession;
   readonly service: Service;
   #now = 0;
 
-  constructor(memoryBytes?: number) {
+  constructor(memoryBytes?: number, fileBytes?: number) {
+    this.store = new JsonlStore(this.files, "/h", fileBytes);
     this.session = new LiveSession({
       info: { id, name: "fixture", started },
       store: this.store,
@@ -389,6 +390,177 @@ test("events that nothing kept are an explicit gap", async () => {
   const found = await late.until("degraded");
   equal(found.slice(0, 2), ["subscribed", "replay 1 connection"]);
   equal(/^gap 2-\d+ not-recorded$/.test(found[2] ?? ""), true, found[2]);
+});
+
+async function historyPage(client: TestClient) {
+  const page = await client.next();
+  if (page.type !== "history")
+    throw new Error(`expected history, got ${brief(page)}`);
+  return page;
+}
+
+test("history pages are exclusive, filtered, and can reach the start", async () => {
+  const harness = await new Harness().connect();
+  await harness.deliver("a\nb\nc\n");
+  const client = await harness.client();
+  client.send({
+    id: "one",
+    op: "history",
+    before: 5,
+    limit: 2,
+    kinds: ["line"],
+  });
+  const first = await historyPage(client);
+  equal(
+    [first.id, first.session, first.before, first.nextBefore],
+    ["one", id, 5, 3],
+  );
+  equal(
+    first.items.map((it) => it.type === "event" && it.event.seq),
+    [3, 4],
+  );
+  client.send({
+    id: "two",
+    op: "history",
+    before: first.nextBefore,
+    kinds: ["line"],
+  });
+  const second = await historyPage(client);
+  equal(second.nextBefore, 1);
+  equal(
+    second.items.map((it) => it.type === "event" && it.event.seq),
+    [2],
+  );
+  client.send({ id: "start", op: "history", before: 1 });
+  const empty = await historyPage(client);
+  equal([empty.nextBefore, empty.items], [1, []]);
+  for (const [fields, code] of [
+    [{ before: 6 }, "bad-position"],
+    [{ before: -1 }, "bad-position"],
+    [{ before: 1.5 }, "bad-request"],
+    [{ before: 5, kinds: [] }, "bad-request"],
+    [{ before: 5, kinds: ["missing"] }, "bad-request"],
+    [{ before: 5, limit: 0 }, "bad-request"],
+    [{ before: 5, limit: 501 }, "bad-request"],
+  ] as const) {
+    client.send({ id: "invalid", op: "history", ...fields });
+    equal(brief(await client.next()), `error invalid ${code}`);
+  }
+});
+
+test("empty filtered pages advance by at most 2,000 positions", async () => {
+  const harness = await new Harness().connect();
+  await harness.deliver("\n".repeat(2_010));
+  const client = await harness.client();
+  client.send({
+    id: "empty",
+    op: "history",
+    before: 2_012,
+    kinds: ["connection"],
+  });
+  const page = await historyPage(client);
+  equal([page.nextBefore, page.items], [12, []]);
+});
+
+test("history pages clip lost ranges to the requested bounds", async () => {
+  const harness = await new Harness(20 * 300).connect();
+  harness.files.room = 0;
+  await harness.deliver("line\n".repeat(2_100));
+  const client = await harness.client();
+  client.send({
+    id: "gap",
+    op: "history",
+    before: 2_050,
+    kinds: ["connection"],
+  });
+  const page = await historyPage(client);
+  equal(
+    [page.nextBefore, page.items],
+    [50, [{ type: "gap", from: 50, to: 2_049, reason: "not-recorded" }]],
+  );
+});
+
+test("history keeps the newest items under its byte target or sends one large item", async () => {
+  const harness = await new Harness().connect();
+  const line = "é".repeat(50_000);
+  for (let index = 0; index < 4; index++) await harness.deliver(`${line}\n`);
+  const client = await harness.client();
+  client.send({ id: "bytes", op: "history", before: 6 });
+  const page = await historyPage(client);
+  equal(
+    page.items.map((it) => it.type === "event" && it.event.seq),
+    [4, 5],
+  );
+  equal(page.nextBefore, 4);
+  equal(encoder.encode(encodeMessage(page)).length <= 256 * 1024, true);
+  // Escaped control characters can make JSON much larger than the decoded line.
+  await harness.deliver(`${"\x01".repeat(50_000)}\n`);
+  client.send({ id: "large", op: "history", before: 7 });
+  const large = await historyPage(client);
+  equal(
+    large.items.map((it) => it.type === "event" && it.event.seq),
+    [6],
+  );
+  equal(large.nextBefore, 6);
+  equal(encoder.encode(encodeMessage(large)).length > 256 * 1024, true);
+});
+
+test("a pending disk page leaves live events and commands flowing", async () => {
+  const harness = await new Harness(6_000).connect();
+  for (let batch = 0; batch < 10; batch++)
+    await harness.deliver("old\n".repeat(10));
+  const { client, grant } = await controller(harness);
+  client.send({ id: "live", op: "subscribe" });
+  await client.until("recording");
+
+  const reading = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  harness.files.before = async (operation) => {
+    if (operation !== "read") return;
+    reading.resolve(undefined);
+    await release.promise;
+  };
+  client.send({ id: "page", op: "history", before: 102 });
+  try {
+    await within(reading.promise, "the history disk read");
+    client.send({ id: "duplicate", op: "history", before: 102 });
+    equal(brief(await client.next()), "error duplicate history-busy");
+    client.send({ id: "move", op: "send", grant, text: "north" });
+    const answers = await client.until("settled");
+    equal(answers.includes("accepted"), true);
+    await harness.deliver("new\n");
+    equal((await client.until("104 line")).at(-1), "104 line");
+  } finally {
+    release.resolve(undefined);
+  }
+  const page = await historyPage(client);
+  equal([page.nextBefore, page.items.length], [1, 101]);
+  equal(page.items.at(-1)?.type, "event");
+});
+
+test("history joins multiple disk segments and memory in order", async () => {
+  const harness = await new Harness(6_000, 256).connect();
+  for (let batch = 0; batch < 6; batch++)
+    await harness.deliver("line\n".repeat(20));
+  const client = await harness.client();
+  harness.files.before = (operation) => {
+    if (operation === "read") throw new Error("history file unavailable");
+  };
+  client.send({ id: "page", op: "history", before: 122, limit: 100 });
+  equal(brief(await client.next()), "error page storage-failed");
+
+  const segments = new Set<string>();
+  harness.files.before = (operation, path) => {
+    if (operation === "read") segments.add(path);
+  };
+  client.send({ id: "retry", op: "history", before: 122, limit: 100 });
+  const page = await historyPage(client);
+  equal(page.nextBefore, 22);
+  equal(
+    page.items.map((it) => it.type === "event" && it.event.seq),
+    Array.from({ length: 100 }, (_, index) => index + 22),
+  );
+  equal(segments.size > 1, true);
 });
 
 test("only the kinds asked for are sent", async () => {

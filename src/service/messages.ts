@@ -1,7 +1,7 @@
 import type { LossReason } from "../session/control.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
-import type { Gap, StoredSession } from "../storage/store.ts";
+import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
 import type { UpstreamState, WriteOutcome } from "../transport/upstream.ts";
 
@@ -43,6 +43,12 @@ export type Request = { readonly id: string } & (
       readonly kinds?: ReadonlySet<EventKind>;
     }
   | { readonly op: "unsubscribe" }
+  | {
+      readonly op: "history";
+      readonly before: number;
+      readonly limit: number;
+      readonly kinds?: ReadonlySet<EventKind>;
+    }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
@@ -67,6 +73,7 @@ export type ErrorCode =
   | "bad-position"
   | "already-subscribed"
   | "not-subscribed"
+  | "history-busy"
   | "too-many-clients"
   | "storage-failed"
   /** Another client has control. */
@@ -131,6 +138,14 @@ export type Message =
       readonly through: number | null;
     }
   | { readonly type: "unsubscribed"; readonly id: string }
+  | {
+      readonly type: "history";
+      readonly id: string;
+      readonly session: string;
+      readonly before: number;
+      readonly nextBefore: number;
+      readonly items: readonly HistoryItem[];
+    }
   | {
       readonly type: "acquired";
       readonly id: string;
@@ -277,6 +292,24 @@ export function parseRequest(bytes: Uint8Array): Request {
       return { op, id, generation: countIn(object, "generation", id) };
     case "subscribe":
       return parseSubscribe(object, id);
+    case "history": {
+      const { before } = object;
+      if (typeof before !== "number" || !Number.isSafeInteger(before))
+        throw new RequestError(
+          "bad-request",
+          '"before" must be a safe integer',
+          id,
+        );
+      const limit =
+        object["limit"] === undefined ? 200 : countIn(object, "limit", id);
+      if (limit < 1 || limit > 500)
+        throw new RequestError(
+          "bad-request",
+          '"limit" must be between 1 and 500',
+          id,
+        );
+      return { op, id, before, limit, ...parseKinds(object, id) };
+    }
     default:
       throw new RequestError("bad-request", `unknown "op"`, id);
   }
@@ -298,8 +331,20 @@ function countIn(
   return value as number;
 }
 
+function parseKinds(object: Record<string, unknown>, id: string) {
+  const { kinds } = object;
+  if (kinds === undefined) return {};
+  if (!(Array.isArray(kinds) && kinds.length > 0 && kinds.every(isKind)))
+    throw new RequestError(
+      "bad-request",
+      `"kinds" must list some of ${eventKinds.join(", ")}`,
+      id,
+    );
+  return { kinds: new Set(kinds) };
+}
+
 function parseSubscribe(object: Record<string, unknown>, id: string): Request {
-  const { session, kinds } = object;
+  const { session } = object;
   const after =
     object["after"] === undefined ? undefined : countIn(object, "after", id);
   const last =
@@ -308,11 +353,6 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     new RequestError("bad-request", message, id);
   if (session !== undefined && typeof session !== "string")
     throw refuse(`"session" must be a string`);
-  if (
-    kinds !== undefined &&
-    !(Array.isArray(kinds) && kinds.length > 0 && kinds.every(isKind))
-  )
-    throw refuse(`"kinds" must list some of ${eventKinds.join(", ")}`);
   if (after !== undefined && last !== undefined)
     throw refuse(`use "after" or "last", not both`);
   return {
@@ -321,6 +361,6 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     ...(session !== undefined && { session }),
     ...(after !== undefined && { after }),
     ...(last !== undefined && { last }),
-    ...(kinds !== undefined && { kinds: new Set(kinds) }),
+    ...parseKinds(object, id),
   };
 }

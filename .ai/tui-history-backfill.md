@@ -1,6 +1,6 @@
 # Workplan: load older history in the TUI
 
-Draft for review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
+Increment 1 at review · [Handoff](handoff.md) · [Client protocol](../docs/client-protocol.md)
 
 ## Goal
 
@@ -42,6 +42,9 @@ Support only the session served by that socket and omit a session selector. The 
 
 - Seed the cursor from the first received event sequence or gap start, including events that produce no visible row. If initial catch-up delivers neither, use `subscribed.through + 1` when `live` arrives. Enable loading after initial catch-up so the cursor is settled.
 - Send the same kind filter as the live subscription. Advance the cursor after a successful page, including an empty one. The next key press fetches the next page. During a load, ignore repeated presses. After an error, keep the cursor for retry.
+- Match the reply to the pending request ID. Ignore stale or unrelated replies and keep waiting for the active request. For a matching ID, require the active session, the requested `before` and a safe integer `nextBefore` in `[1, before)`. The TUI never requests a page at `before: 1`. Treat a mismatch as a failed load: show an error, clear the pending request, and leave the transcript and cursor available for retry.
+- Validate the page before rendering or inserting anything. Require an `items` array within the requested item limit. Each item must be an event with the active session and a valid sequence, or a gap with valid inclusive bounds and a known reason. Require their positions to be strictly ordered, nonoverlapping and inside `[nextBefore, before)`. Filtered positions can be absent. Reuse existing event parsing and rendering where possible. If an item is malformed or cannot be rendered, fail the whole page and keep the cursor for retry.
+- Route an `error` for the pending history ID to the load action, showing its message in the status line. Keep other replies and errors on their existing handlers. A socket closure clears the pending load and follows the normal session-end behavior. The first version waits for a matching reply or socket closure without adding a separate page timeout.
 - Add a prepend operation to the virtual list. Immediately before insertion, capture the current top entry and wrapped row, then restore that entry and row at their new position. If the user returned to following the end while the request was in flight, keep following. Keep the unfinished line at the end.
 - Use the existing status line for loading, failure and start-of-history feedback. Once the kernel has closed, keep the loaded transcript available and disable further loads.
 - Add a TUI-local `maximumScrollbackEvents` constant, initially 10,000. Count retained transcript entries derived from events or gap notices, one per entry regardless of wrapping. The unfinished tail and status line use separate slots. This cap is independent of the initial `--last` request and the wrapped-row cache.
@@ -76,6 +79,8 @@ Confirm each increment and its review boundary before implementation. Leave each
 
 - Service tests for exclusive bounds, filtered pages without matches, adjacent pages without overlap or omissions, gaps crossing a page boundary, memory and disk reads, invalid requests, and response limits. Verify that live output and a command response can arrive while a page is pending.
 - TUI tests for keeping the same wrapped row visible after a prepend, preserving a draft, preventing duplicate requests, and handling start of history, errors and incoming live output during a load.
+- In Increment 2, add explicit request-parsing unit tests for missing and string-valued `before`, a fractional `limit`, and acceptance of `limit: 500`. Add TUI reply-handling unit tests for stale or unrelated IDs, a mismatched session or `before`, and a stalled or invalid `nextBefore`. Verify that a valid reply can still complete the active request after a stale reply, and that an invalid reply for the active request leaves the transcript and cursor intact for retry.
+- Test a malformed `items` array, out-of-range or unordered items, overlapping gaps, and a later invalid item after a valid one. Confirm that none of an invalid page is inserted. Also test a correlated protocol error and socket closure during a pending load.
 - Automatic backfill tests for the default, reaching and leaving the top, empty pages, the 500 ms idle window, input and live output resetting it, manual retry after failure, and timer cleanup. Verify that history loading stays single-flight in all three modes.
 - Cover reaching capacity during an in-flight fetch, live eviction, the cursor after partial insertion, and the viewport when its anchor survives or is evicted.
 - At the Increment 2 review, reuse the local fixture server and pretend terminal in `test/tui.test.ts`. Its 20,000-line styled burst already exercises typing under load. Pair that workload with plain output like the fixture in `test/kernel.test.ts` and a longer styled case that wraps. Sample RSS of the TUI process using the method in `test/measure.ts`, before backfill, at the 10,000-entry cap and after further live output causes eviction. Report peak and settled RSS, confirm the retained count, and check that the composer and viewport stay responsive while pages are inserted. Use these results to review the starting cap before Increment 3.

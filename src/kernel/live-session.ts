@@ -122,8 +122,8 @@ export class LiveSession implements ServedSession {
     };
   }
 
-  replay(after: number): AsyncGenerator<HistoryItem> {
-    return this.#history.replay(after);
+  replay(after: number, through?: number): AsyncGenerator<HistoryItem> {
+    return this.#history.replay(after, through);
   }
 
   connect(host: string, port: number): void {

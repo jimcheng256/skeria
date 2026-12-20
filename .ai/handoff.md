@@ -12,7 +12,7 @@ Three workplans are complete and archived:
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
-A [draft workplan for loading older TUI history](tui-history-backfill.md) is open for review. No implementation increment has been agreed.
+The [workplan for loading older TUI history](tui-history-backfill.md) is active. Increment 1 adds the history request and is at the protocol review boundary. Increment 2 adds manual loading and the scrollback cap to the TUI.
 
 In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 

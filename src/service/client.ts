@@ -28,7 +28,7 @@ export interface ServedSession {
   readonly recording: RecordingHealth;
   /** Settles at the next change to any of these. */
   readonly changed: Promise<undefined>;
-  replay(after: number): AsyncGenerator<HistoryItem>;
+  replay(after: number, through?: number): AsyncGenerator<HistoryItem>;
 
   readonly connection: UpstreamState;
   readonly generation: number;
@@ -54,6 +54,9 @@ export interface ClientOptions {
 const batchLength = 64 * 1024;
 /** How many events are looked at before letting other work run. */
 const batchEvents = 500;
+const historyPositions = 2_000;
+const historyReplyBytes = 256 * 1024;
+const historyYieldItems = 32;
 
 const refusals = {
   "not-connected": "not connected to the game",
@@ -62,6 +65,8 @@ const refusals = {
 };
 
 type Subscribe = Extract<Request, { op: "subscribe" }>;
+type HistoryRequest = Extract<Request, { op: "history" }>;
+type HistoryPage = Extract<Message, { type: "history" }>;
 
 interface Subscription {
   cancelled: boolean;
@@ -83,6 +88,7 @@ export class Client {
   readonly #encoder = new TextEncoder();
   #written: Promise<void> = Promise.resolve();
   #subscription: Subscription | undefined;
+  #readingHistory = false;
   #stopping = false;
   readonly #holder: Holder = {
     lost: (grant, reason) => {
@@ -118,6 +124,7 @@ export class Client {
         });
       else if (!this.#stopping) throw error;
     } finally {
+      this.#stopping = true;
       this.#options.close();
       this.#options.session.control.release(this.#holder);
       await this.#unsubscribe().catch(() => undefined);
@@ -189,6 +196,9 @@ export class Client {
       case "subscribe":
         await this.#subscribe(request);
         break;
+      case "history":
+        this.#startHistory(request);
+        break;
       case "unsubscribe":
         if (!(await this.#unsubscribe()))
           throw new RequestError("not-subscribed", "nothing to end", id);
@@ -230,6 +240,93 @@ export class Client {
         await this.#send({ type: "disconnecting", id });
         break;
     }
+  }
+
+  #startHistory(request: HistoryRequest): void {
+    const { before, id } = request;
+    const latest = this.#options.session.latest;
+    if (before < 1 || before - 1 > latest)
+      throw new RequestError(
+        "bad-position",
+        `"before" must be between 1 and ${latest + 1}`,
+        id,
+      );
+    if (this.#readingHistory)
+      throw new RequestError(
+        "history-busy",
+        "another history request is pending",
+        id,
+      );
+
+    this.#readingHistory = true;
+    void this.#sendHistory(request)
+      .catch(() => undefined) // A failed write means the client left.
+      .finally(() => {
+        this.#readingHistory = false;
+      });
+  }
+
+  async #sendHistory(request: HistoryRequest): Promise<void> {
+    let page: HistoryPage | undefined;
+    try {
+      page = await this.#historyPage(request);
+    } catch (error) {
+      if (!this.#stopping) {
+        const { code, message } = storageError(error);
+        await this.#send({ type: "error", id: request.id, code, message });
+      }
+      return;
+    }
+    if (page !== undefined && !this.#stopping) await this.#send(page);
+  }
+
+  async #historyPage({
+    id,
+    before,
+    limit,
+    kinds,
+  }: HistoryRequest): Promise<HistoryPage | undefined> {
+    const { session } = this.#options;
+    let nextBefore = Math.max(1, before - historyPositions);
+    const envelope = {
+      type: "history",
+      id,
+      session: session.info.id,
+      before,
+    } as const;
+    // Reserve enough space for any cursor, and include JSONL framing.
+    let bytes = this.#encoder.encode(
+      encodeMessage({ ...envelope, nextBefore: before, items: [] }),
+    ).length;
+    const retained: { item: HistoryItem; bytes: number }[] = [];
+    let seen = 0;
+    for await (const item of session.replay(nextBefore - 1, before - 1)) {
+      if (this.#stopping) return undefined;
+      if (
+        item.type === "gap" ||
+        kinds === undefined ||
+        kinds.has(item.event.kind)
+      ) {
+        // Include a separator. The first item doesn't need one.
+        const itemBytes = this.#encoder.encode(JSON.stringify(item)).length + 1;
+        retained.push({ item, bytes: itemBytes });
+        bytes += itemBytes;
+        while (
+          retained.length > 1 &&
+          (retained.length > limit || bytes - 1 > historyReplyBytes)
+        ) {
+          const dropped = retained.shift();
+          if (dropped === undefined) break;
+          bytes -= dropped.bytes;
+          nextBefore =
+            (dropped.item.type === "gap"
+              ? dropped.item.to
+              : dropped.item.event.seq) + 1;
+        }
+      }
+      if (++seen % historyYieldItems === 0) await nextTurn();
+    }
+    return { ...envelope, nextBefore, items: retained.map(({ item }) => item) };
   }
 
   async #acquire(id: string, takeover: boolean): Promise<void> {
