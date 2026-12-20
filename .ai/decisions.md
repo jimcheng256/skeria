@@ -73,6 +73,7 @@ From the [workplan](tui-reconnect.md#decisions-in-this-plan).
 5. **A full-width divider drawn by the TUI separates sessions** in one transcript. Older pages are loaded only for the current session, and go between its divider and its first line.
 6. **Rejoining never repeats or skips output.** It resumes after the last event shown, up to the scrollback cap, and says how many events it left out beyond that.
 7. **Rejoining settles commands in flight** by their request IDs in the missed events, and returns those that the kernel never accepted to the composer.
+8. **The current session comes first in the TUI's scrollback.** When the cap is reached, a page of the current session, loaded by hand or automatically, may evict earlier sessions' output, oldest first. Loading stops only at the start of the current session or when it alone fills the cap.
 
 ## Future concerns
 
