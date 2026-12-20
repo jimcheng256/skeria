@@ -17,6 +17,7 @@ The player pauses the observer at a breakpoint. Telnet negotiation, recording an
 The first release and the optional Telnet protocols are built, and the [workplan](archive/first-release/workplan.md) for them is complete.
 
 - **The program:** start, play, watch, send, stop and replay from the command line. See [usage](../docs/usage.md).
+- **A small terminal client:** plain `ske` and `ske play`. It is in the same program, but always in a process of its own.
 - **The client protocol:** JSON over a local Unix socket, for separate programs. See [client protocol](../docs/client-protocol.md).
 - **Telnet:** ECHO, SUPPRESS-GO-AHEAD, EOR, terminal type with MTTS, window size, CHARSET and GMCP.
 - **Examples:** a practice game, and a room observer that shares no code with the kernel.

@@ -26,6 +26,8 @@ Run it again to update. If any `ske` is running, it lists the processes and inst
 
 ## A first session
 
+Run `ske` by itself to choose a running session or connect to a game. Or use the commands:
+
 ```sh
 ske start demo localhost 4000   # connect, in the background
 ske play demo                   # watch and type commands; Ctrl-C to leave
@@ -79,7 +81,8 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 | Command                | What it does                                                                                                                                                                      |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start NAME HOST PORT` | Connects, then leaves the session running in the background. Fails if there is no answer within 10 seconds                                                                        |
+| (none)                 | Shows the running sessions and a form for a new one. See [playing](#playing). Without a terminal, it prints a summary of the commands                                             |
+| `start NAME HOST PORT` | Connects, then leaves the session running in the background. Fails if there is no answer within 10 seconds. Ctrl-C before that cancels it                                         |
 | `serve NAME HOST PORT` | Does the same in the foreground, for use under a supervisor. Prints one line of JSON when it is connected. Stops when the connection ends, on Ctrl-C, or when its terminal closes |
 | `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                              |
 | `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                   |
@@ -116,6 +119,14 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 `AGE` is in hours, days or weeks, such as `12h`, `90d` or `8w`. `SIZE` needs a unit, too, such as `500M` or `1.5G`. With both options, `prune` first chooses by age, and then by size if the rest do not fit.
 
 ## Playing
+
+### Starting from ske
+
+`ske` without a command lists the running sessions, with a form for a new one below. Select with Up and Down or Tab. Enter opens a session, goes to the next field, or connects from the last one. If that fails, the form says why and keeps what you typed. Ctrl-C cancels while it is connecting, and otherwise leaves.
+
+A session that you start here runs in the background, just as with `ske start`. It does not depend on the window that you started it from: leave or close that, and come back with `ske` or `ske play NAME`.
+
+### On the whole screen
 
 `ske play` shows the game's output above a line about the session and the place where you type. Output that arrives never disturbs what you are typing.
 

@@ -19,7 +19,15 @@ import type {
   StoredSession,
 } from "../storage/store.ts";
 import { parsePort, UsageError, type Options } from "./arguments.ts";
-import { KernelClient, KernelError } from "./kernel-client.ts";
+import {
+  connect,
+  describeKernel,
+  inspectAll,
+  isInUse,
+  statusOf,
+} from "./kernels.ts";
+import { KernelError, type KernelClient } from "./kernel-client.ts";
+import { checkNewSession, startNewSession } from "./new-session.ts";
 import { play as playSession } from "./play.ts";
 import { chooseSessions } from "./prune.ts";
 import { describeUnsaved, readableKinds, Renderer } from "./render.ts";
@@ -27,7 +35,6 @@ import { matchingIds, shortId } from "./session-ids.ts";
 import { describeSize } from "./size.ts";
 
 const stopMilliseconds = 10_000;
-const answerMilliseconds = 2_000;
 const defaultLast = 20;
 /** With a whole screen, there is room to scroll back. */
 const defaultScreenLast = 1_000;
@@ -57,36 +64,69 @@ function take(context: Context, usage: string): string[] {
 const printJson = (context: Context, value: unknown) =>
   context.output.write(`${JSON.stringify(value)}\n`);
 
-async function connect(name: string, locations: Locations) {
-  const client = await KernelClient.connect(
-    endpointFor(name, locations).socket,
-  );
-  if (client === undefined) throw new Error(`"${name}" is not running`);
-  return client;
-}
-
-async function statusOf(client: KernelClient): Promise<Status> {
-  await client.request("status");
-  return (await client.expect("status")).status;
-}
-
 export async function start(context: Context): Promise<void> {
-  const [name = "", host = "", port = ""] = take(context, "NAME HOST PORT");
-  parsePort(port);
-  endpointFor(name, context.locations);
-  const ready = await launch([
-    "serve",
-    name,
-    host,
-    port,
-    "--detached",
-    `--history=${context.locations.history}`,
-  ]);
-  if (context.options.json) await printJson(context, ready);
-  else
-    await context.output.write(
-      `started "${name}", session ${String(ready["session"])}\n`,
+  const { options, locations, output } = context;
+  try {
+    const [name = "", host = "", port = ""] = take(context, "NAME HOST PORT");
+    parsePort(port);
+    endpointFor(name, locations);
+    const stopping = new AbortController();
+    // Whoever gives up now should not find the session running later.
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+      tjs.addSignalListener(signal, () => {
+        stopping.abort();
+      });
+    const ready = await launch(
+      [
+        "serve",
+        name,
+        host,
+        port,
+        "--detached",
+        `--history=${locations.history}`,
+      ],
+      { signal: stopping.signal },
     );
+    if (options.detached) await reportStartup({ ready });
+    else if (options.json) await printJson(context, ready);
+    else
+      await output.write(
+        `started "${name}", session ${String(ready["session"])}\n`,
+      );
+  } catch (error) {
+    if (options.detached) await reportStartup({ failed: messageOf(error) });
+    throw error;
+  }
+}
+
+/** Choose a running session or start one, and play it. */
+export async function home({ locations, color }: Context): Promise<void> {
+  const { openScreen } = await import("../tui/screen.ts");
+  const { chooseSession } = await import("../tui/start-screen.ts");
+  const { showSession } = await import("../tui/session-screen.ts");
+  const screen = openScreen();
+  const client = await chooseSession({
+    screen,
+    sessions: async () => {
+      const kernels = await inspectAll(locations);
+      for (const { client } of kernels) client.close();
+      return kernels.filter(isInUse).map((kernel) => ({
+        name: kernel.name,
+        description: describeKernel(kernel),
+      }));
+    },
+    check: (session) => checkNewSession(session, locations),
+    start: (session, signal) => startNewSession(session, locations, signal),
+    connect: (name) => connect(name, locations),
+  });
+  if (client === undefined) return;
+  await showSession({
+    screen,
+    client,
+    color,
+    takeover: false,
+    last: defaultScreenLast,
+  });
 }
 
 export async function serve(context: Context): Promise<void> {
@@ -158,7 +198,7 @@ export async function shutdown(context: Context): Promise<void> {
       throw new Error(
         [
           "not shutting down, because these sessions are running:",
-          ...inUse.map(describeKernel),
+          ...inUse.map((kernel) => `  ${describeKernel(kernel)}`),
           "Use --force to disconnect and stop them all.",
         ].join("\n"),
       );
@@ -179,56 +219,6 @@ export async function shutdown(context: Context): Promise<void> {
   } finally {
     for (const { client } of kernels) client.close();
   }
-}
-
-interface RunningKernel {
-  readonly name: string;
-  readonly client: KernelClient;
-  /** Absent if it did not answer. `problem` then says why. */
-  readonly status?: Status;
-  readonly problem?: string;
-}
-
-/** Every running kernel, by name. The caller closes the clients. */
-async function inspectAll(locations: Locations): Promise<RunningKernel[]> {
-  const names = (await kernelNames(locations)).sort();
-  const found = await Promise.all(
-    names.map((name) => inspect(name, locations)),
-  );
-  return found.filter((kernel) => kernel !== undefined);
-}
-
-/** False once the connection has ended, when the kernel is about to stop. */
-const isInUse = ({ status }: RunningKernel) =>
-  status === undefined || !["idle", "closed"].includes(status.connection.name);
-
-/** Returns undefined if no kernel with this name is running. */
-async function inspect(
-  name: string,
-  locations: Locations,
-): Promise<RunningKernel | undefined> {
-  const client = await KernelClient.connect(
-    endpointFor(name, locations).socket,
-  );
-  if (client === undefined) return undefined;
-  try {
-    const status = await withDeadline(
-      statusOf(client),
-      answerMilliseconds,
-      "its answer",
-    );
-    return { name, client, status };
-  } catch (error) {
-    return { name, client, problem: `no status: ${messageOf(error)}` };
-  }
-}
-
-function describeKernel({ name, status, problem }: RunningKernel): string {
-  if (status === undefined) return `  ${name}  ${problem ?? ""}`;
-  const { host, port, connection, clients } = status;
-  // This command is a client, too.
-  const others = clients - 1;
-  return `  ${name}  ${host}:${port}  ${connection.name}, ${others} ${others === 1 ? "client" : "clients"}`;
 }
 
 function describeStatus(status: Status): string {
@@ -264,14 +254,6 @@ export async function status(context: Context): Promise<void> {
   client.close();
   if (context.options.json) await printJson(context, found);
   else await context.output.write(describeStatus(found));
-}
-
-/** The names of kernels that may be running. A crash leaves its name behind. */
-async function kernelNames({ runtime }: Locations): Promise<string[]> {
-  const files = await systemFiles.list(runtime);
-  return files.flatMap((file) =>
-    file.endsWith(".sock") ? [file.slice(0, -".sock".length)] : [],
-  );
 }
 
 /** The IDs of sessions with a connection. A process alone does not count. */
@@ -534,8 +516,10 @@ export async function play(context: Context): Promise<void> {
   const takeover = options.take ?? false;
   if (context.canFillScreen && !options.plain) {
     const client = await connect(name, context.locations);
+    const { openScreen } = await import("../tui/screen.ts");
     const { showSession } = await import("../tui/session-screen.ts");
     await showSession({
+      screen: openScreen(),
       client,
       color,
       takeover,

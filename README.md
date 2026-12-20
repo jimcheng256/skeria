@@ -21,6 +21,12 @@ node examples/practice-game.ts            # a small local game; leave it running
 In another terminal:
 
 ```sh
+dist/ske                                  # choose a name, host 127.0.0.1 and port 4000
+```
+
+Ctrl-C leaves, and the session goes on in the background. The same with commands:
+
+```sh
 dist/ske start demo 127.0.0.1 4000        # connect, in the background
 dist/ske play demo                        # Ctrl-C leaves; the session goes on
 dist/ske stop demo
@@ -51,7 +57,7 @@ A client can be in any language that can open a Unix socket and read JSON. Start
 
 Unlike a traditional MUD client, a Skeria play session will often involve several client processes at once, each with its own purpose, such as mapping or scripting.
 
-**Note:** Skeria does **not** work with normal MUD clients, because it serves its own client protocol rather than Telnet. For now, `ske play` is a very basic terminal client that you can use with a live game. A Telnet interface for traditional clients may come later.
+**Note:** Skeria does **not** work with normal MUD clients, because it serves its own client protocol rather than Telnet. `ske` includes a small terminal client of its own, `ske play`, which uses the same protocol as any other client. A Telnet interface for traditional clients may come later.
 
 ## Develop
 

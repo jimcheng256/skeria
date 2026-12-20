@@ -1,5 +1,5 @@
 /* Plays a running session: its output, a line about it, and a composer. */
-import { openScreen, type Screen } from "./screen.ts";
+import type { Screen } from "./screen.ts";
 import { matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
 import { CommandQueue, type Command } from "../cli/command-queue.ts";
 import { hidesInput } from "../cli/hidden-input.ts";
@@ -11,6 +11,7 @@ import { Secret } from "./secret.ts";
 import { dim } from "./styles.ts";
 
 export interface SessionScreenOptions {
+  readonly screen: Screen;
   readonly client: KernelClient;
   readonly color: boolean;
   /** Take control from another client. */
@@ -19,11 +20,11 @@ export interface SessionScreenOptions {
   readonly last: number;
 }
 
-/** Returns when the player leaves. The session goes on. */
+/** Returns when the player leaves, which closes the screen. The session goes on. */
 export async function showSession(
   options: SessionScreenOptions,
 ): Promise<void> {
-  const { client, last, takeover } = options;
+  const { screen, client, last, takeover } = options;
   try {
     const { name } = await client.expect("hello");
     await client.request("status");
@@ -33,6 +34,11 @@ export async function showSession(
     await client.request("subscribe", { last, kinds: readableKinds });
     if (status.connection.name === "connected") await session.acquire(takeover);
     await session.run();
+  } catch (error) {
+    // The terminal must be as before when somebody prints this.
+    screen.close();
+    await screen.closed;
+    throw error;
   } finally {
     client.close();
   }
@@ -72,9 +78,9 @@ class SessionScreen {
       // Reading ends as well, and says so.
       failed: () => undefined,
     });
-    this.#screen = openScreen(({ scroll }) =>
-      this.#describe(scroll.isFollowingEnd),
-    );
+    this.#screen = options.screen;
+    this.#screen.status = () => this.#describe();
+    this.#screen.compose(this.#screen.editor);
     this.#secret = new Secret(() => {
       this.#screen.draw();
     });
@@ -82,7 +88,6 @@ class SessionScreen {
   }
 
   async run(): Promise<void> {
-    this.#screen.tui.start();
     this.#listen().catch((error: unknown) => {
       this.#screen.close(
         error instanceof Error ? error : new Error(messageOf(error)),
@@ -104,7 +109,7 @@ class SessionScreen {
     this.#screen.compose(isHidden ? this.#secret : this.#screen.editor);
   }
 
-  #describe(isFollowingEnd: boolean): string {
+  #describe(): string {
     const { hasControl, isAcquiring } = this.#commands;
     return [
       this.#name,
@@ -115,7 +120,7 @@ class SessionScreen {
           : isAcquiring
             ? "asking for control"
             : "watching, ctrl+t takes control",
-      ...(isFollowingEnd ? [] : ["scrolled back"]),
+      ...(this.#screen.scroll.isFollowingEnd ? [] : ["scrolled back"]),
       ...(this.#notice === "" ? [] : [this.#notice]),
     ].join(" · ");
   }

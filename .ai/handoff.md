@@ -9,9 +9,9 @@ Two workplans are complete and archived:
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
 
-A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`, whose simple `ske play` remains.
+A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The workplan below took over the parts that were needed.
 
-The current [workplan](workplan.md) builds a small TUI into `ske`. Increments 0 and 1 are committed. Increment 2, in which `ske play` opens the TUI, is done and waits for review. Increment 3 is the start screen for plain `ske`.
+The current [workplan](workplan.md) builds a small TUI into `ske`. All of it is built, documented and committed. What remains is for the user to confirm that it is finished, and then to archive the workplan with its commit hashes. In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.
 
 Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architecture](architecture.md) and the [decisions](decisions.md). The [archive](archive/) explains how each part came about. Its notes describe each stage as it was then, so the current documents take precedence.
 
@@ -29,6 +29,7 @@ Draft, for the user to review. Nothing here is approved.
 
 Smaller items and ideas left over from the first workplan:
 
+- The time that the kernel takes for colored lines: about 116 µs each with one client, against 41 µs for plain ones. 20,000 colored lines at once take over 4 s to appear in the TUI, and 3 s in a client that draws nothing. Profile the handling of escape sequences first
 - Window size and wrapping, including clients of different widths
 - Double, curly, dotted and dashed underlines in the TUI, which are drawn as single ones. Pi TUI does not understand their codes where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` is the workaround. Wrapping the plain text ourselves and then styling each row would fix it. The user may not want this fixed
 - [Compressing saved history](history-compression.md), for which there is a draft design

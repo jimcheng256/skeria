@@ -27,15 +27,19 @@ export interface Screen {
    * wrong, or with Interrupted.
    */
   readonly closed: Promise<void>;
-  /** Put something else in the place of the composer, or the composer again. */
+  /** Gives the line above the composer. */
+  status: () => string;
+  /** Show the output, with the composer or something else below it. */
   compose(component: Component): void;
+  /** Show only this. */
+  fill(component: Component): void;
   draw(): void;
   /** Restore the terminal. Does nothing after the first time. */
   close(error?: Error): void;
 }
 
-/** Take over the terminal. `status` gives the line above the composer. */
-export function openScreen(status: (screen: Screen) => string): Screen {
+/** Take over the terminal, once there is something to show. */
+export function openScreen(): Screen {
   const closing = Promise.withResolvers<undefined>();
   // Whoever opened the screen may not be waiting for it yet.
   closing.promise.catch(() => undefined);
@@ -46,7 +50,7 @@ export function openScreen(status: (screen: Screen) => string): Screen {
     try {
       list.dispose();
       // Pi TUI would print the whole list again after leaving its screen.
-      tui.stop({ preserveScreen: true });
+      if (hasStarted) tui.stop({ preserveScreen: true });
     } finally {
       const limit = new Promise((resolve) =>
         setTimeout(resolve, restoreMilliseconds),
@@ -103,20 +107,31 @@ export function openScreen(status: (screen: Screen) => string): Screen {
     tui.resetTextSelection();
   };
   const line: Component = {
-    render: (width) => [truncateToWidth(dim(status(screen)), width)],
+    render: (width) => [truncateToWidth(dim(screen.status()), width)],
     invalidate: () => undefined,
   };
-  const compose = (component: Component) => {
+  let hasStarted = false;
+  const show = (layout: VStack, focus: Component) => {
+    if (isClosing) return;
     tui.resetTextSelection();
-    tui.setLayoutRoot(
+    tui.setLayoutRoot(layout);
+    tui.setFocus(focus);
+    if (!hasStarted) tui.start();
+    hasStarted = true;
+    draw();
+  };
+  const compose = (component: Component) => {
+    show(
       new VStack([
         { component: scroll, basis: 0, grow: 1 },
         { component: line, shrink: 0 },
         { component, shrink: 0 },
       ]),
+      component,
     );
-    tui.setFocus(component);
-    draw();
+  };
+  const fill = (component: Component) => {
+    show(new VStack([{ component, basis: 0, grow: 1 }]), component);
   };
   const screen: Screen = {
     tui,
@@ -124,7 +139,9 @@ export function openScreen(status: (screen: Screen) => string): Screen {
     scroll,
     editor,
     closed: closing.promise,
+    status: () => "",
     compose,
+    fill,
     draw,
     close,
   };
@@ -138,6 +155,5 @@ export function openScreen(status: (screen: Screen) => string): Screen {
     tjs.addSignalListener(signal, () => {
       close(new Interrupted(signal, number));
     });
-  compose(editor);
   return screen;
 }

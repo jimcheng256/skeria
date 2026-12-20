@@ -1,6 +1,7 @@
 import { parseArguments, UsageError, type Options } from "./cli/arguments.ts";
 import {
   disconnect,
+  home,
   list,
   play,
   prune,
@@ -25,7 +26,9 @@ import { Output } from "./runtime/output.ts";
 /** Filled in by scripts/build.sh. */
 declare const BUILD_VERSION: string;
 
-const usage = `Usage: ske COMMAND [OPTIONS]
+const usage = `Usage: ske [COMMAND] [OPTIONS]
+
+Without a command, choose a session to play or start one.
 
   start NAME HOST PORT   connect to a game in the background
   serve NAME HOST PORT   the same, in the foreground
@@ -69,7 +72,7 @@ interface Command {
 }
 
 const commands = new Map<string, Command>([
-  ["start", { run: start, options: ["json", "history"] }],
+  ["start", { run: start, options: ["json", "history", "detached"] }],
   ["serve", { run: serve, options: ["history", "detached"] }],
   ["stop", { run: stop, options: [] }],
   ["shutdown", { run: shutdown, options: ["force"] }],
@@ -88,9 +91,22 @@ const commands = new Map<string, Command>([
   ["replay", { run: replay, options: ["json", "after", "history"] }],
 ]);
 
+/** What "ske" does by itself in a terminal. */
+const homeCommand: Command = { run: home, options: [] };
+
 async function main(): Promise<number> {
   const args = programArguments();
-  if (args.length === 0 || args.includes("--help") || args[0] === "help") {
+  const fillsScreen = canFillScreen({
+    input: tjs.stdin.isTerminal,
+    output: tjs.stdout.isTerminal,
+    term: tjs.env["TERM"],
+  });
+  const isHome = args.length === 0 && fillsScreen;
+  if (
+    (args.length === 0 && !isHome) ||
+    args.includes("--help") ||
+    args[0] === "help"
+  ) {
     const output = await Output.open();
     await output.write(usage);
     await output.flush();
@@ -98,7 +114,7 @@ async function main(): Promise<number> {
   }
   const { words, options } = parseArguments(args, tjs.cwd);
   const [name = "", ...rest] = words;
-  const command = commands.get(name);
+  const command = isHome ? homeCommand : commands.get(name);
   if (command === undefined) throw new UsageError(`unknown command "${name}"`);
   for (const option of Object.keys(options) as (keyof Options)[])
     if (!command.options.includes(option))
@@ -111,11 +127,7 @@ async function main(): Promise<number> {
     locations: { ...found, history: options.history ?? found.history },
     output,
     terminal: tjs.stdout.isTerminal,
-    canFillScreen: canFillScreen({
-      input: tjs.stdin.isTerminal,
-      output: tjs.stdout.isTerminal,
-      term: tjs.env["TERM"],
-    }),
+    canFillScreen: fillsScreen,
     color: tjs.stdout.isTerminal && !tjs.env["NO_COLOR"],
   });
   await Promise.race([work, output.failed]);

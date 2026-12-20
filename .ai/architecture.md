@@ -27,6 +27,8 @@ Each session is one kernel process. It owns the connection to the game, the Teln
 Observers, mappers and script hosts are separate processes, so that each can be suspended, debugged and restarted alone. Modules sharing the kernel's event loop would stop together at a breakpoint. No client takes part in reading from the game or answering negotiation.
 
 - `ske serve` runs a kernel in the foreground. `ske start` launches the same thing detached and returns once it is connected or has failed.
+- **The TUI is a client like any other.** It knows a kernel only through the socket. To start one, it runs `ske start --detached`, which launches the kernel, passes on its report and exits. So the kernel is never a child of the TUI, and its parent is launchd at once.
+- **Giving up a start leaves nothing behind.** SIGINT, SIGTERM or SIGHUP makes `ske start` stop the kernel that it is launching and wait for it. The TUI cancels by sending it SIGTERM. Each outer process waits longer than the one inside it.
 - A lock file prevents two sessions with one name. The system releases it after a crash, so a new kernel can safely replace a stale socket.
 - A session ends when its connection does. The kernel saves the history, says `bye` to its clients and exits.
 
