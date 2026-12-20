@@ -36,6 +36,22 @@ interface BackfillOptions {
   readonly now?: () => number;
 }
 
+/**
+ * Evict the oldest entry while there are more than the cap. Only an entry of
+ * the current section moves the cursor, because an earlier session's numbers
+ * are not this one's.
+ */
+export function trimScrollback(
+  list: Pick<VirtualList, "count" | "earlierCount" | "removeOldest">,
+  history: Pick<HistoryBackfill, "evicted"> | undefined,
+): void {
+  while (list.count > maximumScrollbackEvents) {
+    const isEarlier = list.earlierCount > 0;
+    const evicted = list.removeOldest()?.through;
+    if (evicted !== undefined && !isEarlier) history?.evicted(evicted);
+  }
+}
+
 /** A single cursor for the older edge of the displayed session. */
 export class HistoryBackfill {
   readonly #options: BackfillOptions;

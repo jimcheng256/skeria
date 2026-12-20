@@ -3,6 +3,7 @@ import { messageOf } from "../runtime/errors.ts";
 import { launch } from "../runtime/launch.ts";
 import type { Locations } from "../runtime/locations.ts";
 import { parsePort } from "./arguments.ts";
+import { KernelClient } from "./kernel-client.ts";
 
 /** As typed by the user. */
 export interface NewSession {
@@ -51,4 +52,14 @@ export async function startNewSession(
     ["start", name, host, port, "--detached", `--history=${locations.history}`],
     { signal, isRelay: true },
   );
+}
+
+/** How the TUI starts and finds sessions by name, to reconnect. */
+export function sessionLinks(locations: Locations) {
+  return {
+    start: (name: string, host: string, port: number, signal: AbortSignal) =>
+      startNewSession({ name, host, port: String(port) }, locations, signal),
+    connect: (name: string) =>
+      KernelClient.connect(endpointFor(name, locations).socket),
+  };
 }

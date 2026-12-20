@@ -2,6 +2,7 @@ import {
   HistoryBackfill,
   HistoryBackfillMode,
   maximumScrollbackEvents,
+  trimScrollback,
 } from "../../src/tui/history-backfill.ts";
 import type { Message } from "../../src/service/messages.ts";
 import type { Entry } from "../../src/tui/virtual-list.ts";
@@ -359,6 +360,84 @@ test("a page error pauses automatic fetching until a manual retry succeeds", () 
       [100, 100, 80],
     );
   }
+});
+
+test("a reply that arrives after the backfill closed is ignored", () => {
+  const { backfill, entries, requests, reply } = harness();
+  backfill.load();
+  equal(requests.length, 1);
+  backfill.close();
+  equal(backfill.receive(reply()), true);
+  equal(entries, []);
+  backfill.load();
+  equal(requests.length, 1);
+});
+
+/**
+ * A list of earlier sessions, then the current one. Entries of earlier
+ * sessions carry their own sessions' numbers, which overlap the current one's.
+ */
+function sections(earlier: readonly Entry[], current: number) {
+  const entries = [
+    ...earlier,
+    ...Array.from({ length: current }, (_, at) => ({ through: at + 1 })),
+  ];
+  let earlierCount = earlier.length;
+  const removed: Entry[] = [];
+  return {
+    removed,
+    list: {
+      get count() {
+        return entries.length;
+      },
+      get earlierCount() {
+        return earlierCount;
+      },
+      removeOldest() {
+        const entry = entries.shift();
+        if (entry !== undefined) removed.push(entry);
+        earlierCount = Math.max(0, earlierCount - 1);
+        return entry;
+      },
+    },
+  };
+}
+
+test("evicting an earlier session's entries never moves the cursor", () => {
+  const evicted: number[] = [];
+  const history = { evicted: (through: number) => evicted.push(through) };
+  // Three earlier sessions and their dividers, whose numbers repeat.
+  const earlier: Entry[] = [
+    { through: 7_001 },
+    { through: 7_002 },
+    { text: "divider 2" },
+    { through: 3 },
+    { text: "divider 3" },
+    { through: 9_999 },
+    { text: "divider 4" },
+  ];
+  const { list, removed } = sections(earlier, maximumScrollbackEvents);
+  trimScrollback(list, history);
+  equal(removed, earlier);
+  equal(
+    [list.count, list.earlierCount, evicted],
+    [maximumScrollbackEvents, 0, []],
+  );
+
+  // Once they are gone, the current session's own entries move it.
+  const next = sections([{ through: 50 }], maximumScrollbackEvents + 2);
+  trimScrollback(next.list, history);
+  equal(next.removed.length, 3);
+  equal(evicted, [1, 2]);
+});
+
+test("within the cap, nothing is evicted", () => {
+  const { list, removed } = sections(
+    [{ through: 1 }],
+    maximumScrollbackEvents - 1,
+  );
+  trimScrollback(list, undefined);
+  equal(removed, []);
 });
 
 await runSuite();

@@ -213,11 +213,11 @@ test("leaving keeps the session, and its end keeps the output", async (t) => {
 
   const screen = await play();
   game.end("Goodbye.\r\nunfinished");
-  await screen.until("ended, ctrl+c leaves");
+  await screen.until("session ended · ctrl+r connects again · ctrl+c leaves");
   await screen.until("-- the session has ended");
   assert.ok(screen.has("Goodbye.") && screen.has("unfinished"));
   screen.type("late\r");
-  await screen.until("nothing was sent");
+  await screen.until("nothing was sent: ctrl+r connects again");
   screen.type("\x03\x04");
   assert.equal((await screen.left()).code, 0);
 });
@@ -360,7 +360,7 @@ test("the practice game, from its login to the end", async (t) => {
   screen.type("north\r");
   await screen.until("North Road");
   screen.type("quit\r");
-  await screen.until("ended, ctrl+c leaves");
+  await screen.until("session ended · ctrl+r connects again · ctrl+c leaves");
   assert.doesNotMatch(screen.raw, /s3cret/);
 });
 

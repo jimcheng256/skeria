@@ -7,6 +7,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 | Increment | Commit |
 | --- | --- |
 | 0. Workplan | `2eb3602`, `9237db7` |
+| 1. The divider and sections | `ed00e0b` |
 
 ## Goal
 
@@ -38,11 +39,11 @@ Telling the game the window size is a separate workplan.
 
 | State | Status line | Keys |
 | --- | --- | --- |
-| Ended, after `bye` | `NAME · session ended · ctrl+r connects again · ctrl+c leaves`, plus the reason when there is one | Ctrl-R reconnects. Ctrl-C and Ctrl-D leave as now |
+| Ended, after `bye` | `NAME · session ended · REASON · ctrl+r connects again · ctrl+c leaves`, where the reason, such as "the session stopped answering", appears only when there is one | Ctrl-R reconnects. Ctrl-C and Ctrl-D leave as now |
 | Lost, the socket closed without `bye`, and the automatic attempt to rejoin failed | `NAME · lost the session · ctrl+r tries to rejoin · ctrl+c leaves` | Ctrl-R rejoins if the session is still connected to the game, and otherwise reconnects |
 | Reconnecting | `NAME · connecting to HOST:PORT · ctrl+c cancels` | Ctrl-C cancels and returns to Ended. Other keys edit the composer |
 | Rejoining | `NAME · rejoining · ctrl+c cancels` | Ctrl-C cancels and returns to Lost |
-| Failed | `NAME · no connection: REASON · ctrl+r tries again · ctrl+c leaves` | As in Ended |
+| Failed | `NAME · no connection · ctrl+r tries again · ctrl+c leaves`. The reason goes into the transcript as a dim `-- REASON` notice, because it can be long enough to push the keys off the line | As in Ended |
 | Playing | As for any running session | As now |
 
 - Ctrl-R is unused in the TUI and in Pi TUI's editor. It acts at once, without asking first, because Ctrl-C cancels. If an attempt to rejoin finds the session gone, it reconnects instead, and the status line changes to say so.
@@ -68,13 +69,13 @@ Telling the game the window size is a separate workplan.
 
 ### Reconnect or rejoin
 
-This decides between reconnecting and rejoining. The automatic attempt after a lost socket runs steps 1 and 3 only, and goes to Lost if they do not lead to rejoining. From Lost, the TUI first tries to connect to the socket and goes to step 1 without running `start`. From Ended, it runs `start`, because the old kernel may still hold the lock for a moment after `bye`. If `start` reports that the name is in use:
+This decides between reconnecting and rejoining. The automatic attempt after a lost socket runs steps 1 and 3 only, and goes to Lost if they do not lead to rejoining. From Lost, the TUI first tries to connect to the socket and goes to step 1 without running `start`. From Ended, it looks at the socket before each `start`, and again after a `start` that fails, because the old kernel may still hold the lock for a moment after `bye`. That needs no matching of the error's text. The steps, in `reconnect()` in `src/tui/reconnect.ts`:
 
-1. Connect to the socket and read `hello`.
+1. Connect to the socket and read `hello`. A kernel that turns the client away counts as one that is ending. If there is no socket, run `start`. If it fails and there is still no socket, fail with its message.
 2. If its session ID differs from the one the screen was showing, another client has already reconnected. Reconnect by moving to that session instead of starting one, with a divider as usual.
 3. If it is the session that the screen was showing, ask for its `status`. If it is still connected to the game, the session never ended: only the TUI's socket closed, as when the kernel drops a client after an internal error. Rejoin it (below).
-4. Otherwise it is ending. Wait 100 ms and run `start` again, for up to 3 seconds in all. If there is no socket, run `start` at once.
-5. After that, fail with the kernel's own message.
+4. Otherwise it is ending. Wait 100 ms and look again, for up to 3 seconds in all.
+5. After that, fail: "the session that ended still has the name".
 
 ### Rejoining
 
@@ -152,7 +153,7 @@ Out of scope. It still exits when the session ends.
 
 0. **Workplan.** Agree on this plan and record its [decisions](#decisions-in-this-plan) in `decisions.md`. Link it from the handoff.
 1. **The divider and sections.** Add `banner` to `Entry` and its padding in `wrapEntry`. Add the section boundary to `VirtualList`, and point the at-top check at it. Pass only the current section's evictions to `HistoryBackfill.evicted()`, using `VirtualList.earlierCount`. These need no kernel, so the review is the unit tests. Nothing calls `startSection()` yet, so the TUI behaves as before. The divider is first seen in the packaged TUI in Increment 2, rather than behind a trigger that exists only for testing.
-2. **Reconnect.** Pass `start` and `connect` to the session screen. Add Ctrl-R, the Ended, Reconnecting and Failed states, the wait for the old kernel, moving to a session that another client started, and the client swap. Test that only the current section's evictions reach `HistoryBackfill.evicted()`. Review in the packaged TUI with the practice game, which can be stopped and started again.
+2. **Reconnect.** Pass `start` and `connect` to the session screen. Add Ctrl-R, the Ended, Reconnecting and Failed states, the wait for the old kernel, moving to a session that another client started, and the client swap. Test that only the current section's evictions reach `HistoryBackfill.evicted()`. Move the eviction loop into `trimScrollback()` in `src/tui/history-backfill.ts`, so that it can be tested without a screen. Until Increment 3, a socket that closes without `bye` shows Ended with "the session stopped answering", and Ctrl-R reconnects. Review in the packaged TUI with the practice game, which can be stopped and started again. The packaged tests are in `test/tui-reconnect.test.ts`.
 3. **Rejoin.** Add the Lost and Rejoining states, the automatic attempt, missed output, the limit for a long absence, settling commands in flight, and the state restored after rejoining. Add the relay for the tests. Review in the packaged TUI.
 4. **Making room in earlier sessions.** Let a page, manual or automatic, evict entries before the boundary, oldest first, as [described above](#making-room-in-earlier-sessions). Review in the packaged TUI after several reconnects that fill the cap.
 5. **Documentation.** Update `docs/usage.md` (the keys, "The game disconnects", and troubleshooting), `architecture.md` (known limits) and the handoff.

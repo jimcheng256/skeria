@@ -27,7 +27,11 @@ import {
   statusOf,
 } from "./kernels.ts";
 import { KernelError, type KernelClient } from "./kernel-client.ts";
-import { checkNewSession, startNewSession } from "./new-session.ts";
+import {
+  checkNewSession,
+  sessionLinks,
+  startNewSession,
+} from "./new-session.ts";
 import { play as playSession } from "./play.ts";
 import { chooseSessions } from "./prune.ts";
 import { describeUnsaved, readableKinds, Renderer } from "./render.ts";
@@ -123,6 +127,7 @@ export async function home({ locations, color }: Context): Promise<void> {
   await showSession({
     screen,
     client,
+    links: sessionLinks(locations),
     color,
     takeover: false,
     last: defaultScreenLast,
@@ -521,6 +526,7 @@ export async function play(context: Context): Promise<void> {
     await showSession({
       screen: openScreen(),
       client,
+      links: sessionLinks(context.locations),
       color,
       takeover,
       last: options.last ?? defaultScreenLast,
