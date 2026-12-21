@@ -177,6 +177,186 @@ class Harness {
 const numbers = (from: number, to: number, shape: (seq: number) => string) =>
   Array.from({ length: to - from + 1 }, (_, index) => shape(from + index));
 
+async function recorded(harness: Harness) {
+  const events = [];
+  for await (const item of harness.session.replay(0, harness.session.latest))
+    if (item.type === "event") events.push(item.event);
+  return events;
+}
+
+async function identify(client: TestClient, name: string, number: number) {
+  client.send({ id: "identity", op: "identify", name });
+  equal(await client.next(), {
+    v: 1,
+    type: "identified",
+    id: "identity",
+    client: number,
+  });
+}
+
+test("identify accepts 1 to 64 Unicode code points without controls", () => {
+  const request = (name: unknown) =>
+    parseRequest(
+      encoder.encode(
+        JSON.stringify({ v: 1, op: "identify", id: "name", name }),
+      ),
+    );
+  for (const name of [" ", "🎮".repeat(64)])
+    equal(request(name), { op: "identify", id: "name", name });
+  for (const name of [
+    undefined,
+    42,
+    "",
+    "🎮".repeat(65),
+    "x\u0000",
+    "x\n",
+    "x\u007f",
+    "x\u0085",
+    "\ud800",
+  ]) {
+    let result: unknown;
+    try {
+      result = request(name);
+    } catch (error) {
+      result = error instanceof RequestError && [error.id, error.code];
+    }
+    equal(result, ["name", "bad-request"]);
+  }
+});
+
+test("connection numbers and names track each client and its history", async () => {
+  const harness = await new Harness().connect();
+  const { client: first, grant } = await controller(harness);
+  const second = await harness.client();
+  await identify(first, "play", 1);
+  await identify(second, "play", 2);
+  await identify(first, "play", 1);
+  equal(harness.session.latest, 4, "same name records nothing");
+  first.send({ id: "one", op: "send", grant, text: "one" });
+  await first.until("settled");
+  await identify(first, "renamed", 1);
+  first.send({ id: "two", op: "send", grant, text: "two" });
+  await first.until("settled");
+  await harness.deliver("output\n");
+  const newest = new TestClient(harness.service);
+  const hello = await newest.next();
+  equal(hello.type === "hello" && hello.client, 3);
+  newest.send({ id: "s", op: "status" });
+  const status = await newest.next();
+  equal(status.type === "status" && status.status.connected, [
+    { number: 1, name: "renamed", controlling: true },
+    { number: 2, name: "play", controlling: false },
+    { number: 3, controlling: false },
+  ]);
+  second.send({ id: "take", op: "acquire", takeover: true });
+  equal(brief(await second.next()), "acquired");
+  equal(await first.next(), {
+    v: 1,
+    type: "revoked",
+    grant,
+    reason: "takeover",
+    by: { number: 2, name: "play" },
+  });
+  second.leave();
+  newest.leave();
+  await settle();
+  const last = new TestClient(harness.service);
+  const lastHello = await last.next();
+  equal(lastHello.type === "hello" && lastHello.client, 4);
+  last.send({ id: "s", op: "status" });
+  const after = await last.next();
+  equal(after.type === "status" && after.status.connected, [
+    { number: 1, name: "renamed", controlling: false },
+    { number: 4, controlling: false },
+  ]);
+  equal(
+    (await recorded(harness)).map((event) => [event.kind, event.client]),
+    [
+      ["connection", undefined],
+      ["control", { number: 1 }],
+      ["client", { number: 1, name: "play" }],
+      ["client", { number: 2, name: "play" }],
+      ["input", { number: 1, name: "play" }],
+      ["client", { number: 1, name: "renamed" }],
+      ["input", { number: 1, name: "renamed" }],
+      ["line", undefined],
+      ["control", { number: 2, name: "play" }],
+      ["control", { number: 2, name: "play" }],
+      ["client", { number: 2, name: "play" }],
+    ],
+  );
+  last.send({ id: "page", op: "history", before: 12, kinds: ["client"] });
+  equal(
+    (await historyPage(last)).items.map(
+      (item) =>
+        item.type === "event" &&
+        item.event.kind === "client" && [
+          item.event.state,
+          item.event.client.number,
+        ],
+    ),
+    [
+      ["identified", 1],
+      ["identified", 2],
+      ["identified", 1],
+      ["left", 2],
+    ],
+  );
+});
+
+test("a requested close keeps its origin and named departures are saved before bye", async () => {
+  const harness = await new Harness().connect();
+  const client = await harness.client();
+  const other = await harness.client();
+  const anonymous = await harness.client();
+  await identify(client, "disconnect", 1);
+  await identify(other, "watcher", 2);
+  anonymous.send({
+    id: "watch",
+    op: "subscribe",
+    kinds: ["client", "connection"],
+  });
+  await anonymous.until("recording");
+  client.send({ id: "d", op: "disconnect", generation: 1 });
+  equal(brief(await client.next()), "disconnecting");
+  const closing = harness.session.close(() => {
+    harness.service.endClients();
+  });
+  harness.upstream.finish();
+  equal(await within(closing, "closing the session"), true);
+  const stopping = harness.service.stop();
+  equal(await anonymous.until("bye"), [
+    "4 connection",
+    "5 client",
+    "6 client",
+    "bye",
+  ]);
+  harness.clock.advance(farewellMilliseconds);
+  await within(stopping, "stopping");
+  const events = [];
+  for await (const item of harness.store.read(id, 3)) {
+    if (item.type === "event") events.push(item.event);
+  }
+  equal(
+    events.map((event) => [event.kind, event.client]),
+    [
+      ["connection", { number: 1, name: "disconnect" }],
+      ["client", { number: 1, name: "disconnect" }],
+      ["client", { number: 2, name: "watcher" }],
+    ],
+  );
+  equal(
+    events[0]?.kind === "connection" &&
+      events[0].state === "closed" &&
+      events[0].cause.kind,
+    "requested",
+  );
+  equal(
+    events.slice(1).map((event) => event.kind === "client" && event.state),
+    ["left", "left"],
+  );
+});
+
 test("status and sessions are answered", async () => {
   const harness = await new Harness().connect();
   const client = new TestClient(harness.service);
@@ -186,6 +366,7 @@ test("status and sessions are answered", async () => {
     session: id,
     name: "fixture",
     latest: 1,
+    client: 1,
   });
   client.send({ id: "a", op: "status" });
   equal(await client.next(), {
@@ -214,6 +395,7 @@ test("status and sessions are answered", async () => {
       recording: { state: "recording", lost: 0 },
       pid: 42,
       clients: 1,
+      connected: [{ number: 1, controlling: false }],
     },
   });
   client.send({ id: "b", op: "sessions" });
@@ -720,17 +902,17 @@ test("GMCP needs control, and goes out in order with commands", async () => {
     if (message.type !== "event") continue;
     const { event } = message;
     if (event.kind === "gmcp")
-      events.push([event.package, event.grant, event.request]);
-    else events.push([event.kind]);
+      events.push([event.package, event.grant, event.request, event.client]);
+    else events.push([event.kind, event.client]);
   }
   equal(events, [
-    ["Core.Hello", undefined, undefined],
-    ["Core.Supports.Set", undefined, undefined],
-    ["Core.Ping", 1, "d"],
-    ["Room.Get", 1, "e"],
-    ["First", 1, "g"],
-    ["Second", 1, "h"],
-    ["input-failed"],
+    ["Core.Hello", undefined, undefined, undefined],
+    ["Core.Supports.Set", undefined, undefined, undefined],
+    ["Core.Ping", 1, "d", { number: 1 }],
+    ["Room.Get", 1, "e", { number: 1 }],
+    ["First", 1, "g", { number: 1 }],
+    ["Second", 1, "h", { number: 1 }],
+    ["input-failed", undefined],
   ]);
 });
 
@@ -893,6 +1075,60 @@ test("under follow, the client in control lends its size", async () => {
   await settle();
   equal(harness.upstream.sent.splice(0), [naws(90, 20)]);
   equal(await windowOf(watcher), "90x20 follow");
+  equal(
+    (await recorded(harness))
+      .filter((event) => event.kind === "window")
+      .map((event) => event.client),
+    [undefined, { number: 1 }, undefined],
+  );
+});
+
+test("a named client is attributed when it lends a size, commits a prompt, and sends GMCP", async () => {
+  const harness = await new Harness(undefined, undefined, {
+    follow: true,
+    columns: 90,
+    rows: 20,
+  }).connect();
+  await askSize(harness);
+  harness.upstream.deliver(raw(gmcpOn));
+  const { client, grant } = await controller(harness);
+  await identify(client, "player", 1);
+  client.send({ id: "resize", op: "resize", columns: 80, rows: 30 });
+  equal(brief(await client.next()), "resized");
+  harness.clock.advance(300);
+  await harness.deliver("Name: ");
+  const tail = harness.session.tail;
+  if (tail === undefined) throw new Error("expected a tail");
+  client.send({
+    id: "commit",
+    op: "commit",
+    generation: tail.generation,
+    revision: tail.revision,
+  });
+  equal(brief(await client.next()), "committed");
+  client.send({ id: "gmcp", op: "gmcp", grant, package: "Core.Ping" });
+  equal(await client.until("settled"), ["accepted", "settled"]);
+  const requester = await harness.client();
+  requester.send({ id: "close", op: "disconnect", generation: 1 });
+  equal(brief(await requester.next()), "disconnecting");
+  harness.upstream.finish();
+  await within(harness.session.ended(), "upstream close");
+  const events = (await recorded(harness)).filter(
+    (event) =>
+      (event.kind === "window" && event.lent) ||
+      (event.kind === "line" && event.ending === "committed") ||
+      (event.kind === "gmcp" && event.package === "Core.Ping") ||
+      (event.kind === "connection" && event.state === "closed"),
+  );
+  equal(
+    events.map((event) => [event.kind, event.client]),
+    [
+      ["window", { number: 1, name: "player" }],
+      ["line", { number: 1, name: "player" }],
+      ["gmcp", { number: 1, name: "player" }],
+      ["connection", { number: 2 }],
+    ],
+  );
 });
 
 test("under fixed, a lent size is answered but never sent", async () => {
@@ -1087,8 +1323,8 @@ test("a takeover stops what the last holder still had queued", async () => {
     ],
   );
   equal(
-    found.flatMap((it) => (it.type === "revoked" ? [it.reason] : [])),
-    ["takeover"],
+    found.flatMap((it) => (it.type === "revoked" ? [[it.reason, it.by]] : [])),
+    [["takeover", { number: 2 }]],
   );
   equal(brief(found.at(-1) as Message), "error late not-in-control");
   equal(harness.upstream.sent.length, 2);
@@ -1133,7 +1369,10 @@ test("control ends when its holder leaves or the connection does", async () => {
 
   harness.upstream.finish();
   const revoked = await client.next();
-  equal(revoked.type === "revoked" && revoked.reason, "connection-ended");
+  equal(revoked.type === "revoked" && [revoked.reason, revoked.by], [
+    "connection-ended",
+    undefined,
+  ]);
   client.send({ id: "a", op: "acquire" });
   equal(brief(await client.next()), "error a not-connected");
   harness.session.connect("fixture", 4000);
@@ -1223,8 +1462,12 @@ test("a recognized prompt is committed once, ahead of its answer", async () => {
   const line = answers.find((it) => it.type === "event");
   equal(
     line?.type === "event" &&
-      line.event.kind === "line" && [line.event.text, line.event.ending],
-    ["Name: ", "committed"],
+      line.event.kind === "line" && [
+        line.event.text,
+        line.event.ending,
+        line.event.client,
+      ],
+    ["Name: ", "committed", { number: 1 }],
   );
   commit({});
   equal(brief(await client.next()), "error k stale-tail", "once only");

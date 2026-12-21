@@ -1,7 +1,12 @@
 import type { Clock } from "../clock.ts";
 import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
-import type { SessionEvent, Tail } from "../session/event.ts";
+import type {
+  ClientLifecycle,
+  ClientOrigin,
+  SessionEvent,
+  Tail,
+} from "../session/event.ts";
 import type { Control } from "../session/control.ts";
 import type { Window, WindowPolicy } from "../session/window.ts";
 import type { ClientDescription } from "../telnet/description.ts";
@@ -121,7 +126,7 @@ export class LiveSession implements ServedSession {
     return this.#changed.promise;
   }
 
-  status(): Omit<Status, "clients" | "pid"> {
+  status(): Omit<Status, "clients" | "connected" | "pid"> {
     return {
       session: this.info.id,
       name: this.info.name,
@@ -156,14 +161,14 @@ export class LiveSession implements ServedSession {
   }
 
   /** End this connection, but not a later one. */
-  disconnect(generation: number): boolean {
+  disconnect(generation: number, client: ClientOrigin): boolean {
     const { name } = this.connection;
     if (
       generation !== this.#session.generation ||
       (name !== "connecting" && name !== "connected")
     )
       return false;
-    this.#session.disconnect();
+    this.#session.disconnect(client);
     return true;
   }
 
@@ -175,8 +180,16 @@ export class LiveSession implements ServedSession {
     return this.#session.sendGmcp(name, data, sender);
   }
 
-  commit(generation: number, revision: number): number | undefined {
-    return this.#session.commit(generation, revision);
+  commit(
+    generation: number,
+    revision: number,
+    client: ClientOrigin,
+  ): number | undefined {
+    return this.#session.commit(generation, revision, client);
+  }
+
+  recordClient(event: ClientLifecycle): void {
+    this.#session.recordClient(event);
   }
 
   /** Wait for the connection. Returns why there is none if it failed. */
@@ -202,10 +215,11 @@ export class LiveSession implements ServedSession {
    * End the connection, record that, and write out the history. Returns whether
    * all of it was written.
    */
-  async close(): Promise<boolean> {
+  async close(endClients?: () => void): Promise<boolean> {
     this.window.close();
     this.#session.disconnect();
     await this.ended();
+    endClients?.();
     return this.#history.close();
   }
 

@@ -1,4 +1,4 @@
-import type { EventBody } from "./event.ts";
+import type { ClientOrigin, EventBody } from "./event.ts";
 
 /** Why a holder lost control without giving it up. */
 export type LossReason = "takeover" | "connection-ended";
@@ -6,7 +6,8 @@ export type LossReason = "takeover" | "connection-ended";
 /** Whoever may hold control. Each client has one of these. */
 export interface Holder {
   /** Must not call back into the session. */
-  readonly lost: (grant: number, reason: LossReason) => void;
+  readonly lost: (grant: number, reason: LossReason, by?: ClientOrigin) => void;
+  readonly origin?: () => ClientOrigin;
 }
 
 /** The right to send commands on the current connection. */
@@ -59,13 +60,15 @@ export class Control {
     }
     const grant = { number: ++this.#last, holder, isTaken: false };
     this.#grant = grant;
+    const client = holder.origin?.();
     this.#record({
+      ...(client && { client }),
       kind: "control",
       state: "acquired",
       grant: grant.number,
       takeover: last !== undefined,
     });
-    last?.holder.lost(last.number, "takeover");
+    last?.holder.lost(last.number, "takeover", client);
     this.#changed(holder);
     return grant;
   }
@@ -86,7 +89,13 @@ export class Control {
     const grant = this.#grant;
     if (grant?.holder !== holder) return;
     this.#grant = undefined;
-    this.#record({ kind: "control", state: "released", grant: grant.number });
+    const client = holder.origin?.();
+    this.#record({
+      kind: "control",
+      state: "released",
+      grant: grant.number,
+      ...(client && { client }),
+    });
     this.#changed(undefined);
   }
 

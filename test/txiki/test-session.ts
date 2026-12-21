@@ -149,6 +149,8 @@ function brief(event: SessionEvent): string[] {
         "window",
         `${event.columns}x${event.rows}${event.lent ? " lent" : ""}`,
       ];
+    case "client":
+      return ["client", event.state, event.client.name];
     case "diagnostic":
       return ["diagnostic", event.message];
   }

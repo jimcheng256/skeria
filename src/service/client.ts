@@ -1,6 +1,11 @@
 import type { Control, Grant, Holder } from "../session/control.ts";
 import type { Window } from "../session/window.ts";
-import type { SessionEvent, Tail } from "../session/event.ts";
+import type {
+  ClientLifecycle,
+  ClientOrigin,
+  SessionEvent,
+  Tail,
+} from "../session/event.ts";
 import { LineTooLongError, readPieces, splitLines } from "../split-lines.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type {
@@ -40,11 +45,17 @@ export interface ServedSession {
   /** The same, for a GMCP message. */
   sendGmcp(name: string, data: string | undefined, sender: Sender): SendResult;
   /** Returns the number of the line, or undefined if the tail has changed. */
-  commit(generation: number, revision: number): number | undefined;
-  disconnect(generation: number): boolean;
+  commit(
+    generation: number,
+    revision: number,
+    client: ClientOrigin,
+  ): number | undefined;
+  disconnect(generation: number, client: ClientOrigin): boolean;
+  recordClient(event: ClientLifecycle): void;
 }
 
 export interface ClientOptions {
+  readonly number: number;
   readonly streams: ByteStreams;
   /** Drop the connection, releasing blocked reads and writes. */
   readonly close: () => void;
@@ -92,15 +103,51 @@ export class Client {
   #subscription: Subscription | undefined;
   #readingHistory = false;
   #stopping = false;
-  readonly #holder: Holder = {
-    lost: (grant, reason) => {
-      this.#send({ type: "revoked", grant, reason }).catch(() => undefined);
-    },
-  };
+  #left = false;
+  #name: string | undefined;
+  readonly #holder: Holder;
 
   constructor(options: ClientOptions) {
     this.#options = options;
+    this.#holder = {
+      origin: () => this.origin,
+      lost: (grant, reason, by) => {
+        this.#send({ type: "revoked", grant, reason, ...(by && { by }) }).catch(
+          () => undefined,
+        );
+      },
+    };
     this.#writer = options.streams.writable.getWriter();
+  }
+
+  get origin(): ClientOrigin {
+    return {
+      number: this.#options.number,
+      ...(this.#name !== undefined && { name: this.#name }),
+    };
+  }
+
+  get connected(): boolean {
+    return !this.#left;
+  }
+
+  get controlling(): boolean {
+    return this.#options.session.control.holder === this.#holder;
+  }
+
+  /** Record departure and stop accepting requests. The socket can still deliver history. */
+  leave(): void {
+    if (this.#left) return;
+    this.#left = true;
+    const { session, number } = this.#options;
+    session.control.release(this.#holder);
+    session.window.forget(this.#holder);
+    if (this.#name !== undefined)
+      session.recordClient({
+        kind: "client",
+        state: "left",
+        client: { number, name: this.#name },
+      });
   }
 
   /** Serve the client until it leaves or `stop` has finished. */
@@ -112,6 +159,7 @@ export class Client {
         session: info.id,
         name: info.name,
         latest,
+        client: this.#options.number,
       });
       // Each request is answered before the next one is read.
       const pieces = readPieces(this.#options.streams.readable);
@@ -128,8 +176,7 @@ export class Client {
     } finally {
       this.#stopping = true;
       this.#options.close();
-      this.#options.session.control.release(this.#holder);
-      this.#options.session.window.forget(this.#holder);
+      this.leave();
       await this.#unsubscribe().catch(() => undefined);
     }
   }
@@ -168,6 +215,7 @@ export class Client {
   }
 
   async #answer(bytes: Uint8Array): Promise<void> {
+    if (this.#left) return;
     try {
       await this.#perform(parseRequest(bytes));
     } catch (error) {
@@ -188,6 +236,20 @@ export class Client {
       case "status":
         await this.#send({ type: op, id, status: this.#options.status() });
         break;
+      case "identify": {
+        const { name } = request;
+        const { number, session } = this.#options;
+        if (name !== this.#name) {
+          this.#name = name;
+          session.recordClient({
+            kind: "client",
+            state: "identified",
+            client: { number, name },
+          });
+        }
+        await this.#send({ type: "identified", id, client: number });
+        break;
+      }
       case "sessions":
         try {
           const sessions = await this.#options.session.store.sessions();
@@ -227,7 +289,11 @@ export class Client {
         break;
       case "commit": {
         const { generation, revision } = request;
-        const seq = this.#options.session.commit(generation, revision);
+        const seq = this.#options.session.commit(
+          generation,
+          revision,
+          this.origin,
+        );
         if (seq === undefined)
           throw new RequestError("stale-tail", "the line has changed", id);
         await this.#send({ type: "committed", id, seq });
@@ -240,7 +306,7 @@ export class Client {
         break;
       }
       case "disconnect":
-        if (!this.#options.session.disconnect(request.generation))
+        if (!this.#options.session.disconnect(request.generation, this.origin))
           throw new RequestError(
             "not-connected",
             "that connection has ended",

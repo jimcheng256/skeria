@@ -20,6 +20,8 @@ import {
 import { Control, type Grant } from "./control.ts";
 import {
   recordVersion,
+  type ClientLifecycle,
+  type ClientOrigin,
   type EventBody,
   type SessionEvent,
   type Tail,
@@ -110,6 +112,7 @@ export class Session {
   #readAt = 0;
   #host = "";
   #port = 0;
+  #disconnectingClient: ClientOrigin | undefined;
 
   constructor(options: SessionOptions) {
     this.#options = options;
@@ -167,8 +170,14 @@ export class Session {
     return this.#upstream.connect(host, port);
   }
 
-  disconnect(): void {
+  disconnect(client?: ClientOrigin): void {
+    if (this.state.name === "connecting" || this.state.name === "connected")
+      this.#disconnectingClient = client;
     this.#upstream.close();
+  }
+
+  recordClient(event: ClientLifecycle): void {
+    this.#record(this.generation, event);
   }
 
   /**
@@ -229,7 +238,9 @@ export class Session {
     if (this.#upstream.queuedBytes + bytes.length > maximumCommandBacklog)
       return { accepted: false, reason: "backlog" };
     const { generation } = this.#upstream;
+    const client = sender?.grant.holder.origin?.();
     const seq = this.#record(generation, {
+      ...(client && { client }),
       ...body,
       ...(sender && { grant: sender.grant.number, request: sender.request }),
     });
@@ -257,7 +268,11 @@ export class Session {
    * Returns the number of its event. Does nothing if this is not exactly the
    * line that the client saw, so a late request cannot divide a line.
    */
-  commit(generation: number, revision: number): number | undefined {
+  commit(
+    generation: number,
+    revision: number,
+    client?: ClientOrigin,
+  ): number | undefined {
     const conversation = this.#conversation;
     if (
       conversation?.tail?.generation !== generation ||
@@ -266,7 +281,7 @@ export class Session {
       this.#isPaused
     )
       return undefined;
-    conversation.lines.commit();
+    conversation.lines.commit(client);
     return this.#seq;
   }
 
@@ -308,12 +323,18 @@ export class Session {
       this.#conversation?.protocol.end();
       this.#conversation?.lines.close();
       this.#conversation = undefined;
+      const client =
+        state.cause.kind === "requested"
+          ? this.#disconnectingClient
+          : undefined;
+      this.#disconnectingClient = undefined;
       this.#record(generation, {
         kind: "connection",
         state: "closed",
         host,
         port,
         cause: state.cause,
+        ...(client && { client }),
       });
       this.control.end();
     }
@@ -345,10 +366,14 @@ export class Session {
     const record = (body: EventBody) => this.#record(generation, body);
     const lines = new LineAssembler(
       () => this.#readAt,
-      ({ content, ending, started }) => {
+      ({ content, ending, started, client }) => {
         if (this.#conversation !== undefined)
           this.#conversation.tail = undefined;
-        this.#record(generation, { kind: "line", ending, ...content }, started);
+        this.#record(
+          generation,
+          { kind: "line", ending, ...content, ...(client && { client }) },
+          started,
+        );
       },
     );
     const conversation: Pick<Conversation, "tail" | "charset"> = {
@@ -370,9 +395,14 @@ export class Session {
       },
       report: (report) => {
         if (report.kind === "charset") conversation.charset = report.charset;
-        if (report.kind === "window")
-          record({ ...report, lent: this.window.applied.lent });
-        else record(report);
+        if (report.kind === "window") {
+          const client = this.window.lender?.origin?.();
+          record({
+            ...report,
+            lent: this.window.applied.lent,
+            ...(client && { client }),
+          });
+        } else record(report);
       },
       diagnostic: (message) => {
         record({ kind: "diagnostic", message });

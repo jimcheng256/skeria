@@ -114,7 +114,9 @@ export async function serve(
     // A session lasts as long as its connection.
     await Promise.race([stopping.promise, accepting, session.ended()]);
   }
-  const isSaved = await session.close();
+  const isSaved = await session.close(() => {
+    service.endClients();
+  });
   if (!isSaved) log.write("some history could not be saved");
   await service.stop();
   await server.close();

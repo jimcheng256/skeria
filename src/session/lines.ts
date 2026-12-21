@@ -1,3 +1,4 @@
+import type { ClientOrigin } from "./event.ts";
 import type { PromptSignal } from "../telnet/protocol.ts";
 import { applySequence, plain, type Style } from "./style.ts";
 import { StyledBuffer, type StyledText } from "./styled-text.ts";
@@ -17,6 +18,7 @@ export type LineEnding =
 export interface Line {
   readonly content: StyledText;
   readonly ending: LineEnding;
+  readonly client?: ClientOrigin;
   /** When its first byte arrived, in milliseconds since the epoch. */
   readonly started: number;
 }
@@ -100,8 +102,8 @@ export class LineAssembler {
   }
 
   /** A client recognized the tail as a prompt. */
-  commit(): void {
-    this.#finish("committed");
+  commit(client?: ClientOrigin): void {
+    this.#finish("committed", client);
   }
 
   /** The connection ended. Finish the tail, if there is one. */
@@ -128,11 +130,11 @@ export class LineAssembler {
     }
   }
 
-  #finish(ending: LineEnding): void {
+  #finish(ending: LineEnding, client?: ClientOrigin): void {
     const content = this.#tail.finished();
     const started = this.#started ?? this.#now();
     this.#tail = new StyledBuffer();
     this.#started = undefined;
-    this.#emit({ content, ending, started });
+    this.#emit({ content, ending, started, ...(client && { client }) });
   }
 }

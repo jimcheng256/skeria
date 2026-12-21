@@ -1,5 +1,5 @@
 import type { LossReason } from "../session/control.ts";
-import type { SessionEvent, Tail } from "../session/event.ts";
+import type { ClientOrigin, SessionEvent, Tail } from "../session/event.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
@@ -34,12 +34,14 @@ export const eventKinds = [
   "control",
   "window",
   "diagnostic",
+  "client",
 ] as const satisfies readonly SessionEvent["kind"][];
 
 export type EventKind = (typeof eventKinds)[number];
 
 export type Request = { readonly id: string } & (
   | { readonly op: "status" }
+  | { readonly op: "identify"; readonly name: string }
   | { readonly op: "sessions" }
   | {
       readonly op: "subscribe";
@@ -133,6 +135,9 @@ export interface Status {
   readonly written: number;
   readonly recording: RecordingHealth;
   readonly clients: number;
+  readonly connected: readonly (ClientOrigin & {
+    readonly controlling: boolean;
+  })[];
 }
 
 export type Message =
@@ -141,6 +146,7 @@ export type Message =
       readonly session: string;
       readonly name: string;
       readonly latest: number;
+      readonly client: number;
     }
   | {
       readonly type: "error";
@@ -148,6 +154,11 @@ export type Message =
       readonly id?: string;
       readonly code: ErrorCode;
       readonly message: string;
+    }
+  | {
+      readonly type: "identified";
+      readonly id: string;
+      readonly client: number;
     }
   | { readonly type: "status"; readonly id: string; readonly status: Status }
   | {
@@ -183,6 +194,7 @@ export type Message =
       readonly type: "revoked";
       readonly grant: number;
       readonly reason: LossReason;
+      readonly by?: ClientOrigin;
     }
   /** The command is recorded and queued. `settled` follows. */
   | { readonly type: "accepted"; readonly id: string; readonly seq: number }
@@ -271,6 +283,16 @@ export function parseRequest(bytes: Uint8Array): Request {
     case "sessions":
     case "unsubscribe":
       return { op, id };
+    case "identify": {
+      const { name } = object;
+      if (typeof name !== "string" || !/^[^\p{Cc}\p{Cs}]{1,64}$/u.test(name))
+        throw new RequestError(
+          "bad-request",
+          '"name" must have 1 to 64 Unicode code points and no control characters',
+          id,
+        );
+      return { op, id, name };
+    }
     case "acquire": {
       const { takeover = false } = object;
       if (typeof takeover !== "boolean")

@@ -38,6 +38,7 @@ export class Window {
   readonly #lent = new Map<Holder, Size>();
   #holder: Holder | undefined;
   #applied: Applied;
+  #lender: Holder | undefined;
   #cancel: (() => void) | undefined;
 
   /** `apply` hears of each change. It must not call back into this. */
@@ -55,6 +56,11 @@ export class Window {
   /** The size in effect, which the server is told when it asks. */
   get applied(): Applied {
     return this.#applied;
+  }
+
+  /** Whose size is in effect, if it comes from a client. */
+  get lender(): Holder | undefined {
+    return this.#lender;
   }
 
   /**
@@ -103,7 +109,10 @@ export class Window {
 
   #change(isAtOnce: boolean): void {
     this.close();
-    if (isSame(this.#wanted(), this.#applied)) return;
+    if (isSame(this.#wanted(), this.#applied)) {
+      this.#lender = this.#applied.lent ? this.#holder : undefined;
+      return;
+    }
     if (isAtOnce) {
       this.#settle();
       return;
@@ -118,6 +127,7 @@ export class Window {
     const wanted = this.#wanted();
     if (isSame(wanted, this.#applied)) return;
     this.#applied = wanted;
+    this.#lender = wanted.lent ? this.#holder : undefined;
     this.#apply(wanted);
   }
 }

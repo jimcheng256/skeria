@@ -27,6 +27,7 @@ export class Service {
   readonly #options: ServiceOptions;
   readonly #clients = new Map<Client, Promise<void>>();
   #stopping = false;
+  #lastClient = 0;
 
   constructor(options: ServiceOptions) {
     this.#options = options;
@@ -39,12 +40,26 @@ export class Service {
       return;
     }
     const client = new Client({
+      number: ++this.#lastClient,
       streams: connection,
       close: () => {
         connection.close();
       },
       session,
-      status: () => ({ ...session.status(), pid, clients: this.#clients.size }),
+      status: () => {
+        const connected = [...this.#clients.keys()]
+          .filter((client) => client.connected)
+          .map((client) => ({
+            ...client.origin,
+            controlling: client.controlling,
+          }));
+        return {
+          ...session.status(),
+          pid,
+          clients: connected.length,
+          connected,
+        };
+      },
     });
     const done = client
       .run()
@@ -57,9 +72,15 @@ export class Service {
     this.#clients.set(client, done);
   }
 
+  /** Record departures before the session closes its history. */
+  endClients(): void {
+    this.#stopping = true;
+    for (const client of this.#clients.keys()) client.leave();
+  }
+
   /** Send clients what is left and disconnect them all. */
   async stop(): Promise<void> {
-    this.#stopping = true;
+    this.endClients();
     const clients = [...this.#clients];
     const farewells = clients.map(([client]) =>
       client.stop().catch(() => undefined),

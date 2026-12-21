@@ -6,8 +6,20 @@ import type { StyledText } from "./styled-text.ts";
 
 export const recordVersion = 1;
 
-/** What happened. The kind also implies who caused it. */
-export type EventBody =
+export interface ClientOrigin {
+  readonly number: number;
+  readonly name?: string;
+}
+
+export type ClientLifecycle = {
+  readonly kind: "client";
+  readonly state: "identified" | "left";
+  readonly client: ClientOrigin & { readonly name: string };
+};
+
+/** What happened, and which client caused it if known. */
+export type EventBody = { readonly client?: ClientOrigin } & (
+  | ClientLifecycle
   /** A connection opened. */
   | {
       readonly kind: "connection";
@@ -70,7 +82,8 @@ export type EventBody =
       readonly grant: number;
     }
   /** The kernel dropped or could not interpret something. */
-  | { readonly kind: "diagnostic"; readonly message: string };
+  | { readonly kind: "diagnostic"; readonly message: string }
+);
 
 /** Where a command came from. */
 export interface InputSource {

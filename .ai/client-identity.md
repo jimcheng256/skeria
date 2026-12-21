@@ -37,7 +37,7 @@ It leaves for later knit's `causedBy`, a reference that a client supplies to the
 ### In the client protocol
 
 - **`hello` gains `client`,** the connection's number, so that a client can recognise its own events without a prefix of its own.
-- **`identify { name }`** gives the connection a name, or a new one. The answer is `identified`, with the client's number. A name has 1 to 64 characters, none of them a control character, and is otherwise free. Sending the same name again changes nothing and records nothing. The number never changes.
+- **`identify { name }`** gives the connection a name, or a new one. The answer is `identified`, with the client's number. A name has 1 to 64 Unicode code points. Control characters (C0, DEL and C1) and unpaired surrogates are invalid. Sending the same name again changes nothing and records nothing. The number never changes.
 - **`status`** keeps `clients`, the count, and gains `connected`: one entry for each client, `{ number, name?, controlling }`, in the order they connected. It includes the client that asked.
 - **`revoked`** gains `by`, the origin of the client that took control, when the reason is `takeover`.
 
@@ -60,7 +60,7 @@ Every event that a client causes gains `client`, the origin: `{ number, name? }`
   - `state: "identified"`, with its `name`, when it first identifies and each time it changes its name;
   - `state: "left"` when a client that identified disconnects.
 
-  A connection that never identifies, such as `ske status`, records none. The kind is in the history and in `ske replay --json`, but not among the kinds that `ske play` and `ske tail` show, as with `window`.
+  A named client still attached during orderly shutdown records `left` before the history closes. A connection that never identifies, such as `ske status`, records none. The kind is in the history and in `ske replay --json`, but not among the kinds that `ske play` and `ske tail` show, as with `window`.
 
 - **Events that no client caused have no origin:** output, options, the kernel's own GMCP messages, `input-failed`, a connection that the game or the network ended, and a stop by a signal.
 - **Older events have no origin either,** so the field is optional. The record version stays 1, and so does the protocol's.
@@ -91,14 +91,14 @@ Each is reviewed before the next begins.
 - **Each attributed event** carries the right origin, with and without a name, and output carries none. Two clients of the same name are told apart by number.
 - **`status`** lists clients in order, with the one in control, and forgets one that leaves.
 - **`revoked`** names who took control.
-- **`ske`:** the TUI and plain play identify, and identify again after reconnecting and rejoining; `ske tail` identifies; `ske send` identifies, and its `input` event says so; `ske status` does not identify, and records nothing. The TUI and plain play name who took control. `ske status` lists the clients.
+- **`ske`:** the TUI and plain play identify, and the TUI identifies again after reconnecting and rejoining; `ske tail` identifies; `ske send` identifies, and its `input` event says so; `ske status` does not identify, and records nothing. The TUI and plain play name who took control. `ske status` lists the clients.
 
 ## Decisions in this plan
 
 1. Every connection has a number, given by the kernel, counting up and never changed or reused within a kernel run.
 2. A name is a label, chosen by the client, which may change it at any time. The kernel never interprets it, and names need not be unique.
 3. Every event that a client causes records its origin, with its name at the time if it has one.
-4. A named client's arrival, renaming and departure are `client` events.
+4. A named client's arrival, renaming and departure are `client` events. Names are advisory display labels. A rejoin gives the new socket its own number, and in-flight commands still reconcile by request ID.
 5. Long-lived `ske` commands, and one-shot commands that cause events, identify with the command's name as typed. Queries do not.
 6. The record and protocol versions stay 1; the new fields are optional.
 

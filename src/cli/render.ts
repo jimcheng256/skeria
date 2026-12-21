@@ -9,7 +9,7 @@ import { closeReason } from "../transport/upstream.ts";
  * would crowd out the lines when only the last few events are wanted.
  */
 export const readableKinds = eventKinds.filter(
-  (kind) => kind !== "gmcp" && kind !== "window",
+  (kind) => kind !== "gmcp" && kind !== "window" && kind !== "client",
 );
 
 export interface RenderOptions {
