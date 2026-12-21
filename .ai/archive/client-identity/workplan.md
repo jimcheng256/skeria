@@ -1,6 +1,6 @@
 # Workplan: clients that say who they are
 
-Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Architecture](architecture.md)
+Agreed and completed 2026-12-20 · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md)
 
 ## Goal
 
@@ -8,7 +8,7 @@ A client can tell the kernel who it is, in a name it chooses and may change. The
 
 This comes before the [Telnet bridge](#left-for-later), whose MUD clients would each identify themselves, but it is useful without it: today the history says that grant 3 took control from grant 2, and not that the TUI took it from a script.
 
-## Where things stand
+## Before implementation
 
 - **Clients are anonymous.** The kernel sends `hello` first, with the session's ID, its name and its latest event. No request carries anything about the client.
 - **`status` counts clients** in `clients`, and says only whether one has control, in `controlled`.
@@ -17,7 +17,7 @@ This comes before the [Telnet bridge](#left-for-later), whose MUD clients would 
 
 ## From atelier
 
-The [knit record design](../../atelier/docs/KnitRecordAndBus.md#the-record) worked out the same question for knit's event-sourced log. This plan takes from it:
+The [knit record design](../../../../atelier/docs/KnitRecordAndBus.md#the-record) worked out the same question for knit's event-sourced log. This plan takes from it:
 
 - **An origin with a number and an optional name.** knit's `Origin` was `{ kind: "client"; id: number; principal?: string }`: the hub numbers each connection, and a client may add a principal. Here, the number tells apart every connection, and stays the same for as long as it lasts, while the name is the client's to choose and change.
 - **Attribution is supplied by the client and not interpreted.** The kernel stores, orders and attributes; it never decides anything by a name. This matches "all clients are trusted".
@@ -78,10 +78,12 @@ Every event that a client causes gains `client`, the origin: `{ number, name? }`
 
 0. **This workplan.**
 1. **The kernel.** Client numbers, `hello.client`, `identify` and `identified`, renaming, `client` events, the origin on each event above, `connected` in `status`, `by` in `revoked`, and `docs/client-protocol.md`. Unit tests for the rules on names, and service tests for each event's origin.
+   Implemented in `8de96dd`.
 2. **The `ske` clients.** Identifying in the TUI, plain play, `tail`, `send` and `disconnect`; naming who took control; `ske status` listing clients. Packaged tests, and `docs/usage.md`.
+   Implemented in `fabe9f3`.
 3. **Documentation.** The architecture, the decisions and the handoff.
 
-Each is reviewed before the next begins.
+All increments were reviewed. The handoff check passed, including 108 packaged tests.
 
 ## Verification
 

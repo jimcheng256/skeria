@@ -90,6 +90,15 @@ From the [workplan](archive/games-config-and-window-size/workplan.md#decisions-i
 9. **Reconnecting reads the file again before it connects.** A running session never rereads it.
 10. **Configured games are listed on the start screen only.** `ske list` stays about sessions, for scripts.
 
+## 2026-12-20: Client identity and attribution
+
+From the [workplan](archive/client-identity/workplan.md#decisions-in-this-plan).
+
+1. **Connection numbers identify sockets.** The kernel assigns them in acceptance order and keeps them for the life of the socket. Numbers are scoped to the kernel run. A TUI rejoin gets a new number and still reconciles in-flight commands by request ID.
+2. **Names are display labels.** Clients may rename themselves or share a name. The kernel accepts 1 to 64 Unicode code points, excluding control characters and unpaired surrogates. Repeating the current name records no event.
+3. **Attribution is stored with each client-caused event.** The origin holds the connection number and its name at the time, so renaming leaves earlier records intact. The journal records named clients identifying, renaming and leaving, including departures on orderly shutdown. Protocol and record versions remain 1.
+4. **Built-in clients that play, follow, send or request disconnect identify.** Queries remain anonymous. Status shows the roster and who controls the session. Takeover notices include the new holder's origin and play displays its name or number.
+
 ## Future concerns
 
 Not to be addressed now.

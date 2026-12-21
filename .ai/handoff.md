@@ -4,7 +4,7 @@ Updated 2026-12-20
 
 ## Where things stand
 
-Six workplans are complete and archived:
+Seven workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
@@ -12,6 +12,7 @@ Six workplans are complete and archived:
 - [Older history in the TUI](archive/tui-history-backfill/workplan.md): manual paging, a 10,000-entry scrollback cap and two internal automatic modes. The default is manual loading.
 - [Reconnect and rejoin in the TUI](archive/tui-reconnect/workplan.md): Ctrl-R connects again after a session ends, with a divider between sessions. One automatic attempt, or Ctrl-R, rejoins a session that is still running after the TUI loses its socket. Earlier sessions give way to older pages of the current one.
 - [The configuration file, and the window size](archive/games-config-and-window-size/workplan.md): `config.toml` with games by name, `ske NAME` and `ske play NAME` that start a game, games on the start screen, and Ctrl-R reading the file again. The game is told a fixed size, or under follow, the size that the client in control lends, which the TUI does.
+- [Client identity](archive/client-identity/workplan.md). Kernels number connections, record client origins and named departures, show the connected roster in status, and identify who took control.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
@@ -27,9 +28,8 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **Clients that say who they are.** [The workplan](client-identity.md) is agreed, and no work has started. Clients name themselves with `identify`, the kernel numbers every connection, and the history records which client caused each event. It comes before a Telnet bridge for traditional MUD clients.
-2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
-3. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
+1. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
+2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
 
 Smaller items and ideas left over from the first workplan:
 

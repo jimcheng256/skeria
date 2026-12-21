@@ -1,6 +1,6 @@
 # Skeria architecture
 
-Updated 2026-12-19 · [Overview](overview.md) · [Decisions](decisions.md) · [Handoff and next steps](handoff.md)
+Updated 2026-12-20 · [Overview](overview.md) · [Decisions](decisions.md) · [Handoff and next steps](handoff.md)
 
 This describes what is built. The [archived stage notes](archive/first-release/) have the evidence behind it. [docs/client-protocol.md](../docs/client-protocol.md) is the reference for the client protocol.
 
@@ -89,11 +89,14 @@ Input from the game passes through a fixed sequence of state machines. Each has 
 
 ## Clients
 
+- **The kernel numbers each accepted socket.** `hello.client` gives its number, counted from 1 and never reused within a kernel run. Reconnecting or rejoining opens a fresh socket. A name supplied by `identify` is a display label that may change or be shared by several clients.
+- **Client-caused events carry their origin.** The event stores the connection number and its name at attribution time, if it has one. Identifying, renaming and leaving produce `client` events for named connections. On orderly shutdown, the upstream close is recorded, client departures are recorded, and history is flushed before the kernel sends `bye`. Earlier records can omit the origin.
+- **Clients can see who is connected and who took control.** `status.connected` lists every connection in acceptance order with its number, optional name, and control state. A takeover notice carries the new holder's origin. The built-in clients identify when they play, tail, send or disconnect, and the TUI identifies on each new socket.
 - **A subscription is a position in the history.** The kernel reads from memory, or from disk for a client that is far behind. There is no queue for each client, no overflow and no seam between replayed and live events. A slow client is never disconnected for it, and delays nobody.
 - **Control is a numbered grant.** One client has it at a time, and any client may take it. Numbers are never reused, so a client that was suspended during a takeover cannot send with its old one. A takeover discards what the last holder had queued.
-- **Nothing is ever sent twice.** The outcome of a command is written, discarded or uncertain. A client that lost the answer looks for its request ID in the history.
+- **Nothing is ever sent twice.** The outcome of a command is written, discarded or uncertain. A client that lost the answer looks for its request ID in the history, including after rejoining with a fresh connection number.
 - **A session in storage is whole or gone.** Whoever records or removes it holds a lock in its folder. Removal renames the folder before deleting it, and the next removal finishes one that was interrupted.
-- **A complete session ends with the event that its connection closed.** If that is missing from storage, the end was lost or the session is still running. `bye` counts the events at the end that could not be saved.
+- **The upstream close event marks the end of the session.** Client departures can follow it. If the close is missing from storage, the end was lost or the session is still running. `bye` counts the events at the end that could not be saved.
 - **A client may lend the size of its window,** without control. The kernel keeps each client's latest, uses it while that client has control under follow, and forgets it when the client leaves. Lending is optional: a client that does not show the game's lines as they arrive does not lend.
 - **Replay cannot send,** because the history has no path to the connection. A client must itself avoid acting on replayed events.
 
