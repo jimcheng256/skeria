@@ -116,7 +116,7 @@ From the [workplan](archive/telnet-bridge/workplan.md#decisions-in-this-plan).
 
 ## 2026-12-21: Numbers for clients that take part
 
-From the [workplan](participant-numbers.md#decisions-in-this-plan). This revises decision 1 of client identity.
+From the [workplan](archive/participant-numbers/workplan.md#decisions-in-this-plan). This revises decision 1 of client identity.
 
 1. **A client number names a client that takes part in a session,** not every socket. It is given on the first request that can cause an event or that other clients can see: `identify`, `subscribe`, `acquire`, `commit`, `resize` or `disconnect`.
 2. **`hello` no longer carries the number.** `identified` and `acquired` do. The protocol version stays 1.

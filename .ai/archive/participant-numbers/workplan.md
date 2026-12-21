@@ -1,6 +1,6 @@
 # Workplan: numbers for clients that take part
 
-Agreed 2026-12-21 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Architecture](architecture.md) · [Client identity](archive/client-identity/workplan.md)
+Agreed and completed 2026-12-21 · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md) · [Client identity](../client-identity/workplan.md)
 
 ## Goal
 
@@ -8,7 +8,7 @@ Only clients that take part in a session get a client number. A connection that 
 
 ## Before implementation
 
-- **The kernel numbers every socket it accepts,** in `Service.accept`, and sends the number in `hello`. See [client identity](archive/client-identity/workplan.md), decision 1.
+- **The kernel numbers every socket it accepts,** in `Service.accept`, and sends the number in `hello`. See [client identity](../client-identity/workplan.md), decision 1.
 - **`status` lists every connection,** the requester included, in `connected`, and counts them in `clients`.
 - **Every short-lived query uses a number up.** `ske status` connects, asks for `status` and disconnects. `ske list`, `ske stop`, `ske shutdown` and the start screen do the same for every running kernel.
 - **Only the bridge reads `hello.client`,** to recognise itself as the holder of control. `ske` and the TUI do not.
@@ -39,7 +39,7 @@ A connection takes part from its first request that can cause an event or that o
 
 ### Numbers
 
-- **A number is given when a connection first takes part,** counting up from 1 in each kernel run, and is kept for as long as the socket lasts. It is never reused. This revises [client identity](decisions.md#2026-12-20-client-identity-and-attribution) decision 1, under which every accepted socket had one.
+- **A number is given when a connection first takes part,** counting up from 1 in each kernel run, and is kept for as long as the socket lasts. It is never reused. This revises [client identity](../../decisions.md#2026-12-20-client-identity-and-attribution) decision 1, under which every accepted socket had one.
 - **The history does not change.** Every event that a client causes already comes after it has taken part, so it always has a number.
 
 ### In `ske`
@@ -53,6 +53,9 @@ A connection takes part from its first request that can cause an event or that o
 1. **The kernel and the protocol.** Numbers given on taking part; `hello` without `client`; `acquired` with it; `status` listing participants only; the bridge reading its number from `identified`. `docs/client-protocol.md`. Service tests for each request in the table, for questions that take no number, and for the limit of 32.
    Implemented in `90035c1`. `KernelClient.identify` now returns the number. `ske list` and `ske shutdown` no longer subtract one from each kernel's count for themselves. Packaged tests that counted the asker among the clients were corrected, and a new one checks that `status` and `list` use no numbers up.
 2. **Documentation.** `docs/usage.md` where it describes `status`, and the architecture, decisions and handoff.
+   Implemented in `3edaec9`.
+
+All increments were reviewed. The handoff check passed, including 110 packaged tests.
 
 ## Verification
 
