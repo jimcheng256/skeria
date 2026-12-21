@@ -1,6 +1,6 @@
 # Workplan: inspect saved sessions
 
-Core report committed, remaining increments ready for feature review, 2026-12-21 · [Handoff](../handoff.md) · [Architecture](../architecture.md) · [Client protocol](../../docs/client-protocol.md)
+Approved and completed 2026-12-21 · [Handoff](../../handoff.md) · [Architecture](../../architecture.md) · [Client protocol](../../../docs/client-protocol.md)
 
 ## Goal
 
@@ -8,7 +8,7 @@ Use the same command on Skeria journals from different games. A maintainer shoul
 
 ## Command and data
 
-Propose `ske inspect SESSION` for a readable report and `ske inspect SESSION --json` for a single structured report with an explicit schema version. Use the same saved-session lookup and history reader as `ske replay`. A running session is inspected through the stored history visible to that read. Report the sequence coverage and whether a close was observed. An absent close can mean the session is still running or its end was never saved. Missing fields in older records, such as client attribution, mean unknown.
+Use `ske inspect SESSION` for a readable report and `ske inspect SESSION --json` for a single structured report with an explicit schema version. Use the same saved-session lookup and history reader as `ske replay`. A running session is inspected through the stored history visible to that read. Report the sequence coverage and whether a close was observed. An absent close can mean the session is still running or its end was never saved. Missing fields in older records, such as client attribution, mean unknown.
 
 Read in sequence order and aggregate as records arrive, with bounded distributions, ranked examples and optional inventories. Define their limits and disclose overflow. Include denominators and units. Report gaps and their reasons under the history reader's semantics. Any integrity claim is limited to the records and gaps that reader exposes. Use recorded timestamps for descriptive timing, accounting for wall-clock jumps and lines timestamped at their first byte. Keep sequence numbers as the authoritative ordering and the way back to replay.
 
@@ -36,12 +36,10 @@ The command itself reads saved history without an IPC connection or upstream acc
 
 ## Increments and review boundaries
 
-0. **Review this draft.** Confirm the first implementation increment and which metrics belong in it before coding.
+0. **Plan review.** The user approved the core report before implementation.
 1. **Core report.** Add session lookup, a streaming summary, readable and versioned JSON output, and the initial coverage, storage and line metrics. Document the command in `docs/usage.md`. Reviewed and committed in `c89efbe`.
-2. **Signals and workload.** Add the protocol, client, prompt and timing metrics above. Metric units, bucket semantics and example limits are described below. Review with distinct synthetic sessions that produce different conclusions.
-3. **Client workflows.** The [usage guide](../../docs/usage.md#find-data-for-an-external-client) covers structured and text observers, sequence lookups, and converting the reported workload into synthetic fixtures. The protocol guide links to it. Review the feature and documentation before closing and archiving the plan.
-
-Confirm each next increment before implementation, commit or push.
+2. **Signals and workload.** Add the protocol, client, prompt and timing metrics above. Metric units, bucket semantics and example limits are described below. Implemented and tested in `961cfd5`.
+3. **Client workflows.** The [usage guide](../../../docs/usage.md#find-data-for-an-external-client) covers structured and text observers, sequence lookups, and converting the reported workload into synthetic fixtures. The protocol guide links to it. Documented in `961cfd5`. The user tested the report and approved closing the plan.
 
 ## Verification
 
@@ -50,13 +48,15 @@ Confirm each next increment before implementation, commit or push.
 - Check that summaries and example selection are deterministic for a fixed input. Exercise high diversity in package names and sustained volume to verify aggregate bounds and overflow reporting.
 - Run packaged CLI tests for text and JSON, session lookup, and errors, using local synthetic fixtures. Run `npm run check` before handoff.
 
+The full check passed, including 114 packaged tests. A synthetic scan ran while records were appended, and two subsequent scans of the fixed 80,000-event journal returned identical JSON. The saved-history test and synthetic replay checks were read-only.
+
 ## Core report decisions
 
 - Keep one counter per supported event kind, ending and control meaning, with an `other` counter for values the reader accepts but the report does not recognize. Report missing line text separately.
 - Use fixed Unicode code-point length buckets, retain up to ten longest nonempty lines (earliest sequence breaks ties), and retain the first ten gap ranges alongside totals by reason.
 - Measure stored bytes separately from the streaming read. A live report can include a partial final record and the stored byte count can cover newer writes.
 
-## Signal report decisions for review
+## Signal report decisions
 
 - Keep the first 128 entries per option, package and client inventory and show how many events fall outside it. Cap option-transition, charset, window and earlier-line examples at ten each.
 - Match the first line after the most recent text input in the same generation, clearing the comparison at a gap or connection event. The first-byte timestamp comparison surfaces prompt candidates and applies no game-specific rule.

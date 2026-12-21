@@ -4,7 +4,7 @@ Updated 2026-12-21
 
 ## Where things stand
 
-Nine workplans are complete and archived:
+Ten workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
@@ -15,6 +15,7 @@ Nine workplans are complete and archived:
 - [Client identity](archive/client-identity/workplan.md). Kernels number connections, record client origins and named departures, show the connected roster in status, and identify who took control.
 - [The Telnet bridge](archive/telnet-bridge/workplan.md). `ske bridge NAME` lets traditional MUD clients play a running session at `127.0.0.1` port 7575, with the main view only. The user tried it by hand with a MUD client against the local practice game.
 - [Numbers for clients that take part](archive/participant-numbers/workplan.md). Only a connection that identifies, subscribes, asks for control, commits, lends a size or disconnects gets a client number, so `ske status` and other questions use none up and are not listed. `hello` no longer has `client`.
+- [Inspect saved sessions](archive/session-inspect/workplan.md). `ske inspect SESSION` summarizes saved history, storage, lines, protocol signals and workload. The usage guide shows how to follow report references into replay and use the findings to build external clients.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
@@ -28,11 +29,10 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 ## Possible next steps
 
-Draft candidates and work in review.
+Draft, for the user to review.
 
 1. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. It should also let a game name a Telnet port, which starts a [bridge](archive/telnet-bridge/workplan.md#left-for-later) that joins or starts the game's session; at its end, decide whether a bridge should outlive its session, and whether one bridge should serve every configured game. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
-3. **Inspect saved sessions.** The [workplan](session-inspect/workplan.md) has a core report for history coverage, storage and lines on the `session-inspect` branch. The expanded report and the documented external client workflows are ready for feature review.
 
 Smaller items and ideas left over from the first workplan:
 
