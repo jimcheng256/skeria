@@ -221,4 +221,86 @@ test("an option can be asked for, once", () => {
   }
 });
 
+test("an answer to a request is accepted on a side that offers are not", () => {
+  const { negotiation, taken } = negotiate(() => [{ code: 200, accepts: [] }]);
+  negotiation.receive(DO, 200);
+  equal(taken(), [["reply", 255, WONT, 200]], "an offer is refused");
+  negotiation.request("local", 200, true);
+  equal(taken(), [["reply", 255, WILL, 200]]);
+  equal(negotiation.isEnabled("local", 200), false, "not before the answer");
+  negotiation.receive(DO, 200);
+  equal(taken(), [["local", 200, true]], "no reply to an answer");
+  negotiation.request("local", 200, true);
+  equal(taken(), [], "nothing to ask for");
+  negotiation.request("local", 200, false);
+  equal(
+    taken(),
+    [
+      ["reply", 255, WONT, 200],
+      ["local", 200, false],
+    ],
+    "off at once",
+  );
+  negotiation.receive(DONT, 200);
+  equal(taken(), [], "the agreement needs no answer");
+  negotiation.receive(DO, 200);
+  equal(taken(), [["reply", 255, WONT, 200]], "a new offer is refused");
+});
+
+test("a refused request leaves the option off", () => {
+  const { negotiation, taken } = negotiate(() => [{ code: 200, accepts: [] }]);
+  negotiation.request("remote", 200, true);
+  negotiation.receive(WONT, 200);
+  equal(taken(), [["reply", 255, DO, 200]]);
+  equal(negotiation.isEnabled("remote", 200), false);
+});
+
+test("a request waits for the answer to the one before it", () => {
+  const { negotiation, taken } = negotiate(() => [{ code: 200, accepts: [] }]);
+  // On, then off before the answer: the answer turns it on, and it is turned
+  // off again at once.
+  negotiation.request("local", 200, true);
+  negotiation.request("local", 200, false);
+  equal(taken(), [["reply", 255, WILL, 200]]);
+  negotiation.receive(DO, 200);
+  equal(taken(), [
+    ["local", 200, true],
+    ["reply", 255, WONT, 200],
+    ["local", 200, false],
+  ]);
+  negotiation.receive(DONT, 200);
+  equal(taken(), []);
+  // On, off and on again before the answer: only the last counts.
+  negotiation.request("local", 200, true);
+  negotiation.request("local", 200, false);
+  negotiation.request("local", 200, true);
+  negotiation.receive(DO, 200);
+  equal(taken(), [
+    ["reply", 255, WILL, 200],
+    ["local", 200, true],
+  ]);
+  // Off, then on before the agreement: asked for again once it comes.
+  negotiation.request("local", 200, false);
+  negotiation.request("local", 200, true);
+  negotiation.receive(DONT, 200);
+  equal(taken(), [
+    ["reply", 255, WONT, 200],
+    ["local", 200, false],
+    ["reply", 255, WILL, 200],
+  ]);
+  negotiation.receive(DO, 200);
+  equal(taken(), [["local", 200, true]]);
+});
+
+test("only listed options can be requested", () => {
+  const { negotiation } = negotiate(() => []);
+  let thrown = false;
+  try {
+    negotiation.request("local", 200, true);
+  } catch (error) {
+    thrown = error instanceof RangeError;
+  }
+  equal(thrown, true);
+});
+
 await runSuite();

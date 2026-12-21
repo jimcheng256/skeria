@@ -29,18 +29,20 @@ export interface OptionHandler {
 /**
  * A Telnet option that Skeria supports. Each has a file of its own in this
  * folder and a place in the list in `index.ts`. Options do not know each other.
+ * `Context` is what each connection gives its options: Skeria's own
+ * description as a client, or whatever a server side needs.
  */
-export interface TelnetOption {
+export interface TelnetOption<Context = ClientDescription> {
   readonly code: number;
-  /** The sides on which the server may turn it on. */
+  /**
+   * The sides that the other end may offer or ask for. Whatever it says in
+   * answer to our own request is accepted on any side.
+   */
   readonly accepts: readonly Side[];
   /** The side to offer or ask for when the connection opens, if any. */
   readonly asks?: Side;
   /** Hear subnegotiations even while the option is off. */
   readonly alwaysListens?: boolean;
   /** Called once for every connection. Absent if being on is all there is. */
-  readonly open?: (
-    channel: OptionChannel,
-    description: ClientDescription,
-  ) => OptionHandler;
+  readonly open?: (channel: OptionChannel, context: Context) => OptionHandler;
 }

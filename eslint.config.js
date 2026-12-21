@@ -68,6 +68,33 @@ export default defineConfig(
     },
   },
   {
+    files: ["src/bridge/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "**/kernel/**",
+                "**/storage/**",
+                "**/transport/**",
+                "**/service/server.ts",
+                "**/service/client.ts",
+              ],
+              message: "The bridge may reach a kernel only through its socket.",
+            },
+            {
+              group: ["**/session/**"],
+              allowTypeImports: true,
+              message: "The bridge may reach a kernel only through its socket.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Only one file may use the TOML package, so that it can be replaced.
     files: ["**/*.ts"],
     ignores: ["src/config/toml.ts"],

@@ -51,14 +51,14 @@ The bridge is the server side of the Telnet connection.
 | ECHO     | Offers `WILL ECHO` while the game echoes (a password), and `WONT ECHO` after. Never echoes what is typed     |
 | EOR      | Offers `WILL EOR`. A client that agrees gets `IAC EOR` after each prompt; others get `IAC GA`                |
 | NAWS     | Asks `DO NAWS`. Each size the client reports is lent with `resize`. It takes effect only under follow, in control |
-| SGA      | Accepts `DO SGA` if asked, so as not to confuse clients. Prompts still carry GA or EOR                     |
+| SGA      | Refused on both sides, so that GA still marks prompts for a client that refuses EOR. With ECHO on and SGA off, BSD `telnet` hides a password but still sends whole lines |
 | Others   | Refused, including TTYPE, CHARSET, GMCP, MCCP, MSDP and MXP                                                |
 
 Options are listed and handled as on the client side: a file for each and a list. The bridge reuses `Tokenizer` and, if a small change lets it take a different description, `Negotiation`. Otherwise it gets a short negotiator of its own. Increment 1 decides.
 
 ### Output
 
-- **A line is sent as the game sent it.** Its `text` with its `controls` put back is the original line, apart from invalid UTF-8. `broken` controls are left out, as they are for a terminal. Each line ends with CRLF. Every IAC is doubled.
+- **A line is sent as the game sent it.** Its `text` with its `controls` put back is the original line, apart from invalid UTF-8. `broken` controls are left out, as they are for a terminal. Each line ends with CRLF, and a CR alone is followed by NUL. Output is UTF-8, which never contains the byte 255, so there is no IAC to double.
 - **The tail is sent as it grows,** so that a prompt without a mark, such as `Name: `, appears at once. The bridge remembers how much of the current tail the client has. When the next tail or the `line` that ends it extends that, only the rest is sent. If it does not, which should not happen, the bridge sends a line break and the whole of it.
 - **Prompts are marked for the client.** A line ending in `ga`, `eor` or `committed` gets no line break, and `IAC EOR` or `IAC GA`. A line ending in `limit` gets none either, and `closed` gets CRLF.
 - **Other events are notices,** as in `ske play --plain`: connecting and disconnecting, who took control, commands that failed, and commands that other clients sent (`> look`). The client's own commands are not shown again, because it shows them itself. A notice begins with `-- `, ends with CRLF, and starts on a line of its own if a tail is showing.
@@ -79,14 +79,15 @@ Options are listed and handled as on the client side: a file for each and a list
 ## Increments
 
 0. **This workplan.**
-1. **Telnet as a server.** `listenTcp` on loopback in `src/runtime/`, with a probe for a client that leaves before it is accepted. The bridge's options; an input line collector; an output encoder that doubles IAC, ends lines and marks prompts. Unit tests, including every place a read can end, as `test/txiki/seams.ts` does for the client side.
+1. **Telnet as a server.** `listenLoopback` in `src/runtime/local-server.ts`, with a probe check for a client that leaves before it is accepted. The bridge's options; an input line collector; output that ends lines and marks prompts. Unit tests, including every place a read can end, as `test/txiki/seams.ts` does for the client side.
+   Built: `Negotiation` takes any context for its options, can ask for an option during a connection with `request`, and accepts an answer to its own request on a side that it would refuse as an offer. TCP clients that close or reset before they are accepted did not end the process in the probe, but the listener keeps the guard that Unix sockets need. `src/bridge/` has the options, `TypedLines` and `TelnetPeer`, and an ESLint rule that keeps the kernel out of it.
 2. **`ske bridge`.** One kernel socket for each Telnet connection; identifying; recent history; lines, tails and notices; sending under control; ECHO and NAWS; ending with the session and with a signal. Packaged tests against the local practice game with a scripted Telnet client. `docs/usage.md`.
 3. **Documentation.** The overview, architecture, decisions and handoff.
 
 ## Verification
 
 - **Negotiation:** the bridge's offers; a client that agrees to each, refuses each, or says nothing; NAWS before and after agreement, malformed and zero sizes; reads that end at every byte.
-- **Output:** a line with styles and unknown controls arrives byte for byte; IAC in text is doubled; a growing tail is sent once, never repeated; a tail that a `line` ends; prompts with GA, EOR and committed, to clients with and without EOR.
+- **Output:** a line with styles and unknown controls arrives byte for byte; ÿ arrives as UTF-8, not as IAC; a growing tail is sent once, never repeated; a tail that a `line` ends; prompts with GA, EOR and committed, to clients with and without EOR.
 - **Input:** CR LF, CR NUL and LF; a line split across reads, including inside a UTF-8 character and an IAC; empty lines; an over-long line.
 - **Sessions:** two Telnet clients and the TUI on one session, each listed in `status` with its name; a takeover named in the Telnet client's notice; password input hidden with ECHO and left out of the history; `bye` closes every Telnet client and the bridge; stopping the bridge leaves the session running; the 33rd client is refused politely.
 - **By hand, with the user's approval of the client:** Mudlet or TinTin++ against the local practice game. No live game.

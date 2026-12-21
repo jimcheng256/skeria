@@ -170,6 +170,58 @@ const checks: Record<string, () => Promise<Detail>> = {
       return {};
     }),
 
+  "TCP clients that close or reset before they are accepted end nothing":
+    async () => {
+      // Unix sockets need a guard for this (see src/runtime/local-server.ts).
+      // A reset is a close with SO_LINGER at 0.
+      const { PosixSocket } = await import("tjs:posix-socket");
+      const { AF_INET, SOCK_STREAM, SOL_SOCKET } = PosixSocket.defines;
+      const soLinger = 0x80;
+      const listener = await tjs.listen("tcp", "127.0.0.1", 0);
+      try {
+        const { readable, localPort } = await listener.opened;
+        for (let index = 0; index < 4; index++) {
+          const socket = new PosixSocket(AF_INET, SOCK_STREAM, 6);
+          socket.connect(PosixSocket.createSockaddrIn("127.0.0.1", localPort));
+          await sleep(20);
+          if (index % 2 === 1)
+            socket.setopt(
+              SOL_SOCKET,
+              soLinger,
+              new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]),
+            );
+          socket.close();
+        }
+        await sleep(100);
+        const reader = readable.getReader();
+        const peers: string[] = [];
+        for (let index = 0; index < 4; index++) {
+          const { value } = await withDeadline(
+            reader.read(),
+            patience,
+            "accept",
+          );
+          assert(value !== undefined, "no accepted connection");
+          const info = await value.opened.catch(() => undefined);
+          peers.push(info === undefined ? "failed" : info.remoteAddress);
+          value.close();
+        }
+        reader.releaseLock();
+        const second = await failureCode(
+          tjs
+            .listen("tcp", "127.0.0.1", localPort)
+            .then((other) => other.opened),
+        );
+        assert(
+          second === "EADDRINUSE",
+          `second listener got ${String(second)}`,
+        );
+        return { peers };
+      } finally {
+        listener.close();
+      }
+    },
+
   "a Unix socket echoes, rejects a second owner and cleans up": async () => {
     const dir = await tjs.makeTempDir("/tmp/skeria-probe-XXXXXX");
     try {
