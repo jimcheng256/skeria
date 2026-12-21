@@ -21,6 +21,7 @@ node_modules/
 /ske.exe
 
 # Local configuration and secrets
+/.codex/
 .env
 .env.*
 !.env.example
