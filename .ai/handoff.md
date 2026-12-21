@@ -28,10 +28,11 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 ## Possible next steps
 
-Draft, for the user to review. Nothing here is approved.
+Draft candidates and work in review.
 
 1. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. It should also let a game name a Telnet port, which starts a [bridge](archive/telnet-bridge/workplan.md#left-for-later) that joins or starts the game's session; at its end, decide whether a bridge should outlive its session, and whether one bridge should serve every configured game. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
+3. **Inspect saved sessions.** The [workplan](session-inspect/workplan.md) has a core report for history coverage, storage and lines on the `session-inspect` branch. Review that report before adding protocol, client and timing metrics.
 
 Smaller items and ideas left over from the first workplan:
 

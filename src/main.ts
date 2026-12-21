@@ -3,6 +3,7 @@ import {
   bridge,
   disconnect,
   home,
+  inspect,
   NoSuchSession,
   list,
   play,
@@ -50,6 +51,7 @@ Without a command, choose a session to play or start one. "ske NAME" is
                          127.0.0.1 port 7575
   list                   list current sessions, or with --all, saved ones
   replay SESSION         print a saved session
+  inspect SESSION        summarize saved history, storage and lines
   remove SESSION...      delete saved sessions for good
   prune                  list old sessions, or with --delete, delete them
   version                show the version and the commit it was built from
@@ -58,6 +60,7 @@ SESSION is an ID from list --all. The full ID works, too.
 
 Options:
   --json                 one JSON object per line (start, status, tail, list, replay)
+                         inspect: one versioned JSON report
   --all                  list: every saved session
   --force                shutdown: stop connected sessions, too
   --older-than AGE       prune: sessions that started longer ago, such as 90d
@@ -103,6 +106,7 @@ const commands: Readonly<Record<CommandName, Command>> = {
   list: { run: list, options: ["all", "json", "history"] },
   remove: { run: remove, options: ["history"] },
   prune: { run: prune, options: ["older-than", "keep", "delete", "history"] },
+  inspect: { run: inspect, options: ["json", "history"] },
   replay: { run: replay, options: ["json", "after", "history"] },
 };
 

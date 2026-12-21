@@ -35,6 +35,7 @@ ske status demo                 # is it connected and recording?
 ske stop demo                   # disconnect
 ske list --all                  # every saved session, and its size
 ske replay SESSION              # read one again, by its ID from the list
+ske inspect SESSION             # summarize its saved history
 ske remove SESSION              # delete one for good
 ```
 
@@ -129,6 +130,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | `bridge NAME`          | Lets MUD clients such as Mudlet or TinTin++ play a running session over Telnet, at `127.0.0.1` port 7575, until the session ends or you press Ctrl-C. See [the Telnet bridge](#the-telnet-bridge)                                                     |
 | `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder                                                                                  |
 | `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                                                                                         |
+| `inspect SESSION`      | Summarizes saved history, storage and output lines                                                                                                                                                                                                    |
 | `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                                                                                      |
 | `prune`                | Lists the saved sessions chosen by `--older-than`, `--keep` or both. With `--delete`, deletes them for good. Never chooses one that is being recorded                                                                                                 |
 | `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                                                                                                |
@@ -138,25 +140,34 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ## Options
 
-| Option             | Commands                                              | Meaning                                                                                                                         |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `--all`            | `list`                                                | List every saved session                                                                                                        |
-| `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                                                     |
-| `--take`           | `play`, `send`, `bridge`                              | Take control from another client. With `bridge`, each MUD client takes control when it connects                                 |
-| `--plain`          | `play`                                                | Play line by line, without taking over the screen                                                                               |
-| `--last N`         | `tail`, `play`, `bridge`                              | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json`                  |
-| `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                                            |
-| `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md)                          |
-| `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                                               |
-| `--keep SIZE`      | `prune`                                               | Choose the oldest sessions, until the rest fit in this much space                                                               |
-| `--delete`         | `prune`                                               | Delete what would otherwise only be listed                                                                                      |
-| `--history DIR`    | `start`, `serve`, `list`, `replay`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                                               |
-| `--size COLSxROWS` | `start`, `serve`                                      | The window size to tell the game, such as `80x24`, instead of the one in the configuration file or `100x24`                     |
-| `--follow`         | `start`, `serve`                                      | Let the client in control lend its window size. Without one lent, the game is told the size from `--size`, the file or `100x24` |
+| Option             | Commands                                                         | Meaning                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--all`            | `list`                                                           | List every saved session                                                                                                        |
+| `--force`          | `shutdown`                                                       | Disconnect and stop connected sessions, too                                                                                     |
+| `--take`           | `play`, `send`, `bridge`                                         | Take control from another client. With `bridge`, each MUD client takes control when it connects                                 |
+| `--plain`          | `play`                                                           | Play line by line, without taking over the screen                                                                               |
+| `--last N`         | `tail`, `play`, `bridge`                                         | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json`                  |
+| `--after N`        | `tail`, `replay`                                                 | Begin after event N. `--after 0` begins at the start                                                                            |
+| `--json`           | `start`, `status`, `tail`, `list`, `replay`                      | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md)                          |
+| `--json`           | `inspect`                                                        | Print one versioned JSON report                                                                                                 |
+| `--older-than AGE` | `prune`                                                          | Choose sessions that started longer ago than this                                                                               |
+| `--keep SIZE`      | `prune`                                                          | Choose the oldest sessions, until the rest fit in this much space                                                               |
+| `--delete`         | `prune`                                                          | Delete what would otherwise only be listed                                                                                      |
+| `--history DIR`    | `start`, `serve`, `list`, `replay`, `inspect`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                                               |
+| `--size COLSxROWS` | `start`, `serve`                                                 | The window size to tell the game, such as `80x24`, instead of the one in the configuration file or `100x24`                     |
+| `--follow`         | `start`, `serve`                                                 | Let the client in control lend its window size. Without one lent, the game is told the size from `--size`, the file or `100x24` |
 
 `AGE` is in hours, days or weeks, such as `12h`, `90d` or `8w`. `SIZE` needs a unit, too, such as `500M` or `1.5G`. With both options, `prune` first chooses by age, and then by size if the rest do not fit.
 
 Clients that play, follow output, send a command or request a disconnect identify themselves using their `ske` command name. Client numbers distinguish connections with the same name. A client gets its number when it first takes part, by following the session, taking control or sending, so `status`, `list` and `stop` use none up. When a player loses control in a takeover, play shows the new holder’s name or, for an unnamed client, its number. Use `ske replay --json` to see client arrivals, renames and departures.
+
+### Inspect a session
+
+Run `ske inspect SESSION` to see which sequence numbers are covered, any gaps the history reader reports, event counts and sizes, and how output lines are distributed by length, ending and styling. A long line or gap can be located in `ske replay --json` by sequence number. The report lists up to ten of each, with gap totals including any ranges beyond the examples. Line lengths count Unicode code points.
+
+Inspect reads the files even while a session is running. The sequence bounds cover the events and gaps observed during that read. A partial final record can be a write in progress. Without a recorded close, the session can still be running or its end can be missing. Stored bytes are measured separately and can include writes that occurred during the scan. Serialized event bytes count UTF-8 JSON without record separators or file headers. Span and control byte counts cover the serialized arrays.
+
+Use `--json` for a single object with report version `v`, full session ID, `coverage`, `storage` and `lines`. The report uses `null` for empty sequence bounds and for the open-ended length bucket. Unknown event kinds, line endings and control meanings are counted under `other`.
 
 ## Playing
 

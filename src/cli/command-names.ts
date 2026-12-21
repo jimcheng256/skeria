@@ -15,6 +15,7 @@ export const commandNames = [
   "remove",
   "prune",
   "replay",
+  "inspect",
   "help",
 ] as const;
 

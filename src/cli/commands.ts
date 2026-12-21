@@ -36,6 +36,7 @@ import {
   statusOf,
 } from "./kernels.ts";
 import { isCommandName } from "./command-names.ts";
+import { formatInspection, summarizeHistory } from "./inspect.ts";
 import { Interrupted } from "./interrupted.ts";
 import { KernelClient, KernelError } from "./kernel-client.ts";
 import {
@@ -828,13 +829,27 @@ export async function disconnect(context: Context): Promise<void> {
   }
 }
 
-export async function replay(context: Context): Promise<void> {
+async function savedHistory(context: Context) {
   const [text = ""] = take(context, "SESSION");
   const store = new JsonlStore(systemFiles, context.locations.history);
   const session = await findSession(store, text).catch((error: unknown) => {
     throw new Error(`${text} ${messageOf(error)}`, { cause: error });
   });
   if (session === undefined) throw new Error(`no saved session ${text}`);
+  return { store, session };
+}
+
+export async function inspect(context: Context): Promise<void> {
+  const { store, session } = await savedHistory(context);
+  const report = await summarizeHistory(session, store.read(session, 0));
+  const storedBytes = await store.size(session);
+  const result = { ...report, storage: { ...report.storage, storedBytes } };
+  if (context.options.json) await printJson(context, result);
+  else await context.output.write(formatInspection(result));
+}
+
+export async function replay(context: Context): Promise<void> {
+  const { store, session } = await savedHistory(context);
   const print = printer(context);
   let last: HistoryItem | undefined;
   for await (const item of store.read(session, context.options.after ?? 0)) {
