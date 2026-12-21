@@ -29,7 +29,7 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 Draft, for the user to review. Nothing here is approved.
 
 1. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
-2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
+2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. It should also let a game name a Telnet port, which starts a [bridge](telnet-bridge.md#left-for-later) that joins or starts the game's session; at its end, decide whether a bridge should outlive its session, and whether one bridge should serve every configured game. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
 
 Smaller items and ideas left over from the first workplan:
 
@@ -39,7 +39,7 @@ Smaller items and ideas left over from the first workplan:
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
 - Richer observers, mappers and script hosts, one at a time
-- A Telnet interface, so that traditional MUD clients can use a session
+- A Telnet interface, so that traditional MUD clients can use a session. The [workplan](telnet-bridge.md) is agreed
 - Access from another computer, first by way of a remote terminal session
 - Encodings other than UTF-8 and US-ASCII, each with its own filter
 - The [txiki.js bug report](../etc/txiki-textdecoder-bug.md), which the user will edit and file
