@@ -39,6 +39,7 @@ import {
   checkNewSession,
   sessionLinks,
   startAndConnect,
+  startGame,
   startNewSession,
 } from "./new-session.ts";
 import { play as playSession } from "./play.ts";
@@ -154,6 +155,16 @@ export async function home({ locations, color }: Context): Promise<void> {
         description: describeKernel(kernel),
       }));
     },
+    games: async () => {
+      const { games } = await loadConfig(locations, systemFiles);
+      return {
+        games: [...games.values()].map(({ name, host, port }) => ({
+          name,
+          description: `${name}  ${host}:${port}`,
+        })),
+      };
+    },
+    startGame: (name, signal) => startGame(name, locations, signal),
     check: (session) => checkNewSession(session, locations),
     start: (session, signal) => startNewSession(session, locations, signal),
     connect: (name) => connect(name, locations),

@@ -25,8 +25,14 @@ test("a new session is checked from the first field on", () => {
     equal(check("demo", "localhost", port), "port", port);
 });
 
-function open(sessions: readonly string[], rows = 30) {
+interface Games {
+  readonly names?: readonly string[];
+  readonly problem?: string;
+}
+
+function open(sessions: readonly string[], rows = 30, games?: Games) {
   const started: NewSession[] = [];
+  const gamesStarted: string[] = [];
   const opened: string[] = [];
   const signals: AbortSignal[] = [];
   let closed = 0;
@@ -49,6 +55,22 @@ function open(sessions: readonly string[], rows = 30) {
           description: `${name} here`,
         })),
       ),
+    ...(games !== undefined && {
+      games: () =>
+        games.problem === undefined
+          ? Promise.resolve({
+              games: (games.names ?? []).map((name) => ({
+                name,
+                description: `${name} game`,
+              })),
+            })
+          : Promise.reject(new Error(games.problem)),
+      startGame: (name: string, signal: AbortSignal) => {
+        gamesStarted.push(name);
+        signals.push(signal);
+        return outcome();
+      },
+    }),
     check: (session) => checkNewSession(session, locations),
     start: (session, signal) => {
       started.push(session);
@@ -65,6 +87,7 @@ function open(sessions: readonly string[], rows = 30) {
   return {
     it,
     started,
+    gamesStarted,
     opened,
     signals,
     closed: () => closed,
@@ -159,6 +182,84 @@ test("a long list shows the part around the selected session", async () => {
   equal([screen.shows("> s39 here"), screen.shows("s0 here")], [true, false]);
   equal(screen.it.render(80).length <= 20, true);
   for (const width of [1, 10]) screen.it.render(width);
+});
+
+test("games come after the sessions, and enter starts one", async () => {
+  const screen = open(["one"], 30, { names: ["mud", "other"] });
+  await quiet();
+  for (const text of ["Running sessions", "> one here", "Games", "mud game"])
+    equal(screen.shows(text), true, text);
+  screen.type("\x1b[B");
+  equal(screen.shows("> mud game"), true);
+  screen.type("\r");
+  await quiet();
+  equal([screen.gamesStarted, screen.opened], [["mud"], ["mud"]]);
+});
+
+test("down from the last game goes to the form", async () => {
+  const screen = open([], 30, { names: ["mud"] });
+  await quiet();
+  equal(screen.shows("> mud game"), true);
+  screen.type("\x1b[B", "demo", "\r", "h", "\r", "1", "\r");
+  await quiet();
+  equal(screen.started, [{ name: "demo", host: "h", port: "1" }]);
+  equal(screen.gamesStarted, []);
+});
+
+test("a game that is running is shown once, as a session", async () => {
+  const screen = open(["mud"], 30, { names: ["mud", "other"] });
+  await quiet();
+  equal(screen.shows("mud game"), false);
+  equal(screen.shows("other game"), true);
+  screen.type("\x1b[B", "\r");
+  await quiet();
+  equal(screen.gamesStarted, ["other"]);
+});
+
+test("without games, there is no list of them", async () => {
+  for (const games of [undefined, { names: [] }]) {
+    const screen = open(["one"], 30, games);
+    await quiet();
+    equal(screen.shows("Games"), false);
+  }
+});
+
+test("a file that cannot be read is shown, and the form still works", async () => {
+  const screen = open([], 30, {
+    problem: "config.toml: line 2, column 8: oops",
+  });
+  await quiet();
+  equal(screen.shows("Games"), true);
+  equal(screen.shows("config.toml: line 2, column 8: oops"), true);
+  // Nothing to select among the games, so the form comes first.
+  screen.type("demo", "\r", "h", "\r", "1", "\r");
+  await quiet();
+  equal(screen.started, [{ name: "demo", host: "h", port: "1" }]);
+});
+
+test("ctrl+c cancels a game that is starting", async () => {
+  const screen = open([], 30, { names: ["mud"] });
+  await quiet();
+  screen.hang();
+  screen.type("\r");
+  equal(screen.shows("starting mud, ctrl+c cancels"), true);
+  screen.type("\x03");
+  equal([screen.signals[0]?.aborted, screen.closed()], [true, 0]);
+  await quiet();
+  equal(screen.opened, []);
+});
+
+test("many sessions and games share the rows", async () => {
+  const sessions = Array.from({ length: 30 }, (_, at) => `s${at}`);
+  const games = Array.from({ length: 30 }, (_, at) => `g${at}`);
+  const screen = open(sessions, 20, { names: games });
+  await quiet();
+  equal(screen.it.render(80).length <= 20, true);
+  for (const text of ["> s0 here", "g0 game"])
+    equal(screen.shows(text), true, text);
+  for (let at = 0; at < 59; at++) screen.type("\x1b[B");
+  equal(screen.shows("> g29 game"), true);
+  equal(screen.it.render(80).length <= 20, true);
 });
 
 await runSuite();

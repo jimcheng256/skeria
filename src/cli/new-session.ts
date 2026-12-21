@@ -57,6 +57,21 @@ export async function startNewSession(
   );
 }
 
+/**
+ * Start a game from the configuration file, which "ske start" reads again.
+ * Rejects if there is no connection, or with Cancelled.
+ */
+export async function startGame(
+  name: string,
+  locations: Locations,
+  signal: AbortSignal,
+): Promise<void> {
+  await launch(
+    ["start", name, "--detached", `--history=${locations.history}`],
+    { signal, isRelay: true },
+  );
+}
+
 /** How the TUI starts and finds sessions by name, to reconnect. */
 export function sessionLinks(locations: Locations) {
   return {

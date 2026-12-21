@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PretendTerminal } from "./pretend-terminal.ts";
@@ -207,4 +209,49 @@ test("without a terminal, ske alone explains itself", async (t) => {
   const { code, stdout } = await run();
   assert.equal(code, 64);
   assert.match(stdout, /^Usage: ske \[COMMAND\]/);
+});
+
+/** Write the configuration file of this world. */
+async function configure(root: string, text: string) {
+  const folder = join(root, "config", "skeria");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "config.toml"), text);
+}
+
+test("a game in the file is offered, starts with enter, and is then a session", async (t) => {
+  const it = await setUp(t);
+  await configure(
+    it.root,
+    `[games.mud]\nhost = "127.0.0.1"\nport = ${it.port}\n`,
+  );
+  const screen = await it.open();
+  assert.ok(screen.has("Games"));
+  // Without sessions, the game is the first choice.
+  await screen.until(`> mud  127.0.0.1:${it.port}`);
+  screen.type("\r");
+  await screen.until("in control");
+  await it.connection();
+  const { pid } = await it.status("mud");
+  t.after(() => alive(pid) && process.kill(pid, "SIGKILL"));
+  screen.type("\x03");
+  assert.equal((await screen.left()).code, 0);
+
+  const again = await it.open();
+  await again.until(`mud  127.0.0.1:${it.port}  connected`);
+  assert.equal(again.has("Games"), false, "a running game is a session");
+  again.type("\x03");
+  assert.equal((await again.left()).code, 0);
+});
+
+test("a file that cannot be read is shown, and the form still works", async (t) => {
+  const it = await setUp(t);
+  await configure(it.root, "[games.mud]\nport = = 1\n");
+  const screen = await it.open();
+  await screen.until(/* the place of the mistake */ "line 2, column");
+  it.fill(screen, "demo");
+  await screen.until("in control");
+  const { pid } = await it.status();
+  t.after(() => alive(pid) && process.kill(pid, "SIGKILL"));
+  screen.type("\x03");
+  assert.equal((await screen.left()).code, 0);
 });

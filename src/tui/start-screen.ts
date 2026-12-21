@@ -17,9 +17,20 @@ export interface SessionChoice {
   readonly description: string;
 }
 
+/** The games in the configuration file that are not running. */
+export interface GameChoices {
+  readonly games: readonly SessionChoice[];
+  /** Why the file could not be read, if it could not. */
+  readonly problem?: string;
+}
+
 export interface StartScreenOptions {
   readonly screen: Pick<Screen, "fill" | "draw" | "close" | "closed" | "tui">;
   readonly sessions: () => Promise<readonly SessionChoice[]>;
+  /** Absent if there is no configuration to read. */
+  readonly games?: () => Promise<GameChoices>;
+  /** Start a game from the configuration file. */
+  readonly startGame?: (name: string, signal: AbortSignal) => Promise<void>;
   readonly check: (session: NewSession) => FormProblem | undefined;
   readonly start: (session: NewSession, signal: AbortSignal) => Promise<void>;
   readonly connect: (name: string) => Promise<KernelClient>;
@@ -72,7 +83,8 @@ export class StartScreen implements Component, Focusable {
   );
   readonly #chosen = Promise.withResolvers<KernelClient>();
   #sessions: readonly SessionChoice[] | undefined;
-  /** A session, and after the last one, a field of the form. */
+  #games: GameChoices = { games: [] };
+  /** A session, then a game, and after the last one, a field of the form. */
   #selected = 0;
   #notice = "";
   /** What is being done, during which only cancelling is possible. */
@@ -89,17 +101,30 @@ export class StartScreen implements Component, Focusable {
 
   /** Find the running sessions. The first time, also select one. */
   refresh(isFirst = false): void {
-    this.#options.sessions().then(
-      (sessions) => {
+    const games =
+      this.#options.games?.().catch((error: unknown): GameChoices => ({
+        games: [],
+        problem: messageOf(error),
+      })) ?? Promise.resolve({ games: [] });
+    Promise.all([this.#options.sessions(), games]).then(
+      ([sessions, found]) => {
         const isInForm = this.#field !== undefined;
         const field = this.#field ?? 0;
         // Do not move away from a form that is being filled in.
         const isUntouched = this.#inputs.every((it) => it.getValue() === "");
         this.#sessions = sessions;
+        // A game that is running is shown once, as a session.
+        this.#games = {
+          ...found,
+          games: found.games.filter(
+            (game) => !sessions.some(({ name }) => name === game.name),
+          ),
+        };
+        const choices = this.#choices;
         this.#selected =
           isInForm && !(isFirst && isUntouched)
-            ? sessions.length + field
-            : Math.min(isFirst ? 0 : this.#selected, sessions.length);
+            ? choices + field
+            : Math.min(isFirst ? 0 : this.#selected, choices);
         this.#options.screen.draw();
       },
       (error: unknown) => {
@@ -115,9 +140,14 @@ export class StartScreen implements Component, Focusable {
     await this.#work?.done;
   }
 
-  /** The number of the selected field, or undefined if it is a session. */
+  /** Sessions and games, which come before the fields of the form. */
+  get #choices(): number {
+    return (this.#sessions?.length ?? 0) + this.#games.games.length;
+  }
+
+  /** The number of the selected field, or undefined if it is a choice. */
   get #field(): number | undefined {
-    const at = this.#selected - (this.#sessions?.length ?? 0);
+    const at = this.#selected - this.#choices;
     return at < 0 ? undefined : at;
   }
 
@@ -143,15 +173,18 @@ export class StartScreen implements Component, Focusable {
   }
 
   #move(by: number): void {
-    const count = (this.#sessions?.length ?? 0) + fields.length;
+    const count = this.#choices + fields.length;
     this.#selected = (this.#selected + by + count) % count;
   }
 
   #enter(): void {
     const field = this.#field;
     if (field === undefined) {
-      const session = this.#sessions?.[this.#selected];
+      const sessions = this.#sessions ?? [];
+      const session = sessions[this.#selected];
+      const game = this.#games.games[this.#selected - sessions.length];
       if (session !== undefined) this.#open(session.name);
+      else if (game !== undefined) this.#startGame(game.name);
     } else if (field < fields.length - 1) this.#move(1);
     else this.#start();
   }
@@ -182,6 +215,22 @@ export class StartScreen implements Component, Focusable {
     this.#do(`opening ${name}`, () => this.#connect(name));
   }
 
+  #startGame(name: string): void {
+    const { startGame } = this.#options;
+    if (startGame === undefined) return;
+    const stopping = new AbortController();
+    this.#do(
+      `starting ${name}, ctrl+c cancels`,
+      async () => {
+        await startGame(name, stopping.signal);
+        await this.#connect(name);
+      },
+      () => {
+        stopping.abort();
+      },
+    );
+  }
+
   #start(): void {
     const [name = "", host = "", port = ""] = this.#inputs.map((it) =>
       it.getValue().trim(),
@@ -189,8 +238,7 @@ export class StartScreen implements Component, Focusable {
     const session = { name, host, port };
     const problem = this.#options.check(session);
     if (problem !== undefined) {
-      this.#selected =
-        (this.#sessions?.length ?? 0) + fields.indexOf(problem.field);
+      this.#selected = this.#choices + fields.indexOf(problem.field);
       this.#say(problem.message);
       return;
     }
@@ -218,11 +266,38 @@ export class StartScreen implements Component, Focusable {
     const field = this.#field;
     for (const [at, input] of this.#inputs.entries())
       input.focused = this.focused && at === field;
+    const { games, problem } = this.#games;
+    const hasGames = games.length > 0 || problem !== undefined;
+    // Rows left for the lists, shared when there are games.
+    const room = Math.max(2, rows - otherRows - (hasGames ? 2 : 0));
+    const gameRoom = hasGames
+      ? Math.min(Math.max(1, games.length), Math.ceil(room / 2))
+      : 0;
+    const sessions = this.#sessions ?? [];
     return [
       "ske",
       "",
       dim("Running sessions"),
-      ...this.#sessionRows(Math.max(1, rows - otherRows)),
+      ...this.#rows(
+        this.#sessions,
+        0,
+        Math.max(1, room - gameRoom),
+        "looking for them",
+      ),
+      ...(hasGames
+        ? [
+            "",
+            dim("Games"),
+            ...(problem === undefined
+              ? []
+              : wrapTextWithAnsi(printable(problem), width - 2).map(
+                  (row) => `  ${row}`,
+                )),
+            ...(games.length === 0
+              ? []
+              : this.#rows(games, sessions.length, gameRoom, "")),
+          ]
+        : []),
       "",
       dim("New session"),
       ...this.#inputs.flatMap((input, at) =>
@@ -232,7 +307,9 @@ export class StartScreen implements Component, Focusable {
       ),
       "",
       ...wrapTextWithAnsi(printable(this.#notice), width),
-      dim("up and down select · enter opens or connects · ctrl+c leaves"),
+      dim(
+        "up and down select · enter opens, starts or connects · ctrl+c leaves",
+      ),
     ].map((row) => truncateToWidth(row, width));
   }
 
@@ -243,19 +320,27 @@ export class StartScreen implements Component, Focusable {
     return dim(examples[field]);
   }
 
-  /** As many as fit, around the selected one. */
-  #sessionRows(limit: number): string[] {
-    const sessions = this.#sessions;
-    if (sessions === undefined) return [dim("  looking for them")];
-    if (sessions.length === 0) return [dim("  none")];
+  /**
+   * As many of these choices as fit, around the selected one. `offset` is the
+   * number of the first among all the choices.
+   */
+  #rows(
+    choices: readonly SessionChoice[] | undefined,
+    offset: number,
+    limit: number,
+    waiting: string,
+  ): string[] {
+    if (choices === undefined) return [dim(`  ${waiting}`)];
+    if (choices.length === 0) return [dim("  none")];
+    const selected = this.#selected - offset;
     const first = Math.min(
-      Math.max(0, this.#selected - limit + 1),
-      Math.max(0, sessions.length - limit),
+      Math.max(0, selected - limit + 1),
+      Math.max(0, choices.length - limit),
     );
-    return sessions
+    return choices
       .slice(first, first + limit)
       .map(({ description }, at) =>
-        first + at === this.#selected
+        first + at === selected
           ? `\u001b[7m> ${printable(description)}\u001b[27m`
           : `  ${printable(description)}`,
       );
