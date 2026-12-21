@@ -74,9 +74,8 @@ export function describeKernel({
 }: RunningKernel): string {
   if (status === undefined) return `${name}  ${problem ?? ""}`;
   const { host, port, connection, clients } = status;
-  // Whoever asked is a client, too.
-  const others = clients - 1;
-  return `${name}  ${host}:${port}  ${connection.name}, ${others} ${others === 1 ? "client" : "clients"}`;
+  // Whoever asked only asked, so it is not among them.
+  return `${name}  ${host}:${port}  ${connection.name}, ${clients} ${clients === 1 ? "client" : "clients"}`;
 }
 
 /** The names of kernels that may be running. A crash leaves its name behind. */

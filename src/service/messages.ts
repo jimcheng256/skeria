@@ -146,7 +146,6 @@ export type Message =
       readonly session: string;
       readonly name: string;
       readonly latest: number;
-      readonly client: number;
     }
   | {
       readonly type: "error";
@@ -187,6 +186,8 @@ export type Message =
       readonly id: string;
       readonly grant: number;
       readonly generation: number;
+      /** The number of the client that has control now. */
+      readonly client: number;
     }
   | { readonly type: "released"; readonly id: string }
   /** Control was lost. It answers no request, so it has no ID. */

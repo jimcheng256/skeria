@@ -143,9 +143,8 @@ export class BridgedConnection {
 
   async #begin(): Promise<void> {
     const { kernel, telnet, takeover, last } = this.#options;
-    const hello = await kernel.expect("hello");
-    this.#number = hello.client;
-    await kernel.identify(clientName(telnet.peer));
+    await kernel.expect("hello");
+    this.#number = await kernel.identify(clientName(telnet.peer));
     await kernel.request("status");
     const { status } = await kernel.expect("status");
     this.#peer.hidesInput = status.serverEchoes;

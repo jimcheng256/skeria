@@ -55,7 +55,11 @@ export interface ServedSession {
 }
 
 export interface ClientOptions {
-  readonly number: number;
+  /**
+   * The next client number. Called once, when the connection first takes
+   * part in the session.
+   */
+  readonly takeNumber: () => number;
   readonly streams: ByteStreams;
   /** Drop the connection, releasing blocked reads and writes. */
   readonly close: () => void;
@@ -105,12 +109,14 @@ export class Client {
   #stopping = false;
   #left = false;
   #name: string | undefined;
+  /** Given when the connection first takes part. Questions alone never do. */
+  #number: number | undefined;
   readonly #holder: Holder;
 
   constructor(options: ClientOptions) {
     this.#options = options;
     this.#holder = {
-      origin: () => this.origin,
+      origin: () => this.#takePart(),
       lost: (grant, reason, by) => {
         this.#send({ type: "revoked", grant, reason, ...(by && { by }) }).catch(
           () => undefined,
@@ -120,9 +126,21 @@ export class Client {
     this.#writer = options.streams.writable.getWriter();
   }
 
-  get origin(): ClientOrigin {
+  /** Undefined until the connection takes part in the session. */
+  get origin(): ClientOrigin | undefined {
+    const number = this.#number;
+    if (number === undefined) return undefined;
+    return { number, ...(this.#name !== undefined && { name: this.#name }) };
+  }
+
+  /**
+   * The connection does something that can cause an event or that other
+   * clients can see, so it needs a number if it has none yet.
+   */
+  #takePart(): ClientOrigin {
+    this.#number ??= this.#options.takeNumber();
     return {
-      number: this.#options.number,
+      number: this.#number,
       ...(this.#name !== undefined && { name: this.#name }),
     };
   }
@@ -139,15 +157,19 @@ export class Client {
   leave(): void {
     if (this.#left) return;
     this.#left = true;
-    const { session, number } = this.#options;
+    const { session } = this.#options;
     session.control.release(this.#holder);
     session.window.forget(this.#holder);
-    if (this.#name !== undefined)
+    // A name is given only by identifying, which gives a number, too.
+    const origin = this.origin;
+    if (origin?.name !== undefined) {
+      const { number, name } = origin;
       session.recordClient({
         kind: "client",
         state: "left",
-        client: { number, name: this.#name },
+        client: { number, name },
       });
+    }
   }
 
   /** Serve the client until it leaves or `stop` has finished. */
@@ -159,7 +181,6 @@ export class Client {
         session: info.id,
         name: info.name,
         latest,
-        client: this.#options.number,
       });
       // Each request is answered before the next one is read.
       const pieces = readPieces(this.#options.streams.readable);
@@ -238,7 +259,8 @@ export class Client {
         break;
       case "identify": {
         const { name } = request;
-        const { number, session } = this.#options;
+        const { session } = this.#options;
+        const { number } = this.#takePart();
         if (name !== this.#name) {
           this.#name = name;
           session.recordClient({
@@ -259,6 +281,7 @@ export class Client {
         }
         break;
       case "subscribe":
+        this.#takePart();
         await this.#subscribe(request);
         break;
       case "history":
@@ -270,6 +293,7 @@ export class Client {
         await this.#send({ type: "unsubscribed", id });
         break;
       case "acquire":
+        this.#takePart();
         await this.#acquire(id, request.takeover);
         break;
       case "release":
@@ -292,7 +316,7 @@ export class Client {
         const seq = this.#options.session.commit(
           generation,
           revision,
-          this.origin,
+          this.#takePart(),
         );
         if (seq === undefined)
           throw new RequestError("stale-tail", "the line has changed", id);
@@ -300,13 +324,19 @@ export class Client {
         break;
       }
       case "resize": {
+        this.#takePart();
         const size = request.columns === undefined ? undefined : request;
         const applied = this.#options.session.window.lend(this.#holder, size);
         await this.#send({ type: "resized", id, applied });
         break;
       }
       case "disconnect":
-        if (!this.#options.session.disconnect(request.generation, this.origin))
+        if (
+          !this.#options.session.disconnect(
+            request.generation,
+            this.#takePart(),
+          )
+        )
           throw new RequestError(
             "not-connected",
             "that connection has ended",
@@ -411,7 +441,13 @@ export class Client {
     const grant = control.acquire(this.#holder, takeover);
     if (grant === undefined)
       throw new RequestError("control-held", "another client has control", id);
-    await this.#send({ type: "acquired", id, grant: grant.number, generation });
+    await this.#send({
+      type: "acquired",
+      id,
+      grant: grant.number,
+      generation,
+      client: this.#takePart().number,
+    });
   }
 
   #requireGrant(id: string, number: number): Grant {

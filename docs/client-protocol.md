@@ -26,7 +26,7 @@ A request needs an `id`, a string of up to 128 characters that comes back in the
 | `unsubscribe` |                                                   | `unsubscribed`. No events follow it |
 | `history`     | `before`, optional `limit` and `kinds`            | `history`, one page of older events |
 
-To identify or rename your connection, send `identify` with a name of 1 to 64 Unicode code points. Unicode control characters and unpaired surrogates are invalid. Names are display labels and may be shared by several clients. Repeating the current name returns `identified` without adding an event. The reply's `client` is the connection's number from `hello`.
+To identify or rename your connection, send `identify` with a name of 1 to 64 Unicode code points. Unicode control characters and unpaired surrogates are invalid. Names are display labels and may be shared by several clients. Repeating the current name returns `identified` without adding an event. The reply's `client` is the connection's number. See [Client numbers](#client-numbers).
 
 - **`after`** is the number of the last event you have handled. Use 0 for everything. Without it, you get only what is new.
 - **`last`** begins that many events back instead, counting only the `kinds` you ask for. It works only for the running session.
@@ -51,15 +51,15 @@ A client can have one subscription at a time.
 
 ### Sending commands
 
-| `op`         | Fields                               | Answer                                                       |
-| ------------ | ------------------------------------ | ------------------------------------------------------------ |
-| `acquire`    | `takeover`, optional                 | `acquired`, with a `grant` and the connection's `generation` |
-| `release`    | `grant`                              | `released`                                                   |
-| `send`       | `grant`, `text`                      | `accepted`, then `settled`                                   |
-| `gmcp`       | `grant`, `package`, `data`, optional | `accepted`, then `settled`                                   |
-| `commit`     | `generation`, `revision`             | `committed`, with the `seq` of the line                      |
-| `disconnect` | `generation`                         | `disconnecting`                                              |
-| `resize`     | `columns` and `rows`, or neither     | `resized`, with `applied`                                    |
+| `op`         | Fields                               | Answer                                                                             |
+| ------------ | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `acquire`    | `takeover`, optional                 | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
+| `release`    | `grant`                              | `released`                                                                         |
+| `send`       | `grant`, `text`                      | `accepted`, then `settled`                                                         |
+| `gmcp`       | `grant`, `package`, `data`, optional | `accepted`, then `settled`                                                         |
+| `commit`     | `generation`, `revision`             | `committed`, with the `seq` of the line                                            |
+| `disconnect` | `generation`                         | `disconnecting`                                                                    |
+| `resize`     | `columns` and `rows`, or neither     | `resized`, with `applied`                                                          |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
@@ -91,7 +91,7 @@ A client can have one subscription at a time.
 
 | `type`      | Meaning                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`     | Sent first, with the `session` ID, its `name`, the number of its `latest` event, and `client`, the number of your connection          |
+| `hello`     | Sent first, with the `session` ID, its `name` and the number of its `latest` event                                                    |
 | `event`     | One `event`. `replay` is true if it happened before you subscribed                                                                    |
 | `gap`       | Events `from` to `to` cannot be returned. `reason` is `not-recorded`, `damaged` or `truncated`                                        |
 | `live`      | The replay is complete. What follows is new                                                                                           |
@@ -108,7 +108,9 @@ A client can have one subscription at a time.
 {"v":1,"type":"tail","tail":{"session":"01a28d88-…","generation":1,"revision":7,"time":"2026-12-19T09:00:51.020Z","text":"Name: "}}
 ```
 
-Client connection numbers start at 1, stay fixed for the life of each socket, and are never reused in a kernel run. Opening a new socket gets a new number.
+### Client numbers
+
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize` or `disconnect`. A connection that only asks for `status`, `sessions` or `history` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 
@@ -125,9 +127,9 @@ The `status` in a `status` message has these fields:
 | `window`                            | The size the game is told, or will be if it asks: `columns` and `rows`. Also `follow`, whether the client in control may lend its size, and the preset size, `presetColumns` and `presetRows` |
 | `latest`, `written`                 | The number of the newest event, and of the newest one that is saved                                                                                                                           |
 | `recording`                         | As in a `recording` message                                                                                                                                                                   |
-| `clients`                           | How many clients are connected                                                                                                                                                                |
+| `clients`                           | How many clients take part. A connection that has only asked questions is not counted                                                                                                         |
 
-`connected` lists every current client, including the requester, in connection order. Each entry has `number`, optional `name`, and `controlling`.
+`connected` lists every current client that takes part, in the order of their numbers, including the requester if it does. Each entry has `number`, optional `name`, and `controlling`.
 
 ### The unfinished line
 

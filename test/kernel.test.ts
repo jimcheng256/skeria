@@ -31,15 +31,24 @@ test("a session can be followed, stopped and read again", async (t) => {
   assert.equal(found.pid, pid);
   assert.equal(found.session, session);
   assert.equal(found.latest, 5);
-  assert.equal(found.clients, 3);
+  // Asking for status is not taking part, so the asker is not listed.
+  assert.equal(found.clients, 2);
   assert.deepEqual(
-    found.connected.map(({ name }) => name),
-    ["ske tail", "ske tail", undefined],
+    found.connected.map(({ number, name }) => [number, name]),
+    [
+      [1, "ske tail"],
+      [2, "ske tail"],
+    ],
   );
   assert.equal(
     (await status()).latest,
     found.latest,
     "status records no events",
+  );
+  const shown = await ok("status", "demo");
+  assert.match(
+    shown,
+    /^clients +2\n {9}client 1 {2}ske tail\n {9}client 2 {2}ske tail\n$/m,
   );
   assert.doesNotMatch(json.output(), /"kind":"client"/);
   assert.match(await ok("status", "demo"), /server +127.*connected\n/);
@@ -155,6 +164,22 @@ test("serve stays in the foreground and stops on Ctrl-C, SIGTERM or a closed ter
     assert.deepEqual(await ended, [0, null], signal);
     assert.equal((await run("status", "demo")).code, 1, signal);
   }
+});
+
+test("questions use up no client numbers", async (t) => {
+  const { start, connection, ok } = await world(t);
+  const { session } = await start();
+  (await connection()).resume();
+  for (let asked = 0; asked < 3; asked++)
+    assert.doesNotMatch(await ok("status", "demo"), /client \d/);
+  await ok("list");
+  await ok("send", "demo", "look");
+  const input = (await ok("replay", session, "--json"))
+    .trim()
+    .split("\n")
+    .map((text) => JSON.parse(text) as { event: Record<string, unknown> })
+    .find(({ event }) => event["kind"] === "input")?.event;
+  assert.deepEqual(input?.["client"], { number: 1, name: "ske send" });
 });
 
 test("a started kernel survives its terminal and rude clients", async (t) => {

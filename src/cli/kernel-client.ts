@@ -49,10 +49,13 @@ export class KernelClient {
     await this.#writer.write(new TextEncoder().encode(text));
   }
 
-  /** Name this connection before subscribing or taking control. */
-  async identify(name: string): Promise<void> {
+  /**
+   * Name this connection before subscribing or taking control. Returns its
+   * client number.
+   */
+  async identify(name: string): Promise<number> {
     await this.request("identify", { name });
-    await this.expect("identified");
+    return (await this.expect("identified")).client;
   }
 
   /** The next message, or undefined when the kernel has disconnected. */

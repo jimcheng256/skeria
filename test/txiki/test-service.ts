@@ -238,15 +238,15 @@ test("connection numbers and names track each client and its history", async () 
   first.send({ id: "two", op: "send", grant, text: "two" });
   await first.until("settled");
   await harness.deliver("output\n");
+  // A connection that only asks has no number, and is not listed.
   const newest = new TestClient(harness.service);
   const hello = await newest.next();
-  equal(hello.type === "hello" && hello.client, 3);
+  equal(hello.type === "hello" && "client" in hello, false);
   newest.send({ id: "s", op: "status" });
   const status = await newest.next();
   equal(status.type === "status" && status.status.connected, [
     { number: 1, name: "renamed", controlling: true },
     { number: 2, name: "play", controlling: false },
-    { number: 3, controlling: false },
   ]);
   second.send({ id: "take", op: "acquire", takeover: true });
   equal(brief(await second.next()), "acquired");
@@ -260,14 +260,11 @@ test("connection numbers and names track each client and its history", async () 
   second.leave();
   newest.leave();
   await settle();
-  const last = new TestClient(harness.service);
-  const lastHello = await last.next();
-  equal(lastHello.type === "hello" && lastHello.client, 4);
+  const last = await harness.client();
   last.send({ id: "s", op: "status" });
   const after = await last.next();
   equal(after.type === "status" && after.status.connected, [
     { number: 1, name: "renamed", controlling: false },
-    { number: 4, controlling: false },
   ]);
   equal(
     (await recorded(harness)).map((event) => [event.kind, event.client]),
@@ -366,7 +363,6 @@ test("status and sessions are answered", async () => {
     session: id,
     name: "fixture",
     latest: 1,
-    client: 1,
   });
   client.send({ id: "a", op: "status" });
   equal(await client.next(), {
@@ -394,8 +390,8 @@ test("status and sessions are answered", async () => {
       written: 1,
       recording: { state: "recording", lost: 0 },
       pid: 42,
-      clients: 1,
-      connected: [{ number: 1, controlling: false }],
+      clients: 0,
+      connected: [],
     },
   });
   client.send({ id: "b", op: "sessions" });
@@ -1163,11 +1159,60 @@ test("clients that leave are forgotten, even while being written to", async () =
   const leaves = await harness.client();
   leaves.send({ id: "a", op: "subscribe", after: 0 });
   await settle();
-  equal(await count(stays), 2);
+  // Asking for status is not taking part, so only the subscriber counts.
+  equal(await count(stays), 1);
   leaves.leave();
   await settle();
-  equal(await count(stays), 1);
+  equal(await count(stays), 0);
   equal(leaves.closed, true);
+});
+
+test("a number is given only when a client takes part", async () => {
+  const harness = await new Harness().connect();
+  const roster = async (client: TestClient) => {
+    client.send({ id: "s", op: "status" });
+    const message = await client.next();
+    return message.type === "status" && message.status.connected;
+  };
+  // Questions use no number up.
+  const asking = await harness.client();
+  asking.send({ id: "b", op: "sessions" });
+  equal(brief(await asking.next()), "sessions");
+  asking.send({ id: "h", op: "history", before: 2 });
+  equal((await historyPage(asking)).items.length, 1);
+  equal(await roster(asking), []);
+  // Each request that takes part gives the next number at once, and only once.
+  const takers: [string, object, string][] = [
+    ["subscribe", { after: 0 }, "subscribed"],
+    ["acquire", {}, "acquired"],
+    ["commit", { generation: 1, revision: 99 }, "error c stale-tail"],
+    ["resize", { columns: 80, rows: 24 }, "resized"],
+    ["disconnect", { generation: 99 }, "error d not-connected"],
+  ];
+  const clients: TestClient[] = [];
+  for (const [op, fields, answer] of takers) {
+    const client = await harness.client();
+    client.send({ id: op[0], op, ...fields });
+    const found: string[] = [];
+    while (!found.includes(answer)) found.push(brief(await client.next()));
+    clients.push(client);
+  }
+  equal(
+    ((await roster(asking)) || []).map(({ number }) => number),
+    [1, 2, 3, 4, 5],
+  );
+  // The client in control learns its number from acquired, too.
+  const taker = clients[1];
+  taker?.send({ id: "again", op: "acquire", takeover: true });
+  const acquired = await taker?.next();
+  equal(acquired?.type === "acquired" && acquired.client, 2);
+  await identify(clients[2] ?? asking, "committer", 3);
+  const named = await harness.client();
+  await identify(named, "named", 6);
+  equal(
+    ((await roster(asking)) || []).map(({ number }) => number),
+    [1, 2, 3, 4, 5, 6],
+  );
 });
 
 test("there is a limit to how many can connect", async () => {

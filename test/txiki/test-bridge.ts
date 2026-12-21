@@ -57,6 +57,7 @@ const acquired = (grant: number) =>
     id: "acquire",
     grant,
     generation: 1,
+    client: 7,
   }) as unknown as Message;
 
 const line = (text: string, ending = "newline", more = {}) =>
@@ -156,9 +157,15 @@ test("a line that is not what was shown of it starts again", () => {
 /** A kernel that says what the test tells it to, and records requests. */
 class ScriptedKernel implements KernelLink {
   readonly requests: Record<string, unknown>[] = [];
+  readonly #number: number;
   readonly #queue: (Message | undefined)[] = [];
   #wake = Promise.withResolvers<undefined>();
   closed = false;
+
+  /** The number that identifying gives. */
+  constructor(number = 7) {
+    this.#number = number;
+  }
 
   say(...messages: Message[]): void {
     this.#queue.push(...messages);
@@ -175,8 +182,9 @@ class ScriptedKernel implements KernelLink {
     await Promise.resolve();
   }
 
-  async identify(name: string): Promise<void> {
+  async identify(name: string): Promise<number> {
     await this.request("identify", { name });
+    return this.#number;
   }
 
   async receive(): Promise<Message | undefined> {
@@ -213,15 +221,8 @@ class ScriptedKernel implements KernelLink {
   }
 }
 
-const hello = (client: number) =>
-  ({
-    v: 1,
-    type: "hello",
-    session,
-    name: "demo",
-    latest: 0,
-    client,
-  }) as Message;
+const hello = () =>
+  ({ v: 1, type: "hello", session, name: "demo", latest: 0 }) as Message;
 
 function status(more: Record<string, unknown> = {}): Message {
   return {
@@ -280,7 +281,7 @@ function mudClient() {
 }
 
 function bridged(options: { takeover?: boolean; number?: number } = {}) {
-  const kernel = new ScriptedKernel();
+  const kernel = new ScriptedKernel(options.number);
   const client = mudClient();
   const connection = new BridgedConnection({
     telnet: client.telnet,
@@ -288,7 +289,7 @@ function bridged(options: { takeover?: boolean; number?: number } = {}) {
     takeover: options.takeover ?? false,
     last: 20,
   });
-  kernel.say(hello(options.number ?? 7));
+  kernel.say(hello());
   return { kernel, client, connection };
 }
 
@@ -511,8 +512,8 @@ test("stopping a connection tells the client", async () => {
 function kernels() {
   const made: ScriptedKernel[] = [];
   const connect = () => {
-    const kernel = new ScriptedKernel();
-    kernel.say(hello(made.length + 1));
+    const kernel = new ScriptedKernel(made.length + 1);
+    kernel.say(hello());
     if (made.length > 0) kernel.say(status());
     made.push(kernel);
     return Promise.resolve(kernel);

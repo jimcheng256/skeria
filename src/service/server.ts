@@ -40,19 +40,22 @@ export class Service {
       return;
     }
     const client = new Client({
-      number: ++this.#lastClient,
+      takeNumber: () => ++this.#lastClient,
       streams: connection,
       close: () => {
         connection.close();
       },
       session,
       status: () => {
+        // Only the clients that take part, in the order they began.
         const connected = [...this.#clients.keys()]
-          .filter((client) => client.connected)
-          .map((client) => ({
-            ...client.origin,
-            controlling: client.controlling,
-          }));
+          .flatMap((client) => {
+            const { origin } = client;
+            return client.connected && origin !== undefined
+              ? [{ ...origin, controlling: client.controlling }]
+              : [];
+          })
+          .sort((a, b) => a.number - b.number);
         return {
           ...session.status(),
           pid,

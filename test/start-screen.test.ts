@@ -67,7 +67,7 @@ test("a kernel started here is a process of its own", async (t) => {
   screen.type("look\r");
   await received("look\r\n");
   screen.hangUp();
-  for (let waited = 0; (await status()).clients > 1; waited += 20) {
+  for (let waited = 0; (await status()).clients > 0; waited += 20) {
     assert.ok(waited < 5_000, "the TUI is still there");
     await sleep(20);
   }

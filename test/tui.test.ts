@@ -247,7 +247,7 @@ test("signals restore the terminal and keep the session", async (t) => {
   }
   const screen = await play();
   screen.hangUp();
-  for (let waited = 0; (await status()).clients > 1; waited += 20) {
+  for (let waited = 0; (await status()).clients > 0; waited += 20) {
     assert.ok(waited < 5_000, "it is still there");
     await sleep(20);
   }
