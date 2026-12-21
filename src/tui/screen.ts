@@ -31,6 +31,8 @@ export interface Screen {
   readonly closed: Promise<void>;
   /** Gives the line above the composer. */
   status: () => string;
+  /** Called each time the terminal changes size. */
+  resized: () => void;
   /** Show the output, with the composer or something else below it. */
   compose(component: Component): void;
   /** Show only this. */
@@ -150,12 +152,16 @@ export function openScreen(): Screen {
     closing: teardown.signal,
     closed: closing.promise,
     status: () => "",
+    resized: () => undefined,
     compose,
     fill,
     draw,
     close,
   };
 
+  terminal.onResized = () => {
+    screen.resized();
+  };
   onUncaught(crash);
   for (const [signal, number] of [
     ["SIGHUP", 1],

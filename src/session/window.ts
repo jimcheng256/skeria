@@ -1,4 +1,5 @@
 import type { Clock } from "../clock.ts";
+import { lentFloor } from "../service/messages.ts";
 import type { Holder } from "./control.ts";
 
 export interface Size {
@@ -17,14 +18,8 @@ export interface Applied extends Size {
   readonly lent: boolean;
 }
 
-/** The smallest size a client can lend. A smaller one is raised to this. */
-export const lentFloor: Size = { columns: 40, rows: 10 };
-
 /** A change waits until the size has been still for this long. */
 export const windowSettle = 300;
-
-/** The largest size that a server can be told, in each direction. */
-export const largestWindow = 65_535;
 
 const isSame = (a: Applied, b: Applied) =>
   a.columns === b.columns && a.rows === b.rows && a.lent === b.lent;

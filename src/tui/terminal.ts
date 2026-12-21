@@ -21,6 +21,8 @@ export class ScreenTerminal implements Terminal {
   #keys: StdinBuffer | undefined;
   #input: (data: string) => void = () => undefined;
   #resized: () => void = () => undefined;
+  /** Called after Pi TUI has heard of a new size. */
+  onResized: () => void = () => undefined;
   #isReading = false;
   #hasOtherKeys = false;
   /** Settles when all that was written has reached the terminal. */
@@ -44,6 +46,7 @@ export class ScreenTerminal implements Terminal {
     this.#resized = () => {
       try {
         onResize();
+        this.onResized();
       } catch (error) {
         this.#onError(error);
       }

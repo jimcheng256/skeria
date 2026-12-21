@@ -7,7 +7,7 @@ import type { KernelClient } from "../cli/kernel-client.ts";
 import { readableKinds, Renderer, styled } from "../cli/render.ts";
 import { hasCode, messageOf } from "../runtime/errors.ts";
 import { Cancelled } from "../runtime/launch.ts";
-import type { Message } from "../service/messages.ts";
+import { lentFloor, type Message, type Status } from "../service/messages.ts";
 import {
   HistoryBackfill,
   HistoryBackfillMode,
@@ -18,6 +18,9 @@ import { findRunning, reconnect, type Running } from "../cli/reconnect.ts";
 import { Secret } from "./secret.ts";
 import { dim } from "./styles.ts";
 import type { Entry } from "./virtual-list.ts";
+
+/** What a session shows, and the size the game is told, which it does not. */
+const shownKinds = [...readableKinds, "window"] as const;
 
 /** How to reach sessions by name. */
 export interface SessionLinks {
@@ -158,6 +161,12 @@ class SessionScreen {
   #tailText = "";
   /** Commands that were not sent, to be put back into the composer. */
   #returned: string[] = [];
+  /** Whether the client in control may lend its size, so this one does. */
+  #follows = false;
+  /** The width the game was told last, as far as this screen knows. */
+  #gameColumns: number | undefined;
+  /** The width this screen lent last, if it has lent one. */
+  #lentColumns: number | undefined;
 
   constructor(name: string, options: SessionScreenOptions) {
     this.#name = name;
@@ -181,6 +190,11 @@ class SessionScreen {
       { once: true },
     );
     this.#screen.status = () => this.#describe();
+    this.#screen.resized = () => {
+      // A socket that breaks is noticed by reading it.
+      if (this.#client !== undefined) this.#lend().catch(() => undefined);
+      this.#screen.draw();
+    };
     this.#screen.compose(this.#screen.editor);
     this.#secret = new Secret(() => {
       this.#screen.draw();
@@ -278,6 +292,7 @@ class SessionScreen {
     this.#state = { name: "playing" };
     this.#notice = "";
     this.hide(status.serverEchoes);
+    this.#learnWindow(status);
     // From here on, a socket that breaks ends the session shown.
     this.#listen(client).catch((error: unknown) => {
       this.#screen.close(
@@ -286,8 +301,10 @@ class SessionScreen {
     });
     await client.request("subscribe", {
       last: this.#options.last,
-      kinds: readableKinds,
+      kinds: shownKinds,
     });
+    // Lent first, so that gaining control applies it at once.
+    await this.#lend();
     if (status.connection.name === "connected")
       await this.#commands.acquire(takeover);
     this.#screen.draw();
@@ -376,11 +393,41 @@ class SessionScreen {
             : isAcquiring
               ? "asking for control"
               : "watching, ctrl+t takes control",
+          ...this.#mismatch(),
           ...scrolled,
           ...notice,
           ...(history === "" ? [] : [history]),
         ].join(" · ");
     }
+  }
+
+  #learnWindow({ window }: Status): void {
+    this.#follows = window.follow;
+    this.#gameColumns = window.columns;
+    this.#lentColumns = undefined;
+  }
+
+  /** Under follow, lend the size of this screen, which the kernel keeps. */
+  async #lend(): Promise<void> {
+    if (!this.#follows) return;
+    const { columns, rows } = this.#screen.tui.terminal;
+    this.#lentColumns = columns;
+    await this.#current.request("resize", { columns, rows });
+  }
+
+  /**
+   * Say that the game is wider than this screen, so that the player knows why
+   * its tables break. Not while this screen's own size is on its way to the
+   * game, so that dragging the window does not make it flicker.
+   */
+  #mismatch(): string[] {
+    const game = this.#gameColumns;
+    if (game === undefined) return [];
+    const { columns } = this.#screen.tui.terminal;
+    const lent = this.#lentColumns;
+    const isLender = lent !== undefined && this.#commands.hasControl;
+    const expected = isLender ? Math.max(lentFloor.columns, lent) : game;
+    return expected === game && game > columns ? [`game at ${game} cols`] : [];
   }
 
   #say(notice: string): void {
@@ -526,6 +573,7 @@ class SessionScreen {
     this.#state = { name: "playing" };
     this.#notice = "";
     this.hide(status.serverEchoes);
+    this.#learnWindow(status);
     this.#listen(client).catch((error: unknown) => {
       this.#screen.close(
         error instanceof Error ? error : new Error(messageOf(error)),
@@ -534,10 +582,11 @@ class SessionScreen {
     await client.request(
       "subscribe",
       isComplete
-        ? { after: this.#latest, kinds: readableKinds }
-        : { last: room, kinds: readableKinds },
+        ? { after: this.#latest, kinds: shownKinds }
+        : { last: room, kinds: shownKinds },
     );
     this.#history?.rejoined();
+    await this.#lend();
     if (status.connection.name === "connected")
       await this.#commands.acquire(false);
     this.#screen.draw();
@@ -586,6 +635,8 @@ class SessionScreen {
       case "settled":
         this.#commands.settled(message.id);
         return;
+      case "resized":
+        return;
       case "error":
         await this.#failed(message);
         return;
@@ -613,6 +664,7 @@ class SessionScreen {
         if (this.#catchingUp !== undefined) this.#commands.observe(event);
         if (event.kind === "connection" && event.state === "open" && !replay)
           await this.#commands.acquire(false);
+        if (event.kind === "window") this.#gameColumns = event.columns;
         break;
       }
       case "live":

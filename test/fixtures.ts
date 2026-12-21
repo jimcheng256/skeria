@@ -1,7 +1,8 @@
 /* Helpers that several packaged tests share. */
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -36,6 +37,36 @@ export async function standaloneGame(t: TestContext, port = "0") {
         t.after(() => socket.destroy());
       }
       await sleep(200);
+    },
+  };
+}
+
+/** What a game sends to ask for the size of the window. */
+export const doNaws = Buffer.from([255, 253, 31]);
+
+/** Every size that the game has been told, as "COLSxROWS". */
+export function sizesTold(socket: Socket) {
+  let bytes = Buffer.alloc(0);
+  socket.on("data", (part: Buffer) => {
+    bytes = Buffer.concat([bytes, part]);
+  });
+  const sizes = () => {
+    const found: string[] = [];
+    for (let at = bytes.indexOf(Buffer.from([255, 250, 31])); at !== -1;) {
+      const payload = bytes.subarray(at + 3, at + 7);
+      found.push(`${payload.readUInt16BE(0)}x${payload.readUInt16BE(2)}`);
+      at = bytes.indexOf(Buffer.from([255, 250, 31]), at + 1);
+    }
+    return found;
+  };
+  return {
+    sizes,
+    async until(wanted: readonly string[]) {
+      for (let waited = 0; sizes().length < wanted.length; waited += 10) {
+        assert.ok(waited < 5_000, `told ${sizes().join(" ")}`);
+        await sleep(10);
+      }
+      assert.deepEqual(sizes(), wanted);
     },
   };
 }

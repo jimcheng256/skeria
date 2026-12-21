@@ -1,6 +1,5 @@
 import type { LossReason } from "../session/control.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
-import { largestWindow } from "../session/window.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
@@ -17,6 +16,12 @@ export const serviceVersion = 1;
 export const maximumRequestBytes = 64 * 1024;
 
 const maximumIdLength = 128;
+
+/** The largest size of window that a game can be told, in each direction. */
+export const largestWindow = 65_535;
+
+/** The smallest size a client can lend. A smaller one is raised to this. */
+export const lentFloor = { columns: 40, rows: 10 } as const;
 
 export const eventKinds = [
   "connection",
