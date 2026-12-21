@@ -167,7 +167,26 @@ Run `ske inspect SESSION` to see which sequence numbers are covered, any gaps th
 
 Inspect reads the files even while a session is running. The sequence bounds cover the events and gaps observed during that read. A partial final record can be a write in progress. Without a recorded close, the session can still be running or its end can be missing. Stored bytes are measured separately and can include writes that occurred during the scan. Serialized event bytes count UTF-8 JSON without record separators or file headers. Span and control byte counts cover the serialized arrays.
 
-Use `--json` for a single object with report version `v`, full session ID, `coverage`, `storage` and `lines`. The report uses `null` for empty sequence bounds and for the open-ended length bucket. Unknown event kinds, line endings and control meanings are counted under `other`.
+Use `--json` for a single object with report version `v`, full session ID, plus `coverage`, `storage`, `lines`, `telnet`, `gmcp`, `clients`, `commands` and `workload`. The report uses `null` for empty sequence bounds and for the open-ended length bucket. Unknown event kinds, line endings and control meanings are counted under `other`.
+
+The Telnet section shows observed option transitions, character sets and window reports. GMCP counts are by exact package and direction, with a sequence reference for the first message and byte totals for recorded payloads. An enabled option and received traffic are separate observations. Each package, client and option inventory retains the first 128 distinct entries and reports omitted event counts. Package names longer than 256 UTF-16 code units contribute to the GMCP direction total and the omitted inventory count. Transition, charset and window examples keep the first ten of each.
+
+The input section counts queued text commands, ECHO omissions and recorded write failures for text or GMCP. Up to ten sequence pairs illustrate when the first line after an input in the same connection generation has an earlier timestamp. The comparison resets across gaps. This can help find unmarked prompts in replay. Other partial lines and wall-clock jumps can show the same ordering.
+
+Workload peaks use one-second UTC buckets and recorded line timestamps. Lines dated in an earlier second than the current bucket are skipped and counted, so the report can aggregate in one pass with bounded memory. Lines with invalid timestamps are counted separately. The peak by line count and the peak by UTF-8 text bytes each include the first sequence in the bucket.
+
+#### Find data for an external client
+
+Start with the [local practice game](#try-it-without-a-game) or a saved session from the game your client will support. Check the report's gap counts before deciding how much the sample covers.
+
+- **Structured observer.** In the practice game, the report can show received `Room.Info` messages. If the first one is at sequence 42, run `ske replay SESSION --json --after 41 | head -n 8` and look for `event.seq` 42. The GMCP `data` field is a string, so decode its JSON separately if the package uses JSON. For live use, subscribe with `kinds: ["gmcp"]` and select received messages with the exact package name. The [room observer example](../examples/room-observer.ts) shows how to keep a replay cursor. A game with no received GMCP in the sample may still send it under other conditions.
+- **Text or prompt observer.** Check line endings first. A `ga` or `eor` ending supplies a recorded prompt boundary. For a session with newline endings and an earlier-line example such as input 90 and line 91, run `ske replay SESSION --json --after 89 | head -n 8` to see both entries and their neighbors. Use such examples to test a game-specific pattern in your client project. Use a local fixture that sends a partial line in multiple writes to test the live `tail` revisions. If the client chooses to mark a recognized prompt, send `commit` with the current tail's generation and revision. On `stale-tail`, evaluate the latest tail again. [Client protocol](client-protocol.md)
+
+A subscription can rebuild state from replayed events. If it encounters a gap, mark the affected state incomplete until the game sends fresh information. Wait for the `live` marker before taking actions. For a text observer that uses tails, include `line` in the subscription kinds.
+
+#### Shape a synthetic workload
+
+Use the length and span-count buckets to choose a mix of empty, short and long styled lines. Use the peak line count and peak text-byte count to make separate bursts if they occurred in different seconds. For example, a report with a peak of 120 lines in one second and a separate peak of 32 KiB of text in one second suggests two fixture cases. Generate original text, vary Unicode and styling according to the line metrics, and pace the fixture sends yourself. The report describes the journal's workload, so benchmark kernel processing and client rendering with independent timing.
 
 ## Playing
 

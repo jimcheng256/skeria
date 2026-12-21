@@ -1,6 +1,6 @@
 # Workplan: inspect saved sessions
 
-First implementation increment approved, 2026-12-21. Later increments are draft · [Handoff](../handoff.md) · [Architecture](../architecture.md) · [Client protocol](../../docs/client-protocol.md)
+Core report committed, remaining increments ready for feature review, 2026-12-21 · [Handoff](../handoff.md) · [Architecture](../architecture.md) · [Client protocol](../../docs/client-protocol.md)
 
 ## Goal
 
@@ -37,9 +37,9 @@ The command itself reads saved history without an IPC connection or upstream acc
 ## Increments and review boundaries
 
 0. **Review this draft.** Confirm the first implementation increment and which metrics belong in it before coding.
-1. **Core report.** Add session lookup, a streaming summary, readable and versioned JSON output, and the initial coverage, storage and line metrics. Document the command in `docs/usage.md`. Review the report on synthetic clean, gapped and partial histories before extending the schema.
-2. **Signals and workload.** Add the protocol, client, prompt and timing metrics above. Agree on metric units, bucket semantics, example limits and handling of ambiguous timing at this boundary. Review with distinct synthetic sessions that produce different conclusions.
-3. **Client workflows.** Document how to use report references with replay and live subscriptions, and show how the measurements can inform a synthetic workload. Review the feature and documentation before closing and archiving the plan.
+1. **Core report.** Add session lookup, a streaming summary, readable and versioned JSON output, and the initial coverage, storage and line metrics. Document the command in `docs/usage.md`. Reviewed and committed in `c89efbe`.
+2. **Signals and workload.** Add the protocol, client, prompt and timing metrics above. Metric units, bucket semantics and example limits are described below. Review with distinct synthetic sessions that produce different conclusions.
+3. **Client workflows.** The [usage guide](../../docs/usage.md#find-data-for-an-external-client) covers structured and text observers, sequence lookups, and converting the reported workload into synthetic fixtures. The protocol guide links to it. Review the feature and documentation before closing and archiving the plan.
 
 Confirm each next increment before implementation, commit or push.
 
@@ -55,3 +55,9 @@ Confirm each next increment before implementation, commit or push.
 - Keep one counter per supported event kind, ending and control meaning, with an `other` counter for values the reader accepts but the report does not recognize. Report missing line text separately.
 - Use fixed Unicode code-point length buckets, retain up to ten longest nonempty lines (earliest sequence breaks ties), and retain the first ten gap ranges alongside totals by reason.
 - Measure stored bytes separately from the streaming read. A live report can include a partial final record and the stored byte count can cover newer writes.
+
+## Signal report decisions for review
+
+- Keep the first 128 entries per option, package and client inventory and show how many events fall outside it. Cap option-transition, charset, window and earlier-line examples at ten each.
+- Match the first line after the most recent text input in the same generation, clearing the comparison at a gap or connection event. The first-byte timestamp comparison surfaces prompt candidates and applies no game-specific rule.
+- Measure peaks in UTC seconds using the line timestamps the journal actually has. Close a bucket as soon as the scan sees a later second. Count and skip lines that fall in a closed or earlier second. This preserves bounded memory and discloses exclusions.

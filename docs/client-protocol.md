@@ -189,6 +189,8 @@ Every message that arrives becomes an event, whether or not anyone asked for it.
 
 ## Writing a reliable client
 
+Use the [inspect and replay workflows](usage.md#find-data-for-an-external-client) to see which packages and line endings a saved session contains before choosing what your client subscribes to.
+
 - Save the `session` and `seq` of the last event you handled. After a restart, subscribe with that `seq` as `after`. If `hello` shows another session, that one has ended, so read the rest of it with `session`.
 - Read at your own pace. A slow or suspended client misses nothing and delays nobody.
 - A complete session ends with a `connection` event whose `state` is `closed`. A saved one without it is still running, or its end was lost to a crash or a full disk.

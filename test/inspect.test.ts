@@ -114,3 +114,130 @@ test("inspect uses the saved history reader and reports empty, gapped and partia
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /no saved session unknown/);
 });
+
+test("inspect distinguishes recorded protocol traffic, input clues and timestamp exclusions", async () => {
+  const input = {
+    ...header,
+    seq: 6,
+    time: "2026-01-01T00:00:02Z",
+    kind: "input",
+    omitted: "echo",
+    client: { number: 1 },
+  } satisfies SessionEvent;
+  const items: HistoryItem[] = [
+    {
+      type: "event",
+      event: {
+        ...header,
+        seq: 1,
+        kind: "option",
+        side: "remote",
+        option: 201,
+        enabled: true,
+      },
+    },
+    {
+      type: "event",
+      event: {
+        ...header,
+        seq: 2,
+        kind: "gmcp",
+        direction: "sent",
+        package: "Core.Hello",
+        data: "{}",
+      },
+    },
+    {
+      type: "event",
+      event: {
+        ...header,
+        seq: 3,
+        kind: "gmcp",
+        direction: "received",
+        package: "Core.Hello",
+        data: "é",
+      },
+    },
+    {
+      type: "event",
+      event: {
+        ...header,
+        seq: 4,
+        kind: "control",
+        state: "acquired",
+        takeover: true,
+        grant: 1,
+        client: { number: 1 },
+      },
+    },
+    {
+      type: "event",
+      event: { ...styled, seq: 5, time: "2026-01-01T00:00:01Z" },
+    },
+    { type: "event", event: input },
+    {
+      type: "event",
+      event: { ...styled, seq: 7, time: "2026-01-01T00:00:01.500Z" },
+    },
+    {
+      type: "event",
+      event: { ...styled, seq: 8, time: "2026-01-01T00:00:02Z" },
+    },
+    { type: "event", event: { ...styled, seq: 9 } },
+    { type: "event", event: { ...input, seq: 10 } },
+    { type: "gap", from: 11, to: 11, reason: "damaged" },
+    { type: "event", event: { ...styled, seq: 12 } },
+    {
+      type: "event",
+      event: {
+        ...header,
+        seq: 13,
+        kind: "input-failed",
+        input: 10,
+        outcome: "discarded",
+      },
+    },
+    { type: "event", event: { ...styled, seq: 14, time: "invalid" } },
+  ];
+  const report = await summarizeHistory(session, items);
+  assert.equal(report.telnet.options[0]?.enabled, 1);
+  assert.deepEqual(
+    report.gmcp.packages.map(({ direction, dataBytes }) => [
+      direction,
+      dataBytes,
+    ]),
+    [
+      ["sent", 2],
+      ["received", 2],
+    ],
+  );
+  assert.equal(report.clients.attributed, 3);
+  assert.equal(report.clients.takeovers, 1);
+  assert.equal(report.commands.echoOmitted, 2);
+  assert.equal(report.commands.writeFailures, 1);
+  assert.deepEqual(report.commands.earlierLineExamples, [
+    { lineSeq: 7, inputSeq: 6 },
+  ]);
+  assert.equal(report.workload.countedLines, 3);
+  assert.equal(report.workload.lateLines, 2);
+  assert.equal(report.workload.invalidTimes, 1);
+  assert.equal(report.workload.peakLines?.firstSeq, 5);
+  assert.equal(report.workload.peakBytes?.textBytes, 12);
+});
+
+test("inspect preserves GMCP totals after the package inventory fills", async () => {
+  const items: HistoryItem[] = Array.from({ length: 130 }, (_, index) => ({
+    type: "event",
+    event: {
+      ...header,
+      seq: index + 1,
+      kind: "gmcp",
+      direction: "received",
+      package: `Example.${index}`,
+    },
+  }));
+  const { gmcp } = await summarizeHistory(session, items);
+  assert.equal(gmcp.received, 130);
+  assert.equal(gmcp.packages.length, 128);
+  assert.equal(gmcp.omittedInventoryEvents, 2);
+});
