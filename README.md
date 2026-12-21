@@ -51,6 +51,8 @@ dist/ske tail demo --json
 node examples/room-observer.ts ~/.local/state/skeria/run/demo.sock /tmp/demo-map.json
 ```
 
+A traditional MUD client such as Mudlet or TinTin++ can join in, too. Run `dist/ske bridge demo` and connect the client to `127.0.0.1`, port 7575. It gets the game's text and a line to type in; see [the Telnet bridge](docs/usage.md#the-telnet-bridge).
+
 The same example in the [Rex](https://www.superlogical.com/rex) multiplexer:
 
 ![Three panes sharing one session: ske play on the left, with the room observer's map above the raw event feed on the right](docs/images/screenshot.jpg)

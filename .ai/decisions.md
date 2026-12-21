@@ -99,6 +99,21 @@ From the [workplan](archive/client-identity/workplan.md#decisions-in-this-plan).
 3. **Attribution is stored with each client-caused event.** The origin holds the connection number and its name at the time, so renaming leaves earlier records intact. The journal records named clients identifying, renaming and leaving, including departures on orderly shutdown. Protocol and record versions remain 1.
 4. **Built-in clients that play, follow, send or request disconnect identify.** Queries remain anonymous. Status shows the roster and who controls the session. Takeover notices include the new holder's origin and play displays its name or number.
 
+## 2026-12-20: The Telnet bridge
+
+From the [workplan](telnet-bridge.md#decisions-in-this-plan).
+
+1. **The bridge gives traditional MUD clients the main view only.** Full compatibility is a non-goal. Their mappers, GMCP interfaces and scripting engines are supported only incidentally. Scripting and automation belong to Skeria's own clients, which do not depend on any one MUD client.
+2. **GMCP and CHARSET are not passed on to bridge clients,** and output is UTF-8. If the bridge ever speaks GMCP, it will offer what Skeria makes of the game, not pass the game's messages through. Skeria is not a transparent proxy, as an agentic coding TUI can operate a Unix shell without being one.
+3. **The kernel stays small.** Core features outside it are `ske` commands that run as separate processes and talk to the kernel through its socket. Scripting, mappers and anything likely to be game-specific are separate programs with code of their own.
+4. **The bridge is started by hand,** with `ske bridge NAME` in the foreground, never by default.
+5. **A line typed without control is refused** with a notice that says who has it. `--take` makes each new Telnet client take control when it connects.
+6. **A new Telnet client sees the last 20 lines,** and `--last` changes that.
+7. **Telnet clients are named `telnet ADDRESS:PORT`.** TTYPE and MNES, to name them after the client, are deferred.
+8. **The port is always explicit:** 7575, a constant passed to the bridge as a setting, so that it can become an option or a configuration key later. The system never chooses one.
+9. **The bridge serves a session that is already running,** and fails otherwise.
+10. **The bridge ends with its session.** Whether it should outlive its session, whether a game in `config.toml` that names a Telnet port should start one, and whether one bridge should serve every configured game are settled with the wider configuration work.
+
 ## Future concerns
 
 Not to be addressed now.

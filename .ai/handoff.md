@@ -1,6 +1,6 @@
 # Skeria handoff
 
-Updated 2026-12-20
+Updated 2026-12-21
 
 ## Where things stand
 
@@ -13,6 +13,10 @@ Seven workplans are complete and archived:
 - [Reconnect and rejoin in the TUI](archive/tui-reconnect/workplan.md): Ctrl-R connects again after a session ends, with a divider between sessions. One automatic attempt, or Ctrl-R, rejoins a session that is still running after the TUI loses its socket. Earlier sessions give way to older pages of the current one.
 - [The configuration file, and the window size](archive/games-config-and-window-size/workplan.md): `config.toml` with games by name, `ske NAME` and `ske play NAME` that start a game, games on the start screen, and Ctrl-R reading the file again. The game is told a fixed size, or under follow, the size that the client in control lends, which the TUI does.
 - [Client identity](archive/client-identity/workplan.md). Kernels number connections, record client origins and named departures, show the connected roster in status, and identify who took control.
+
+One workplan is built and waiting for the user's own test:
+
+- [The Telnet bridge](telnet-bridge.md), on the branch `telnet-bridge`. `ske bridge NAME` lets traditional MUD clients play a running session at `127.0.0.1` port 7575. All its increments are built and the check passes, but no real MUD client has used it yet. The user will try one against the local practice game. Then archive the workplan and merge the branch.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
@@ -39,7 +43,6 @@ Smaller items and ideas left over from the first workplan:
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
 - Richer observers, mappers and script hosts, one at a time
-- A Telnet interface, so that traditional MUD clients can use a session. The [workplan](telnet-bridge.md) is agreed
 - Access from another computer, first by way of a remote terminal session
 - Encodings other than UTF-8 and US-ASCII, each with its own filter
 - The [txiki.js bug report](../etc/txiki-textdecoder-bug.md), which the user will edit and file
