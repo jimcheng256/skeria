@@ -358,6 +358,11 @@ function summarize(
       return ["gmcp", text("direction"), text("package")];
     case "connection":
       return ["connection", event.cause?.kind ?? "open"];
+    case "window":
+      return [
+        "window",
+        `${String(event["columns"])}x${String(event["rows"])}${event["lent"] === true ? " lent" : ""}`,
+      ];
     default:
       return [text("kind")];
   }

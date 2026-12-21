@@ -14,6 +14,7 @@ import {
 } from "../../src/service/server.ts";
 import { splitLines } from "../../src/split-lines.ts";
 import { JsonlStore } from "../../src/storage/jsonl.ts";
+import type { WindowPolicy } from "../../src/session/window.ts";
 import { greeting as greetingStep } from "./dialogue.ts";
 import { ManualClock } from "./manual-clock.ts";
 import { MemoryFiles } from "./memory-files.ts";
@@ -134,10 +135,11 @@ class Harness {
   readonly service: Service;
   #now = 0;
 
-  constructor(memoryBytes?: number, fileBytes?: number) {
+  constructor(memoryBytes?: number, fileBytes?: number, window?: WindowPolicy) {
     this.store = new JsonlStore(this.files, "/h", fileBytes);
     this.session = new LiveSession({
       info: { id, name: "fixture", started },
+      ...(window !== undefined && { window }),
       store: this.store,
       dial: this.upstream.dial,
       clock: this.clock,
@@ -200,6 +202,13 @@ test("status and sessions are answered", async () => {
       generation: 1,
       controlled: false,
       serverEchoes: false,
+      window: {
+        columns: 100,
+        rows: 24,
+        follow: false,
+        presetColumns: 100,
+        presetRows: 24,
+      },
       latest: 1,
       written: 1,
       recording: { state: "recording", lost: 0 },
@@ -244,6 +253,12 @@ test("bad requests are refused and the next one still works", async () => {
       "a bad-request",
     ],
     [{ id: "a", op: "gmcp", grant: 1, package: "A" }, "a not-in-control"],
+    [{ id: "a", op: "resize", columns: 80 }, "a bad-request"],
+    [{ id: "a", op: "resize", rows: 24 }, "a bad-request"],
+    [{ id: "a", op: "resize", columns: 0, rows: 24 }, "a bad-request"],
+    [{ id: "a", op: "resize", columns: 80, rows: 65_536 }, "a bad-request"],
+    [{ id: "a", op: "resize", columns: "80", rows: 24 }, "a bad-request"],
+    [{ id: "a", op: "resize", columns: 80.5, rows: 24 }, "a bad-request"],
   ];
   for (const [request, wanted] of refused) {
     if (typeof request === "string") client.raw(encoder.encode(`${request}\n`));
@@ -831,6 +846,74 @@ test("storage that cannot be read ends only the subscription", async () => {
   ]);
   client.send({ id: "b", op: "subscribe" });
   equal(brief(await client.next()), "subscribed");
+});
+
+const naws = (columns: number, rows: number) =>
+  String.fromCharCode(255, 250, 31, 0, columns, 0, rows, 255, 240);
+
+/** The game asks for the size of the window. */
+async function askSize(harness: Harness) {
+  harness.upstream.deliver(Uint8Array.from([255, 253, 31]));
+  await settle();
+}
+
+async function windowOf(client: TestClient) {
+  client.send({ id: "s", op: "status" });
+  const message = await client.next();
+  if (message.type !== "status") throw new Error(message.type);
+  const { columns, rows, follow } = message.status.window;
+  return `${columns}x${rows}${follow ? " follow" : ""}`;
+}
+
+test("under follow, the client in control lends its size", async () => {
+  const policy = { follow: true, columns: 90, rows: 20 };
+  const harness = await new Harness(undefined, undefined, policy).connect();
+  await askSize(harness);
+  equal(harness.upstream.sent.splice(0), [naws(90, 20)]);
+  const [holder, watcher] = [await harness.client(), await harness.client()];
+  holder.send({ id: "a", op: "acquire", takeover: false });
+  equal(brief(await holder.next()), "acquired");
+  for (const [client, applied] of [
+    [holder, true],
+    [watcher, false],
+  ] as const) {
+    client.send({ id: "r", op: "resize", columns: 80, rows: 30 });
+    equal(await client.next(), { v: 1, type: "resized", id: "r", applied });
+  }
+  await settle();
+  equal(harness.upstream.sent, []);
+  harness.clock.advance(300);
+  await settle();
+  equal(harness.upstream.sent.splice(0), [naws(80, 30)]);
+  equal(await windowOf(watcher), "80x30 follow");
+  // Leaving takes the size away, and the preset applies again.
+  holder.leave();
+  await settle();
+  harness.clock.advance(300);
+  await settle();
+  equal(harness.upstream.sent.splice(0), [naws(90, 20)]);
+  equal(await windowOf(watcher), "90x20 follow");
+});
+
+test("under fixed, a lent size is answered but never sent", async () => {
+  const harness = await new Harness().connect();
+  await askSize(harness);
+  equal(harness.upstream.sent.splice(0), [naws(100, 24)]);
+  const client = await harness.client();
+  client.send({ id: "a", op: "acquire", takeover: false });
+  equal(brief(await client.next()), "acquired");
+  client.send({ id: "r", op: "resize", columns: 80, rows: 30 });
+  equal(await client.next(), {
+    v: 1,
+    type: "resized",
+    id: "r",
+    applied: false,
+  });
+  client.send({ id: "w", op: "resize" });
+  equal(brief(await client.next()), "resized");
+  harness.clock.advance(300);
+  await settle();
+  equal([harness.upstream.sent, await windowOf(client)], [[], "100x24"]);
 });
 
 test("clients that leave are forgotten, even while being written to", async () => {

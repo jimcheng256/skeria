@@ -6,9 +6,11 @@ import { ECHO } from "./options/echo.ts";
 import { END_OF_RECORD } from "./options/end-of-record.ts";
 import { GMCP } from "./options/gmcp.ts";
 import { supportedOptions } from "./options/index.ts";
+import { NAWS, windowSizePayload } from "./options/window-size.ts";
 import type { Side } from "./options/option.ts";
 import type { OptionReport } from "./options/reports.ts";
 import {
+  encodeSubnegotiation,
   EOR,
   GA,
   Tokenizer,
@@ -64,12 +66,16 @@ export class TelnetProtocol implements TokenHandler {
   });
   readonly #newlines = new NewlineFilter();
   #text = "";
+  /** The size to tell the server, and the last one it was told. */
+  #window: { columns: number; rows: number };
+  #toldWindow = "";
 
   constructor(
     observer: ProtocolObserver,
     description: ClientDescription = defaultDescription,
   ) {
     this.#observer = observer;
+    this.#window = { columns: description.columns, rows: description.rows };
     this.#options = new Negotiation(supportedOptions, description, {
       reply: (bytes) => {
         observer.reply(bytes);
@@ -77,6 +83,11 @@ export class TelnetProtocol implements TokenHandler {
       option: (side, option, enabled) => {
         this.#flush();
         observer.option(side, option, enabled);
+        if (side === "local" && option === NAWS && enabled) {
+          // Each time the option is turned on, the size is told again.
+          this.#toldWindow = "";
+          this.#tellWindow();
+        }
       },
       report: (report) => {
         this.#flush();
@@ -103,6 +114,26 @@ export class TelnetProtocol implements TokenHandler {
    */
   get isHolding(): boolean {
     return this.#utf8.isHolding || this.#escapes.isHolding;
+  }
+
+  /**
+   * Change the size of the window, and tell the server if it has asked and does
+   * not know it yet. Each is from 0 to 65535.
+   */
+  resize(columns: number, rows: number): void {
+    this.#window = { columns, rows };
+    if (this.#options.isEnabled("local", NAWS)) this.#tellWindow();
+  }
+
+  #tellWindow(): void {
+    const { columns, rows } = this.#window;
+    const told = `${columns}x${rows}`;
+    if (told === this.#toldWindow) return;
+    this.#toldWindow = told;
+    this.#observer.reply(
+      encodeSubnegotiation(NAWS, windowSizePayload(columns, rows)),
+    );
+    this.#observer.report({ kind: "window", columns, rows });
   }
 
   /** The connection is open, so announce what Skeria supports. */

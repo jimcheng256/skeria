@@ -26,13 +26,24 @@ export class Control {
   #grant: { number: number; holder: Holder; isTaken: boolean } | undefined;
   #last = 0;
   readonly #record: (body: EventBody) => void;
+  readonly #changed: (holder: Holder | undefined) => void;
 
-  constructor(record: (body: EventBody) => void) {
+  /** `changed` hears of each new holder. It must not call back into this. */
+  constructor(
+    record: (body: EventBody) => void,
+    changed: (holder: Holder | undefined) => void = () => undefined,
+  ) {
     this.#record = record;
+    this.#changed = changed;
   }
 
   get isHeld(): boolean {
     return this.#grant !== undefined;
+  }
+
+  /** Whoever has control, if anyone does. */
+  get holder(): Holder | undefined {
+    return this.#grant?.holder;
   }
 
   /**
@@ -55,6 +66,7 @@ export class Control {
       takeover: last !== undefined,
     });
     last?.holder.lost(last.number, "takeover");
+    this.#changed(holder);
     return grant;
   }
 
@@ -75,6 +87,7 @@ export class Control {
     if (grant?.holder !== holder) return;
     this.#grant = undefined;
     this.#record({ kind: "control", state: "released", grant: grant.number });
+    this.#changed(undefined);
   }
 
   /** The connection ended, and control with it. */
@@ -82,5 +95,6 @@ export class Control {
     const grant = this.#grant;
     this.#grant = undefined;
     grant?.holder.lost(grant.number, "connection-ended");
+    if (grant !== undefined) this.#changed(undefined);
   }
 }

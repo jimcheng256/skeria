@@ -74,7 +74,7 @@ The history holds everything the game sent and everything you typed, with one ex
 Skeria announces what it supports as soon as it connects, and says the same whichever clients are connected:
 
 - **Client and terminal:** `Skeria`, then `xterm-256color`, then `MTTS 269`, which means ANSI, 256 colors, true color and UTF-8.
-- **Window size:** 100 columns by 24 rows. A game may wrap its text to fit.
+- **Window size:** 100 columns by 24 rows, unless `--size` says otherwise. A game may wrap its text to fit. With `--follow`, the client in control may lend its own size instead, and the game is told each change. Each size the game is told is recorded as a `window` event, which `replay --json` shows.
 - **GMCP:** its name and version, and that it wants the packages `Char` and `Room`. GMCP is data that some games send beside the text, for programs to read.
 - **Character set:** UTF-8, or US-ASCII if the game does not have it. Commands with other characters are then refused.
 
@@ -103,19 +103,21 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ## Options
 
-| Option             | Commands                                              | Meaning                                                                                                        |
-| ------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--all`            | `list`                                                | List every saved session                                                                                       |
-| `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                                    |
-| `--take`           | `play`, `send`                                        | Take control from another client                                                                               |
-| `--plain`          | `play`                                                | Play line by line, without taking over the screen                                                              |
-| `--last N`         | `tail`, `play`                                        | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json` |
-| `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                           |
-| `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md)         |
-| `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                              |
-| `--keep SIZE`      | `prune`                                               | Choose the oldest sessions, until the rest fit in this much space                                              |
-| `--delete`         | `prune`                                               | Delete what would otherwise only be listed                                                                     |
-| `--history DIR`    | `start`, `serve`, `list`, `replay`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                              |
+| Option             | Commands                                              | Meaning                                                                                                                         |
+| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--all`            | `list`                                                | List every saved session                                                                                                        |
+| `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                                                     |
+| `--take`           | `play`, `send`                                        | Take control from another client                                                                                                |
+| `--plain`          | `play`                                                | Play line by line, without taking over the screen                                                                               |
+| `--last N`         | `tail`, `play`                                        | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json`                  |
+| `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                                            |
+| `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md)                          |
+| `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                                               |
+| `--keep SIZE`      | `prune`                                               | Choose the oldest sessions, until the rest fit in this much space                                                               |
+| `--delete`         | `prune`                                               | Delete what would otherwise only be listed                                                                                      |
+| `--history DIR`    | `start`, `serve`, `list`, `replay`, `remove`, `prune` | Keep or find history in another folder. `list` also needs `--all`                                                               |
+| `--size COLSxROWS` | `start`, `serve`                                      | The window size to tell the game, such as `80x24`, instead of the one in the configuration file or `100x24`                     |
+| `--follow`         | `start`, `serve`                                      | Let the client in control lend its window size. Without one lent, the game is told the size from `--size`, the file or `100x24` |
 
 `AGE` is in hours, days or weeks, such as `12h`, `90d` or `8w`. `SIZE` needs a unit, too, such as `500M` or `1.5G`. With both options, `prune` first chooses by age, and then by size if the rest do not fit.
 

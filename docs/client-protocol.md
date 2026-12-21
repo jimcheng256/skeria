@@ -56,6 +56,7 @@ A client can have one subscription at a time.
 | `gmcp`       | `grant`, `package`, `data`, optional | `accepted`, then `settled`                                   |
 | `commit`     | `generation`, `revision`             | `committed`, with the `seq` of the line                      |
 | `disconnect` | `generation`                         | `disconnecting`                                              |
+| `resize`     | `columns` and `rows`, or neither     | `resized`, with `applied`                                    |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason`: `takeover` or `connection-ended`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
@@ -65,6 +66,7 @@ A client can have one subscription at a time.
 - **Sending GMCP.** `package` is a name such as `Core.Supports.Set`, and `data` is a string that usually holds JSON. They are sent as they are. The rules are those of `send`, and `settled` means the same. It fails with `gmcp-off` if the game has not turned on GMCP.
 - **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
+- **Lending your window size.** If the session follows the client in control (`status.window.follow`), `resize` with `columns` and `rows` asks for the game to be told your size, and `resize` without them withdraws it. Each is a whole number from 1 to 65535, and a size smaller than 40 columns or 10 rows is raised to that. Any client may send it, at any time, without a grant: the kernel keeps your latest, and uses it while you have control. A change is sent once the size has been still for 300 ms. If you gain control with a size lent, it is sent at once. When you lose control, withdraw your size or disconnect, the session's preset size applies again. `applied` is true if your size is in effect or about to be, and false if the session's size is fixed or another client has control. A client that does not show the game's lines as they arrive, such as a script, should not lend a size.
 
 ### Errors
 
@@ -107,17 +109,18 @@ A client can have one subscription at a time.
 
 The `status` in a `status` message has these fields:
 
-| Field                               | Meaning                                                                                       |
-| ----------------------------------- | --------------------------------------------------------------------------------------------- |
-| `session`, `name`, `started`, `pid` | The session's ID, its name, when it started and its process                                   |
-| `host`, `port`                      | The game's address                                                                            |
-| `connection`                        | Its `name`: `idle`, `connecting`, `connected`, `closing` or `closed`, the last with a `cause` |
-| `generation`                        | The number of the connection, from 1                                                          |
-| `controlled`                        | Whether any client has control                                                                |
-| `serverEchoes`                      | Whether the game has turned off echo, as for a password. See [Hidden input](#hidden-input)    |
-| `latest`, `written`                 | The number of the newest event, and of the newest one that is saved                           |
-| `recording`                         | As in a `recording` message                                                                   |
-| `clients`                           | How many clients are connected                                                                |
+| Field                               | Meaning                                                                                                                                                                                       |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session`, `name`, `started`, `pid` | The session's ID, its name, when it started and its process                                                                                                                                   |
+| `host`, `port`                      | The game's address                                                                                                                                                                            |
+| `connection`                        | Its `name`: `idle`, `connecting`, `connected`, `closing` or `closed`, the last with a `cause`                                                                                                 |
+| `generation`                        | The number of the connection, from 1                                                                                                                                                          |
+| `controlled`                        | Whether any client has control                                                                                                                                                                |
+| `serverEchoes`                      | Whether the game has turned off echo, as for a password. See [Hidden input](#hidden-input)                                                                                                    |
+| `window`                            | The size the game is told, or will be if it asks: `columns` and `rows`. Also `follow`, whether the client in control may lend its size, and the preset size, `presetColumns` and `presetRows` |
+| `latest`, `written`                 | The number of the newest event, and of the newest one that is saved                                                                                                                           |
+| `recording`                         | As in a `recording` message                                                                                                                                                                   |
+| `clients`                           | How many clients are connected                                                                                                                                                                |
 
 ### The unfinished line
 
@@ -144,6 +147,7 @@ While the game has turned off echo, do not show what the user types. To know whe
 | `option`       | A Telnet option that changed: its number `option`, `enabled`, and `side`: `remote` for what the game does, `local` for what Skeria does                                                                                                |
 | `charset`      | `charset`: `UTF-8` or `US-ASCII`, agreed with the game. After `US-ASCII`, commands with other characters are refused                                                                                                                   |
 | `gmcp`         | A GMCP message: `direction` (`received` or `sent`), `package`, and `data` as text if there is any. If a client sent it, also the `grant` and `request`. `"omitted":"echo"` replaces the `data` sent while the game had turned off echo |
+| `window`       | The game was told this window size: `columns`, `rows`, and `lent`, true if the client in control lent it and false for the session's preset                                                                                            |
 | `diagnostic`   | `message`: something the game sent that Skeria could not use                                                                                                                                                                           |
 
 A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `committed` if a client recognized a prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.

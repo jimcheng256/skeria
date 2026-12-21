@@ -1,8 +1,10 @@
 import {
+  builtInWindow,
   configPath,
   loadConfig,
   type Config,
   type Game,
+  type WindowSetting,
 } from "../config/games.ts";
 import { endpointFor } from "../kernel/endpoint.ts";
 import { serve as serveKernel } from "../kernel/serve.ts";
@@ -78,17 +80,47 @@ function take(context: Context, usage: string): string[] {
 const printJson = (context: Context, value: unknown) =>
   context.output.write(`${JSON.stringify(value)}\n`);
 
+/** What --size and --follow change in a window setting from the file. */
+function windowFor(options: Options, file: WindowSetting): WindowSetting {
+  const { size, follow } = options;
+  if (size === undefined && follow === undefined) return file;
+  const { columns, rows } = size ?? file;
+  return { follow: follow ?? false, columns, rows };
+}
+
+/**
+ * The window of `[defaults]`, for a game given in full. That needs nothing
+ * else from the file, so a file that cannot be read only earns a warning.
+ */
+async function defaultWindow(locations: Locations): Promise<WindowSetting> {
+  try {
+    return (await loadConfig(locations, systemFiles)).window;
+  } catch (error) {
+    const { columns, rows } = builtInWindow;
+    console.error(
+      `ske: ${messageOf(error)}. The game is told ${columns}x${rows}`,
+    );
+    return builtInWindow;
+  }
+}
+
 /** The game to start: given in full, or by its name in the configuration file. */
 async function gameFor(context: Context): Promise<{
   readonly name: string;
   readonly host: string;
   readonly port: string;
+  readonly window: WindowSetting;
 }> {
-  const { words, locations } = context;
+  const { words, locations, options } = context;
   if (words.length === 3) {
     const [name = "", host = "", port = ""] = words;
     parsePort(port);
-    return { name, host, port };
+    // A size on the command line needs no file.
+    const window =
+      options.size === undefined
+        ? await defaultWindow(locations)
+        : builtInWindow;
+    return { name, host, port, window: windowFor(options, window) };
   }
   if (words.length !== 1)
     throw new UsageError("expected NAME, or NAME HOST PORT");
@@ -101,13 +133,18 @@ async function gameFor(context: Context): Promise<{
     throw new Error(
       `"${name}" is not a game in ${configPath(locations)}. Add it there, or give its host and port: ske start ${name} HOST PORT`,
     );
-  return { name, host: game.host, port: String(game.port) };
+  return {
+    name,
+    host: game.host,
+    port: String(game.port),
+    window: windowFor(options, game.window),
+  };
 }
 
 export async function start(context: Context): Promise<void> {
   const { options, locations, output } = context;
   try {
-    const { name, host, port } = await gameFor(context);
+    const { name, host, port, window } = await gameFor(context);
     endpointFor(name, locations);
     const stopping = new AbortController();
     // Whoever gives up now should not find the session running later.
@@ -121,6 +158,8 @@ export async function start(context: Context): Promise<void> {
         name,
         host,
         port,
+        `--size=${window.columns}x${window.rows}`,
+        ...(window.follow ? ["--follow"] : []),
         "--detached",
         `--history=${locations.history}`,
       ],
@@ -188,6 +227,10 @@ export async function serve(context: Context): Promise<void> {
         name,
         host,
         port: parsePort(port),
+        window: {
+          follow: context.options.follow ?? false,
+          ...(context.options.size ?? builtInWindow),
+        },
         locations: context.locations,
         detached: context.options.detached ?? false,
       },

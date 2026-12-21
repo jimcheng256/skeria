@@ -38,6 +38,8 @@ export class Transcript implements ProtocolObserver {
   report(report: OptionReport): void {
     if (report.kind === "charset")
       this.events.push(["charset", report.charset]);
+    else if (report.kind === "window")
+      this.events.push(["window", `${report.columns}x${report.rows}`]);
     else {
       const { direction, data } = report;
       this.events.push([

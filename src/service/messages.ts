@@ -1,5 +1,6 @@
 import type { LossReason } from "../session/control.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
+import { largestWindow } from "../session/window.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
@@ -26,6 +27,7 @@ export const eventKinds = [
   "input",
   "input-failed",
   "control",
+  "window",
   "diagnostic",
 ] as const satisfies readonly SessionEvent["kind"][];
 
@@ -64,6 +66,13 @@ export type Request = { readonly id: string } & (
       readonly revision: number;
     }
   | { readonly op: "disconnect"; readonly generation: number }
+  /** Lend the size of this client's window, or withdraw it without one. */
+  | {
+      readonly op: "resize";
+      readonly columns: number;
+      readonly rows: number;
+    }
+  | { readonly op: "resize"; readonly columns?: undefined }
 );
 
 export type ErrorCode =
@@ -102,6 +111,17 @@ export interface Status {
   readonly controlled: boolean;
   /** Whether input is hidden now, as it is for passwords. */
   readonly serverEchoes: boolean;
+  /**
+   * The size that the server is told, or will be if it asks, and how it is
+   * decided: the preset, and whether the client in control may lend its own.
+   */
+  readonly window: {
+    readonly columns: number;
+    readonly rows: number;
+    readonly follow: boolean;
+    readonly presetColumns: number;
+    readonly presetRows: number;
+  };
   /** The newest event, or 0. */
   readonly latest: number;
   /** Events up to here are in storage. */
@@ -169,6 +189,8 @@ export type Message =
     }
   | { readonly type: "committed"; readonly id: string; readonly seq: number }
   | { readonly type: "disconnecting"; readonly id: string }
+  /** `applied` is true if the size is in effect, or will be after a moment. */
+  | { readonly type: "resized"; readonly id: string; readonly applied: boolean }
   | {
       readonly type: "event";
       readonly replay: boolean;
@@ -290,6 +312,8 @@ export function parseRequest(bytes: Uint8Array): Request {
       };
     case "disconnect":
       return { op, id, generation: countIn(object, "generation", id) };
+    case "resize":
+      return { op, id, ...parseSize(object, id) };
     case "subscribe":
       return parseSubscribe(object, id);
     case "history": {
@@ -329,6 +353,23 @@ function countIn(
       id,
     );
   return value as number;
+}
+
+/** Both a number of columns and of rows, or neither. */
+function parseSize(object: Record<string, unknown>, id: string) {
+  const { columns, rows } = object;
+  if (columns === undefined && rows === undefined) return {};
+  const isSize = (value: unknown) =>
+    Number.isSafeInteger(value) &&
+    (value as number) >= 1 &&
+    (value as number) <= largestWindow;
+  if (!isSize(columns) || !isSize(rows))
+    throw new RequestError(
+      "bad-request",
+      `"columns" and "rows" must both be whole numbers from 1 to ${largestWindow}, or both be absent`,
+      id,
+    );
+  return { columns: columns as number, rows: rows as number };
 }
 
 function parseKinds(object: Record<string, unknown>, id: string) {

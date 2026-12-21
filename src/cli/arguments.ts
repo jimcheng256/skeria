@@ -1,3 +1,5 @@
+import { parseSize as parseWindow } from "../config/games.ts";
+
 /** The user typed something that does not make sense. */
 export class UsageError extends Error {
   override name = "UsageError";
@@ -8,7 +10,7 @@ export class UsageError extends Error {
  * given like 90d and kept in milliseconds. A `size` is given like 1.5G and kept
  * in bytes.
  */
-type OptionKind = "flag" | "count" | "directory" | "age" | "size";
+type OptionKind = "flag" | "count" | "directory" | "age" | "size" | "window";
 
 const options = {
   json: "flag",
@@ -23,6 +25,8 @@ const options = {
   "older-than": "age",
   keep: "size",
   delete: "flag",
+  size: "window",
+  follow: "flag",
 } as const satisfies Record<string, OptionKind>;
 
 export interface Options {
@@ -38,6 +42,8 @@ export interface Options {
   "older-than"?: number;
   keep?: number;
   delete?: true;
+  size?: { readonly columns: number; readonly rows: number };
+  follow?: true;
 }
 
 export interface Arguments {
@@ -129,7 +135,15 @@ export function parseArguments(
     if (kind === "count") found[name] = parseCount(value, `--${name}`);
     else if (kind === "age") found[name] = parseAge(value, `--${name}`);
     else if (kind === "size") found[name] = parseSize(value, `--${name}`);
-    else found[name] = value.startsWith("/") ? value : `${directory}/${value}`;
+    else if (kind === "window") {
+      const size = parseWindow(value);
+      if (size === undefined)
+        throw new UsageError(
+          `--${name} must be columns by rows, such as 100x24, each from 1 to 65535, not "${value}"`,
+        );
+      found[name] = size;
+    } else
+      found[name] = value.startsWith("/") ? value : `${directory}/${value}`;
   }
   return { words, options: found };
 }

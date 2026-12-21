@@ -3,6 +3,7 @@ import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
 import type { Control } from "../session/control.ts";
+import type { Window, WindowPolicy } from "../session/window.ts";
 import type { ClientDescription } from "../telnet/description.ts";
 import { Session, type Sender, type SendResult } from "../session/session.ts";
 import { History } from "../storage/history.ts";
@@ -24,6 +25,7 @@ export interface LiveSessionOptions {
   readonly dial: Dialer;
   /** What to tell the server about this client, if not the usual. */
   readonly description?: ClientDescription;
+  readonly window?: WindowPolicy;
   readonly clock: Clock;
   readonly now: () => number;
   /** For the kernel's own log. It must not call back into the session. */
@@ -43,8 +45,17 @@ export class LiveSession implements ServedSession {
   #port = 0;
 
   constructor(options: LiveSessionOptions) {
-    const { info, store, dial, description, clock, now, log, memoryBytes } =
-      options;
+    const {
+      info,
+      store,
+      dial,
+      description,
+      window,
+      clock,
+      now,
+      log,
+      memoryBytes,
+    } = options;
     this.info = info;
     this.store = store;
     this.#log = log;
@@ -62,6 +73,7 @@ export class LiveSession implements ServedSession {
       id: info.id,
       dial,
       ...(description !== undefined && { description }),
+      ...(window !== undefined && { window }),
       clock,
       now,
       record: (event) => {
@@ -86,6 +98,10 @@ export class LiveSession implements ServedSession {
 
   get control(): Control {
     return this.#session.control;
+  }
+
+  get window(): Window {
+    return this.#session.window;
   }
 
   get recording(): RecordingHealth {
@@ -116,6 +132,13 @@ export class LiveSession implements ServedSession {
       generation: this.#session.generation,
       controlled: this.control.isHeld,
       serverEchoes: this.#session.serverEchoes,
+      window: {
+        columns: this.window.applied.columns,
+        rows: this.window.applied.rows,
+        follow: this.window.policy.follow,
+        presetColumns: this.window.policy.columns,
+        presetRows: this.window.policy.rows,
+      },
       latest: this.latest,
       written: this.#history.written,
       recording: this.recording,
@@ -180,6 +203,7 @@ export class LiveSession implements ServedSession {
    * all of it was written.
    */
   async close(): Promise<boolean> {
+    this.window.close();
     this.#session.disconnect();
     await this.ended();
     return this.#history.close();

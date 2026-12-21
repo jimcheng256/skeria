@@ -32,7 +32,12 @@ export type EventBody =
       readonly enabled: boolean;
     }
   /** What an option that is on found out. */
-  | Exclude<OptionReport, { kind: "gmcp" }>
+  | Exclude<OptionReport, { kind: "gmcp" | "window" }>
+  /**
+   * The server was told this size of window. `lent` is true if the client in
+   * control lent it, and false if it is the session's preset.
+   */
+  | ({ readonly lent: boolean } & Extract<OptionReport, { kind: "window" }>)
   /**
    * A GMCP message. One that a client sent says where it came from, and one sent
    * while the server had ECHO on leaves out its data.

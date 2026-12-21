@@ -8,7 +8,9 @@ import { closeReason } from "../transport/upstream.ts";
  * What a person reads. A game can send GMCP messages with every line, and they
  * would crowd out the lines when only the last few events are wanted.
  */
-export const readableKinds = eventKinds.filter((kind) => kind !== "gmcp");
+export const readableKinds = eventKinds.filter(
+  (kind) => kind !== "gmcp" && kind !== "window",
+);
 
 export interface RenderOptions {
   /** Show unfinished lines as they grow, which needs a terminal. */
@@ -78,6 +80,7 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "option":
     case "charset":
     case "gmcp":
+    case "window":
       return undefined;
   }
 }

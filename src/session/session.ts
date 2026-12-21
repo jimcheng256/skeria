@@ -1,5 +1,8 @@
 import type { Clock } from "../clock.ts";
-import type { ClientDescription } from "../telnet/description.ts";
+import {
+  defaultDescription,
+  type ClientDescription,
+} from "../telnet/description.ts";
 import { GMCP, gmcpPayload } from "../telnet/options/gmcp.ts";
 import { encodeSubnegotiation } from "../telnet/tokenizer.ts";
 import type { Charset } from "../telnet/options/reports.ts";
@@ -22,6 +25,7 @@ import {
   type Tail,
 } from "./event.ts";
 import { LineAssembler } from "./lines.ts";
+import { Window, type WindowPolicy } from "./window.ts";
 
 export const maximumCommandBytes = 4 * 1024;
 
@@ -43,6 +47,8 @@ export interface SessionOptions {
   readonly dial: Dialer;
   /** What to tell the server about this client, if not the usual. */
   readonly description?: ClientDescription;
+  /** How to decide the size of the window. Fixed at the description's size if absent. */
+  readonly window?: WindowPolicy;
   readonly clock: Clock;
   /** Milliseconds since the Unix epoch. */
   readonly now: () => number;
@@ -94,6 +100,7 @@ export class Session {
   readonly #options: SessionOptions;
   readonly #upstream: Upstream;
   readonly control: Control;
+  readonly window: Window;
   #conversation: Conversation | undefined;
   #seq = 0;
   #revision = 0;
@@ -106,9 +113,22 @@ export class Session {
 
   constructor(options: SessionOptions) {
     this.#options = options;
-    this.control = new Control((body) => {
-      this.#record(this.#upstream.generation, body);
-    });
+    const { columns, rows } = options.description ?? defaultDescription;
+    this.window = new Window(
+      options.window ?? { follow: false, columns, rows },
+      options.clock,
+      (applied) => {
+        this.#conversation?.protocol.resize(applied.columns, applied.rows);
+      },
+    );
+    this.control = new Control(
+      (body) => {
+        this.#record(this.#upstream.generation, body);
+      },
+      (holder) => {
+        this.window.controlled(holder);
+      },
+    );
     this.#upstream = new Upstream({
       dial: options.dial,
       clock: options.clock,
@@ -350,7 +370,9 @@ export class Session {
       },
       report: (report) => {
         if (report.kind === "charset") conversation.charset = report.charset;
-        record(report);
+        if (report.kind === "window")
+          record({ ...report, lent: this.window.applied.lent });
+        else record(report);
       },
       diagnostic: (message) => {
         record({ kind: "diagnostic", message });
@@ -361,7 +383,12 @@ export class Session {
         void this.#upstream.write(generation, bytes);
       },
     };
-    const protocol = new TelnetProtocol(observer, this.#options.description);
+    const { columns, rows } = this.window.applied;
+    const protocol = new TelnetProtocol(observer, {
+      ...(this.#options.description ?? defaultDescription),
+      columns,
+      rows,
+    });
     return Object.assign(conversation, { protocol, lines });
   }
 

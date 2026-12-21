@@ -8,7 +8,7 @@ export interface ClientDescription {
   readonly terminalType: string;
   /** The sum of the MTTS flags that apply. */
   readonly terminalFeatures: number;
-  /** The size of a screen, from 0 to 65535 each. No client's window changes it. */
+  /** The size of the window at first, from 0 to 65535 each. */
   readonly columns: number;
   readonly rows: number;
   /** GMCP packages to ask for, each with a version, such as "Room 1". */

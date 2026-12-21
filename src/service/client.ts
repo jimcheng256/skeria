@@ -1,4 +1,5 @@
 import type { Control, Grant, Holder } from "../session/control.ts";
+import type { Window } from "../session/window.ts";
 import type { SessionEvent, Tail } from "../session/event.ts";
 import { LineTooLongError, readPieces, splitLines } from "../split-lines.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
@@ -33,6 +34,7 @@ export interface ServedSession {
   readonly connection: UpstreamState;
   readonly generation: number;
   readonly control: Control;
+  readonly window: Window;
   /** Throws a RangeError if the text cannot be a command. */
   send(text: string, sender: Sender): SendResult;
   /** The same, for a GMCP message. */
@@ -127,6 +129,7 @@ export class Client {
       this.#stopping = true;
       this.#options.close();
       this.#options.session.control.release(this.#holder);
+      this.#options.session.window.forget(this.#holder);
       await this.#unsubscribe().catch(() => undefined);
     }
   }
@@ -228,6 +231,12 @@ export class Client {
         if (seq === undefined)
           throw new RequestError("stale-tail", "the line has changed", id);
         await this.#send({ type: "committed", id, seq });
+        break;
+      }
+      case "resize": {
+        const size = request.columns === undefined ? undefined : request;
+        const applied = this.#options.session.window.lend(this.#holder, size);
+        await this.#send({ type: "resized", id, applied });
         break;
       }
       case "disconnect":

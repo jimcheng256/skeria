@@ -10,6 +10,7 @@ import { dialTcp } from "../runtime/tcp.ts";
 import { closeReason } from "../transport/upstream.ts";
 import { Service } from "../service/server.ts";
 import { newSessionId } from "../session/identity.ts";
+import type { WindowPolicy } from "../session/window.ts";
 import { defaultDescription } from "../telnet/description.ts";
 import { JsonlStore } from "../storage/jsonl.ts";
 import { endpointFor } from "./endpoint.ts";
@@ -19,6 +20,7 @@ export interface ServeOptions {
   readonly name: string;
   readonly host: string;
   readonly port: number;
+  readonly window: WindowPolicy;
   readonly locations: Locations;
   /** Leave the terminal, and go on when it closes. */
   readonly detached: boolean;
@@ -40,7 +42,7 @@ export async function serve(
   options: ServeOptions,
   ready: (ready: Ready) => Promise<void>,
 ): Promise<void> {
-  const { name, host, port, locations, detached } = options;
+  const { name, host, port, window, locations, detached } = options;
   const endpoint = endpointFor(name, locations);
   if (detached) startNewSession();
   setUmask(0o077);
@@ -75,6 +77,7 @@ export async function serve(
     store: new JsonlStore(systemFiles, locations.history),
     dial: dialTcp,
     description: defaultDescription,
+    window,
     clock: systemClock,
     now: () => Date.now(),
     log: (line) => {

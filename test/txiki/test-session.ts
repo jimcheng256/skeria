@@ -3,6 +3,7 @@ import { systemClock } from "../../src/clock.ts";
 import { dialTcp } from "../../src/runtime/tcp.ts";
 import { defaultDescription } from "../../src/telnet/description.ts";
 import type { SessionEvent } from "../../src/session/event.ts";
+import type { WindowPolicy } from "../../src/session/window.ts";
 import { newSessionId } from "../../src/session/identity.ts";
 import { originalText } from "../../src/session/styled-text.ts";
 import { eventCost, MemoryJournal } from "../../src/session/journal.ts";
@@ -39,9 +40,14 @@ class Harness {
   time = Date.UTC(2026, 0, 1);
   #changed = Promise.withResolvers<undefined>();
 
-  constructor(dial: Dialer = dialTcp, description = defaultDescription) {
+  constructor(
+    dial: Dialer = dialTcp,
+    description = defaultDescription,
+    window?: WindowPolicy,
+  ) {
     this.session = new Session({
       description,
+      ...(window !== undefined && { window }),
       id: "run-1",
       clock: systemClock,
       now: () => this.time++,
@@ -138,6 +144,11 @@ function brief(event: SessionEvent): string[] {
       return ["gmcp", event.direction, event.package];
     case "control":
       return ["control", `${event.state} ${event.grant}`];
+    case "window":
+      return [
+        "window",
+        `${event.columns}x${event.rows}${event.lent ? " lent" : ""}`,
+      ];
     case "diagnostic":
       return ["diagnostic", event.message];
   }
@@ -650,6 +661,50 @@ test("another description can be set before connecting", async () => {
   );
   await connection.close();
   await harness.closed();
+  await server.close();
+});
+
+test("under follow, the size lent by the client in control reaches the game", async () => {
+  const policy = { follow: true, columns: 90, rows: 20 };
+  const { harness, server, connection } = await connected(
+    new Harness(dialTcp, defaultDescription, policy),
+  );
+  const { session } = harness;
+  await connection.send(new Uint8Array([255, 253, 31]));
+  equal(
+    [...(await connection.receive(9))],
+    [255, 250, 31, 0, 90, 0, 20, 255, 240],
+  );
+  const holder = { lost: () => undefined };
+  const watcher = { lost: () => undefined };
+  session.control.acquire(holder, false);
+  equal(session.window.lend(holder, { columns: 120, rows: 30 }), true);
+  equal(session.window.lend(watcher, { columns: 50, rows: 15 }), false);
+  equal(
+    [...(await connection.receive(9))],
+    [255, 250, 31, 0, 120, 0, 30, 255, 240],
+  );
+  // Taking control applies the new holder's size at once.
+  session.control.acquire(watcher, true);
+  equal(
+    [...(await connection.receive(9))],
+    [255, 250, 31, 0, 50, 0, 15, 255, 240],
+  );
+  await harness.until(
+    () => harness.events().filter((it) => it.kind === "window").length === 3,
+    "three sizes",
+  );
+  equal(
+    summarize(harness.events()).filter(([kind]) => kind === "window"),
+    [
+      ["window", "90x20"],
+      ["window", "120x30 lent"],
+      ["window", "50x15 lent"],
+    ],
+  );
+  await connection.close();
+  await harness.closed();
+  session.window.close();
   await server.close();
 });
 

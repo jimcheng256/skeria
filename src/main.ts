@@ -65,6 +65,10 @@ Options:
   --last N               tail, play: begin N events back
   --after N              tail, replay: begin after event N
   --history DIR          keep or find history in DIR
+  --size COLSxROWS       start, serve: the window size to tell the game,
+                         such as 100x24, instead of the one in config.toml
+  --follow               start, serve: let the client in control lend its
+                         window size, with --size or the preset as fallback
 `;
 
 async function version({ words, output }: Context): Promise<void> {
@@ -78,8 +82,11 @@ interface Command {
 }
 
 const commands: Readonly<Record<CommandName, Command>> = {
-  start: { run: start, options: ["json", "history", "detached"] },
-  serve: { run: serve, options: ["history", "detached"] },
+  start: {
+    run: start,
+    options: ["json", "history", "detached", "size", "follow"],
+  },
+  serve: { run: serve, options: ["history", "detached", "size", "follow"] },
   stop: { run: stop, options: [] },
   shutdown: { run: shutdown, options: ["force"] },
   status: { run: status, options: ["json"] },
