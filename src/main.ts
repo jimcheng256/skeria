@@ -1,5 +1,6 @@
 import { parseArguments, UsageError, type Options } from "./cli/arguments.ts";
 import {
+  bridge,
   disconnect,
   home,
   NoSuchSession,
@@ -45,6 +46,8 @@ Without a command, choose a session to play or start one. "ske NAME" is
   send NAME TEXT         send one command
   disconnect NAME        disconnect from the game, which ends the session
   tail NAME              follow the output as it arrives
+  bridge NAME            let MUD clients play NAME over Telnet, at
+                         127.0.0.1 port 7575
   list                   list current sessions, or with --all, saved ones
   replay SESSION         print a saved session
   remove SESSION...      delete saved sessions for good
@@ -60,9 +63,10 @@ Options:
   --older-than AGE       prune: sessions that started longer ago, such as 90d
   --keep SIZE            prune: the oldest, until the rest fit in SIZE, such as 1G
   --delete               prune: delete what would otherwise only be listed
-  --take                 play, send: take control from another client
+  --take                 play, send: take control from another client.
+                         bridge: each MUD client takes control
   --plain                play: line by line, without taking over the screen
-  --last N               tail, play: begin N events back
+  --last N               tail, play, bridge: begin N events back
   --after N              tail, replay: begin after event N
   --history DIR          keep or find history in DIR
   --size COLSxROWS       start, serve: the window size to tell the game,
@@ -95,6 +99,7 @@ const commands: Readonly<Record<CommandName, Command>> = {
   disconnect: { run: disconnect, options: [] },
   version: { run: version, options: [] },
   tail: { run: tail, options: ["json", "last", "after"] },
+  bridge: { run: bridge, options: ["take", "last"] },
   list: { run: list, options: ["all", "json", "history"] },
   remove: { run: remove, options: ["history"] },
   prune: { run: prune, options: ["older-than", "keep", "delete", "history"] },

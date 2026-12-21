@@ -10,6 +10,7 @@ export const commandNames = [
   "disconnect",
   "version",
   "tail",
+  "bridge",
   "list",
   "remove",
   "prune",

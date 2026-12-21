@@ -46,6 +46,7 @@ import {
   startNewSession,
 } from "./new-session.ts";
 import { play as playSession } from "./play.ts";
+import { bridgePort, runBridge } from "../bridge/bridge.ts";
 import { chooseSessions } from "./prune.ts";
 import { describeUnsaved, readableKinds, Renderer } from "./render.ts";
 import { matchingIds, shortId } from "./session-ids.ts";
@@ -615,6 +616,56 @@ export async function tail(context: Context): Promise<void> {
   } finally {
     client.close();
   }
+}
+
+/** Serve a running session to MUD clients over Telnet. */
+export async function bridge(context: Context): Promise<void> {
+  const [name = ""] = take(context, "NAME");
+  const { options, locations, output } = context;
+  // The session must be running before the bridge listens.
+  const first = await connect(name, locations);
+  let isFirst = true;
+  const stopping = new AbortController();
+  let interruption: Interrupted | undefined;
+  const listeners = (
+    [
+      ["SIGHUP", 1],
+      ["SIGINT", 2],
+      ["SIGTERM", 15],
+    ] as const
+  ).map(([signal, number]) => {
+    const listener = () => {
+      interruption ??= new Interrupted(signal, number);
+      stopping.abort();
+    };
+    tjs.addSignalListener(signal, listener);
+    return [signal, listener] as const;
+  });
+  try {
+    await runBridge({
+      name,
+      port: bridgePort,
+      connect: async () => {
+        if (!isFirst) return connect(name, locations);
+        isFirst = false;
+        return first;
+      },
+      takeover: options.take ?? false,
+      last: options.last ?? defaultLast,
+      listening: (address, port) =>
+        output.write(
+          `ske: MUD clients can play "${name}" at ${address} port ${port}\n`,
+        ),
+      signal: stopping.signal,
+    });
+    if (interruption === undefined)
+      await output.write(`ske: the session "${name}" has ended\n`);
+  } finally {
+    first.close();
+    for (const [signal, listener] of listeners)
+      tjs.removeSignalListener(signal, listener);
+  }
+  if (interruption !== undefined) throw interruption;
 }
 
 /** NAME is neither running nor a game in the configuration file. */

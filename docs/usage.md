@@ -126,6 +126,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                                                                                           |
 | `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                                                                                           |
 | `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                                                                                                 |
+| `bridge NAME`          | Lets MUD clients such as Mudlet or TinTin++ play a running session over Telnet, at `127.0.0.1` port 7575, until the session ends or you press Ctrl-C. See [the Telnet bridge](#the-telnet-bridge)                                                     |
 | `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder                                                                                  |
 | `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                                                                                         |
 | `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                                                                                      |
@@ -141,9 +142,9 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `--all`            | `list`                                                | List every saved session                                                                                                        |
 | `--force`          | `shutdown`                                            | Disconnect and stop connected sessions, too                                                                                     |
-| `--take`           | `play`, `send`                                        | Take control from another client                                                                                                |
+| `--take`           | `play`, `send`, `bridge`                              | Take control from another client. With `bridge`, each MUD client takes control when it connects                                 |
 | `--plain`          | `play`                                                | Play line by line, without taking over the screen                                                                               |
-| `--last N`         | `tail`, `play`                                        | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json`                  |
+| `--last N`         | `tail`, `play`, `bridge`                              | Begin N events back. The default is 20, or 1000 for `play` on the whole screen. GMCP counts only with `--json`                  |
 | `--after N`        | `tail`, `replay`                                      | Begin after event N. `--after 0` begins at the start                                                                            |
 | `--json`           | `start`, `status`, `tail`, `list`, `replay`           | Print one JSON object per line. For `tail` and `replay`, see the [client protocol](client-protocol.md)                          |
 | `--older-than AGE` | `prune`                                               | Choose sessions that started longer ago than this                                                                               |
@@ -258,6 +259,29 @@ Any number of clients can watch, but only one at a time has control and can send
 
 While the game hides what you type, as for a password, `play` shows only dots, or nothing with `--plain`.
 
+## The Telnet bridge
+
+`ske bridge NAME` lets a traditional MUD client play a session that is already running, alongside `ske play` and any other client. Start the session first, then the bridge, and point the client at `127.0.0.1`, port 7575:
+
+```sh
+ske start demo                 # or ske play demo
+ske bridge demo                # in another terminal
+```
+
+The bridge listens only on `127.0.0.1`, so no other computer can connect, and always on port 7575. The port cannot be changed yet, so one session at a time can be bridged. If another program has the port, the bridge says so and stops.
+
+Each MUD client that connects is a client of the session like any other. `ske status` lists it by its address, such as `telnet 127.0.0.1:52344`, and the history records what it sends.
+
+- **It sees the game's output** as the game sent it, colors included, starting with the last 20 events, or as many as `--last` says. A line of its own marks where those end. Prompts are marked with EOR for a client that agrees to it, and with GA for others.
+- **It sends what you type,** a line at a time, when it has control. It asks for control when it connects, unless another client has it. With `--take`, it takes control. A line typed without control is not sent, and the client is told who has control.
+- **It hides what you type** while the game does, as for a password.
+- **It lends its window size,** if the client reports one and the session follows the client in control. See [the window size](#the-window-size).
+- **Messages from Skeria** begin with `--`, as in `ske play --plain`: who took control, a command that was not sent, and the end of the session.
+
+The bridge gives a MUD client the game's text and a line to type in, and nothing more. It does not pass on GMCP, so mappers and other features of the client that need it do not work. Its output is always UTF-8. A client that decodes another character set by default, as Mudlet does with ISO-8859-1, must be set to UTF-8 by hand.
+
+When the session ends, the bridge tells each MUD client, hangs up and exits. Ctrl-C stops the bridge alone: each MUD client is told and disconnected, and the session goes on.
+
 ## Reading the output
 
 | Line         | Meaning                                                                                            |
@@ -302,6 +326,8 @@ txiki.js also creates an empty `~/.tjs` folder. Set `TJS_HOME` to move it.
 - **A session has gone from the list**: its connection ended. `ske list --all` gives its ID, and `ske replay` shows the reason at the end.
 - **`it is being recorded or removed`**: the session is still running, so stop it first. Otherwise, another `ske remove` is deleting it.
 - **`another client has control`**: leave the other client, add `--take`, or press Ctrl-T in `ske play`.
+- **`port 7575 is in use by another program`**: another bridge, or a program such as knit, is listening on the bridge's port. Stop it, then start the bridge again.
+- **A MUD client shows odd characters instead of accented letters or symbols**: set its character set or encoding to UTF-8.
 - **`that command may not have been sent`**: the connection ended while it was being sent. Skeria never sends a command twice, so look at the game before you repeat it.
 - **`history is not being saved`**: the disk is full or cannot be written. The session goes on and tries again every 5 seconds. Events are lost only if they no longer fit in memory, about 4 MB, before saving works again, or if the session ends first. `ske stop` says how many were lost at the end.
 - **`the saved history ends here, before the session did`**: the session is still running, or its end was lost because Skeria crashed or the disk was full.
