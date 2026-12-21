@@ -1,6 +1,6 @@
 # Workplan: a Telnet bridge for traditional MUD clients
 
-Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Architecture](architecture.md) · [Client identity](archive/client-identity/workplan.md)
+Agreed 2026-12-20, completed 2026-12-21 · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md) · [Client identity](../client-identity/workplan.md)
 
 ## Goal
 
@@ -20,7 +20,7 @@ Skeria provides scripting and automation that do not depend on any one client, a
 
 ## From knit
 
-knit is a Telnet proxy whose clients connect to `127.0.0.1:7575` (see `../knit/docs/architecture.md`). It is evidence, not a requirement:
+knit is a Telnet proxy whose clients connect to `127.0.0.1:7575` (see `../knit/docs/architecture.md` beside this repository). It is evidence, not a requirement:
 
 - **Each downstream connection owns its option state,** and an option that one client refuses affects no other client and not the game.
 - **It refuses ECHO from the client, and offers ECHO to a client only to hide private input.**
@@ -84,7 +84,9 @@ Options are listed and handled as on the client side: a file for each and a list
 2. **`ske bridge`.** One kernel socket for each Telnet connection; identifying; recent history; lines, tails and notices; sending under control; ECHO and NAWS; ending with the session and with a signal. Packaged tests against the local practice game with a scripted Telnet client. `docs/usage.md`.
    Implemented in `5970652`. Built: `src/bridge/output.ts` rebuilds each line from its text and controls, leaving out broken ones, and sends only what a growing line adds. `src/bridge/connection.ts` serves one MUD client with `CommandQueue` and the notices of `Renderer`, as `ske play --plain` does, and reads from the kernel only as fast as the client takes its output. It learns who has control from `status`, `revoked` and live `control` events. `src/bridge/bridge.ts` holds one more kernel socket, which only waits for `bye`, and the port, 7575, as `bridgePort`. A MUD client that connects after replayed events sees `-- the lines above came before you connected`. The packaged test uses the real port, and skips itself if another program has it.
 3. **Documentation.** The overview, architecture, decisions and handoff.
-   Done, apart from archiving this workplan, which waits for the user to try a MUD client by hand.
+   Implemented in `4aae2f0`. The user then tried a MUD client by hand against the local practice game, and the workplan was archived.
+
+All increments were reviewed. The handoff check passed, including 109 packaged tests.
 
 ## Verification
 

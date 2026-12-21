@@ -20,7 +20,7 @@ The first release and the optional Telnet protocols are built, and the [workplan
 - **A small terminal client:** plain `ske` and `ske play`. It is in the same program, but always in a process of its own.
 - **A configuration file:** games by name in `config.toml`, so that `ske NAME` starts or joins one, and the window size each is told: fixed, or following the client in control.
 - **The client protocol:** JSON over a local Unix socket, for separate programs. See [client protocol](../docs/client-protocol.md).
-- **A Telnet bridge:** `ske bridge NAME` lets traditional MUD clients play a running session, at `127.0.0.1` port 7575. Each is a client of the session like any other. It has not been tried with a real MUD client yet.
+- **A Telnet bridge:** `ske bridge NAME` lets traditional MUD clients play a running session, at `127.0.0.1` port 7575. Each is a client of the session like any other.
 - **Telnet:** ECHO, SUPPRESS-GO-AHEAD, EOR, terminal type with MTTS, window size, which can change during a session, CHARSET and GMCP.
 - **Examples:** a practice game, and a room observer that shares no code with the kernel.
 

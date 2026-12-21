@@ -103,7 +103,7 @@ Input from the game passes through a fixed sequence of state machines. Each has 
 
 ## The Telnet bridge
 
-`ske bridge NAME` is a client process, like the TUI. The kernel knows nothing of Telnet clients. See the [workplan](telnet-bridge.md).
+`ske bridge NAME` is a client process, like the TUI. The kernel knows nothing of Telnet clients. See the [workplan](archive/telnet-bridge/workplan.md).
 
 - **It listens on `127.0.0.1` only, on port 7575,** `bridgePort` in `src/bridge/bridge.ts`. The port is passed to `runBridge` as a setting, for an option or the configuration file later. One more kernel socket, which never identifies, waits for `bye`.
 - **Each MUD client has a kernel socket of its own,** named `telnet ADDRESS:PORT`, so it has its own number, subscription and grant, and counts towards the 32 clients.

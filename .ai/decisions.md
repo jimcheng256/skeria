@@ -101,7 +101,7 @@ From the [workplan](archive/client-identity/workplan.md#decisions-in-this-plan).
 
 ## 2026-12-20: The Telnet bridge
 
-From the [workplan](telnet-bridge.md#decisions-in-this-plan).
+From the [workplan](archive/telnet-bridge/workplan.md#decisions-in-this-plan).
 
 1. **The bridge gives traditional MUD clients the main view only.** Full compatibility is a non-goal. Their mappers, GMCP interfaces and scripting engines are supported only incidentally. Scripting and automation belong to Skeria's own clients, which do not depend on any one MUD client.
 2. **GMCP and CHARSET are not passed on to bridge clients,** and output is UTF-8. If the bridge ever speaks GMCP, it will offer what Skeria makes of the game, not pass the game's messages through. Skeria is not a transparent proxy, as an agentic coding TUI can operate a Unix shell without being one.
