@@ -1,0 +1,41 @@
+/* Helpers that several packaged tests share. */
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createConnection } from "node:net";
+import type { TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+
+/** The start and serve processes whose arguments mention this folder. */
+export function processes(root: string): string[] {
+  const all = execFileSync("/bin/ps", ["-axww", "-o", "pid=,command="]);
+  return all
+    .toString()
+    .split("\n")
+    .filter((line) => / (start|serve) /.test(line) && line.includes(root));
+}
+
+/** A game server of its own, which a test can stop or silence. */
+export async function standaloneGame(t: TestContext, port = "0") {
+  const code = `const s = require("net").createServer((c) => c.on("error", () => {})).listen({ port: ${port}, host: "127.0.0.1", backlog: 1 }, () => console.log(s.address().port));`;
+  const child = spawn(process.execPath, ["-e", code]);
+  t.after(() => child.kill("SIGKILL"));
+  const [printed] = (await once(child.stdout, "data")) as [Buffer];
+  return {
+    port: printed.toString().trim(),
+    async stop() {
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    },
+    /** Neither accept nor refuse another connection. */
+    async silence() {
+      child.kill("SIGSTOP");
+      // The system still accepts a few by itself.
+      for (let count = 0; count < 8; count++) {
+        const socket = createConnection(Number(this.port), "127.0.0.1");
+        socket.on("error", () => undefined);
+        t.after(() => socket.destroy());
+      }
+      await sleep(200);
+    },
+  };
+}

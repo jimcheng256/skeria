@@ -2,6 +2,7 @@ import { parseArguments, UsageError, type Options } from "./cli/arguments.ts";
 import {
   disconnect,
   home,
+  NoSuchSession,
   list,
   play,
   prune,
@@ -16,6 +17,8 @@ import {
   tail,
   type Context,
 } from "./cli/commands.ts";
+import { type CommandName } from "./cli/command-names.ts";
+import { isValidName } from "./kernel/endpoint.ts";
 import { canFillScreen } from "./cli/full-screen.ts";
 import { Interrupted } from "./cli/interrupted.ts";
 import { hasCode, messageOf } from "./runtime/errors.ts";
@@ -28,7 +31,8 @@ declare const BUILD_VERSION: string;
 
 const usage = `Usage: ske [COMMAND] [OPTIONS]
 
-Without a command, choose a session to play or start one.
+Without a command, choose a session to play or start one. "ske NAME" is
+"ske play NAME", if NAME is not a command.
 
   start NAME [HOST PORT] connect to a game in the background. Without a
                          host and port, NAME is a game in config.toml
@@ -36,7 +40,8 @@ Without a command, choose a session to play or start one.
   stop NAME              disconnect and stop
   shutdown               stop every session, if none is connected
   status NAME            show the connection, history and clients
-  play NAME              follow the output and send what you type
+  play NAME              follow the output and send what you type. If NAME
+                         is not running, start the game of that name
   send NAME TEXT         send one command
   disconnect NAME        disconnect from the game, which ends the session
   tail NAME              follow the output as it arrives
@@ -72,25 +77,22 @@ interface Command {
   readonly options: readonly (keyof Options)[];
 }
 
-const commands = new Map<string, Command>([
-  ["start", { run: start, options: ["json", "history", "detached"] }],
-  ["serve", { run: serve, options: ["history", "detached"] }],
-  ["stop", { run: stop, options: [] }],
-  ["shutdown", { run: shutdown, options: ["force"] }],
-  ["status", { run: status, options: ["json"] }],
-  ["play", { run: play, options: ["last", "take", "plain"] }],
-  ["send", { run: send, options: ["take"] }],
-  ["disconnect", { run: disconnect, options: [] }],
-  ["version", { run: version, options: [] }],
-  ["tail", { run: tail, options: ["json", "last", "after"] }],
-  ["list", { run: list, options: ["all", "json", "history"] }],
-  ["remove", { run: remove, options: ["history"] }],
-  [
-    "prune",
-    { run: prune, options: ["older-than", "keep", "delete", "history"] },
-  ],
-  ["replay", { run: replay, options: ["json", "after", "history"] }],
-]);
+const commands: Readonly<Record<CommandName, Command>> = {
+  start: { run: start, options: ["json", "history", "detached"] },
+  serve: { run: serve, options: ["history", "detached"] },
+  stop: { run: stop, options: [] },
+  shutdown: { run: shutdown, options: ["force"] },
+  status: { run: status, options: ["json"] },
+  play: { run: play, options: ["last", "take", "plain"] },
+  send: { run: send, options: ["take"] },
+  disconnect: { run: disconnect, options: [] },
+  version: { run: version, options: [] },
+  tail: { run: tail, options: ["json", "last", "after"] },
+  list: { run: list, options: ["all", "json", "history"] },
+  remove: { run: remove, options: ["history"] },
+  prune: { run: prune, options: ["older-than", "keep", "delete", "history"] },
+  replay: { run: replay, options: ["json", "after", "history"] },
+};
 
 /** What "ske" does by itself in a terminal. */
 const homeCommand: Command = { run: home, options: [] };
@@ -115,15 +117,37 @@ async function main(): Promise<number> {
   }
   const { words, options } = parseArguments(args, tjs.cwd);
   const [name = "", ...rest] = words;
-  const command = isHome ? homeCommand : commands.get(name);
+  const isCommand = Object.hasOwn(commands, name);
+  // "ske NAME" plays a session or a game. Commands come first.
+  const isShortcut = !isHome && !isCommand && isValidName(name);
+  const command = isHome
+    ? homeCommand
+    : isCommand
+      ? commands[name as CommandName]
+      : isShortcut
+        ? commands.play
+        : undefined;
   if (command === undefined) throw new UsageError(`unknown command "${name}"`);
   for (const option of Object.keys(options) as (keyof Options)[])
     if (!command.options.includes(option))
-      throw new UsageError(`${name} does not take --${option}`);
+      throw new UsageError(
+        `${isShortcut ? "play" : name} does not take --${option}`,
+      );
   const found = locate(tjs.env, tjs.homeDir);
   const output = await Output.open();
-  const work = command.run({
-    words: rest,
+  const run = async (context: Context) => {
+    try {
+      await command.run(context);
+    } catch (error) {
+      if (isShortcut && error instanceof NoSuchSession)
+        throw new UsageError(
+          `"${name}" is not a command, a running session or a game in ${error.path}`,
+        );
+      throw error;
+    }
+  };
+  const work = run({
+    words: isShortcut ? words : rest,
     options,
     locations: { ...found, history: options.history ?? found.history },
     output,

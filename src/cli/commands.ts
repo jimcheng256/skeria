@@ -1,10 +1,15 @@
-import { configPath, loadConfig } from "../config/games.ts";
+import {
+  configPath,
+  loadConfig,
+  type Config,
+  type Game,
+} from "../config/games.ts";
 import { endpointFor } from "../kernel/endpoint.ts";
 import { serve as serveKernel } from "../kernel/serve.ts";
 import { withDeadline } from "../runtime/deadline.ts";
 import { codeOf, messageOf } from "../runtime/errors.ts";
 import { systemFiles } from "../runtime/files.ts";
-import { launch, reportStartup } from "../runtime/launch.ts";
+import { Cancelled, launch, reportStartup } from "../runtime/launch.ts";
 import type { Locations } from "../runtime/locations.ts";
 import type { Output } from "../runtime/output.ts";
 import {
@@ -27,10 +32,13 @@ import {
   isInUse,
   statusOf,
 } from "./kernels.ts";
-import { KernelError, type KernelClient } from "./kernel-client.ts";
+import { isCommandName } from "./command-names.ts";
+import { Interrupted } from "./interrupted.ts";
+import { KernelClient, KernelError } from "./kernel-client.ts";
 import {
   checkNewSession,
   sessionLinks,
+  startAndConnect,
   startNewSession,
 } from "./new-session.ts";
 import { play as playSession } from "./play.ts";
@@ -84,7 +92,9 @@ async function gameFor(context: Context): Promise<{
   if (words.length !== 1)
     throw new UsageError("expected NAME, or NAME HOST PORT");
   const [name = ""] = words;
-  const { games } = await loadConfig(locations, systemFiles);
+  const config = await loadConfig(locations, systemFiles);
+  reportClashes(config);
+  const { games } = config;
   const game = games.get(name);
   if (game === undefined)
     throw new Error(
@@ -541,27 +551,104 @@ export async function tail(context: Context): Promise<void> {
   client.close();
 }
 
+/** NAME is neither running nor a game in the configuration file. */
+export class NoSuchSession extends Error {
+  override name = "NoSuchSession";
+  /** The configuration file that was looked in. */
+  readonly path: string;
+
+  constructor(name: string, path: string) {
+    super(`"${name}" is not running, and is not a game in ${path}`);
+    this.path = path;
+  }
+}
+
+/** Say, once, which games can be reached only with "ske play". */
+function reportClashes(config: Config): void {
+  for (const name of config.games.keys())
+    if (isCommandName(name))
+      console.error(
+        `ske: the game "${name}" has the name of a command. Play it with "ske play ${name}"`,
+      );
+}
+
+/** The game to start, if NAME is not running. Undefined if it is. */
+async function gameToStart(
+  name: string,
+  locations: Locations,
+): Promise<{ client: KernelClient } | { game: Game }> {
+  const client = await KernelClient.connect(
+    endpointFor(name, locations).socket,
+  );
+  if (client !== undefined) return { client };
+  const config = await loadConfig(locations, systemFiles);
+  reportClashes(config);
+  const game = config.games.get(name);
+  if (game === undefined) throw new NoSuchSession(name, configPath(locations));
+  return { game };
+}
+
+/** Start a game for plain play. A signal cancels it and leaves nothing running. */
+async function startForPlain(
+  game: Game,
+  locations: Locations,
+): Promise<KernelClient> {
+  const stopping = new AbortController();
+  let interruption: Interrupted | undefined;
+  const listeners = (
+    [
+      ["SIGHUP", 1],
+      ["SIGINT", 2],
+      ["SIGTERM", 15],
+    ] as const
+  ).map(([signal, number]) => {
+    const listener = () => {
+      interruption ??= new Interrupted(signal, number);
+      stopping.abort();
+    };
+    tjs.addSignalListener(signal, listener);
+    return [signal, listener] as const;
+  });
+  try {
+    return await startAndConnect(game, locations, stopping.signal);
+  } catch (error) {
+    if (error instanceof Cancelled && interruption !== undefined)
+      throw interruption;
+    throw error;
+  } finally {
+    for (const [signal, listener] of listeners)
+      tjs.removeSignalListener(signal, listener);
+  }
+}
+
 export async function play(context: Context): Promise<void> {
   const [name = ""] = take(context, "NAME");
-  const { output, terminal, color, options } = context;
+  const { output, terminal, color, options, locations } = context;
   const takeover = options.take ?? false;
+  const found = await gameToStart(name, locations);
   if (context.canFillScreen && !options.plain) {
-    const client = await connect(name, context.locations);
     const { openScreen } = await import("../tui/screen.ts");
-    const { showSession } = await import("../tui/session-screen.ts");
-    await showSession({
+    const { showSession, startSession } =
+      await import("../tui/session-screen.ts");
+    const shown = {
       screen: openScreen(),
-      client,
-      links: sessionLinks(context.locations),
+      links: sessionLinks(locations),
       color,
       takeover,
       last: options.last ?? defaultScreenLast,
-    });
+    };
+    if ("client" in found)
+      await showSession({ ...shown, client: found.client });
+    else await startSession({ ...shown, ...found.game });
     return;
   }
   const { stdin } = tjs;
+  const isStarted = "game" in found;
   await playSession({
-    client: await connect(name, context.locations),
+    client: isStarted
+      ? await startForPlain(found.game, locations)
+      : found.client,
+    isGreeted: isStarted,
     renderer: new Renderer({ unfinished: terminal, color }),
     print: (text) => output.write(text),
     input: stdin,

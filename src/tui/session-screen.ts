@@ -14,7 +14,7 @@ import {
   maximumScrollbackEvents,
   trimScrollback,
 } from "./history-backfill.ts";
-import { findRunning, reconnect, type Running } from "./reconnect.ts";
+import { findRunning, reconnect, type Running } from "../cli/reconnect.ts";
 import { Secret } from "./secret.ts";
 import { dim } from "./styles.ts";
 import type { Entry } from "./virtual-list.ts";
@@ -30,11 +30,19 @@ export interface SessionLinks {
   ) => Promise<void>;
   /** Connect to a session, or return undefined if none listens. */
   readonly connect: (name: string) => Promise<KernelClient | undefined>;
+  /**
+   * The game of this name in the configuration file, read again each time, or
+   * undefined if there is none. Rejects if the file has a problem.
+   */
+  readonly game: (
+    name: string,
+  ) => Promise<{ readonly host: string; readonly port: number } | undefined>;
 }
 
 export interface SessionScreenOptions {
   readonly screen: Screen;
-  readonly client: KernelClient;
+  /** The session to show, or none if the screen starts one. */
+  readonly client?: KernelClient;
   readonly links: SessionLinks;
   readonly color: boolean;
   /** Take control from another client. */
@@ -43,9 +51,34 @@ export interface SessionScreenOptions {
   readonly last: number;
 }
 
+/**
+ * Start a game that is not running, and show it. Ctrl-C cancels and leaves. If
+ * it fails, Ctrl-R tries again. Returns when the player leaves.
+ */
+export async function startSession(
+  options: Omit<SessionScreenOptions, "client"> & {
+    readonly name: string;
+    readonly host: string;
+    readonly port: number;
+  },
+): Promise<void> {
+  const { screen, name, host, port } = options;
+  const session = new SessionScreen(name, options);
+  try {
+    session.startFirst(host, port);
+    await session.run();
+  } catch (error) {
+    screen.close();
+    await screen.closed;
+    throw error;
+  } finally {
+    session.dispose();
+  }
+}
+
 /** Returns when the player leaves, which closes the screen. The session goes on. */
 export async function showSession(
-  options: SessionScreenOptions,
+  options: SessionScreenOptions & { readonly client: KernelClient },
 ): Promise<void> {
   const { screen, client, takeover } = options;
   let session: SessionScreen | undefined;
@@ -157,7 +190,18 @@ class SessionScreen {
 
   /** The client of the session shown, which changes on a rejoin. */
   get #current(): KernelClient {
-    return this.#client ?? this.#options.client;
+    const client = this.#client ?? this.#options.client;
+    // Nothing asks before there is a session.
+    if (client === undefined) throw new Error("there is no session yet");
+    return client;
+  }
+
+  /** Start the game, which is not running yet, as Ctrl-R would. */
+  startFirst(host: string, port: number): void {
+    this.#host = host;
+    this.#port = port;
+    this.#state = { name: "ended", reason: "" };
+    this.#again(false);
   }
 
   #newCommands(): CommandQueue {
@@ -409,6 +453,13 @@ class SessionScreen {
         return;
       }
       if (isAutomatic) throw new Cancelled();
+      // An edit to the file takes effect now.
+      const game = await links.game(this.#name);
+      if (isStopped()) throw new Cancelled();
+      if (game !== undefined) {
+        this.#host = game.host;
+        this.#port = game.port;
+      }
       this.#state = { name: "reconnecting", stopping };
       this.#screen.draw();
       const { client, hello } = await reconnect({
@@ -423,7 +474,9 @@ class SessionScreen {
         throw new Cancelled();
       }
       try {
-        await this.begin(client, hello.session, false);
+        // Only the first session takes control as the player asked.
+        const takeover = this.#id === "" && this.#options.takeover;
+        await this.begin(client, hello.session, takeover);
       } catch (error) {
         client.close();
         throw error;
@@ -432,8 +485,10 @@ class SessionScreen {
     work().catch((error: unknown) => {
       const { name } = this.#state;
       if (name !== "reconnecting" && name !== "rejoining") return;
+      // Without a session yet, cancelling leaves.
+      if (error instanceof Cancelled && this.#id === "") this.#screen.close();
       // The automatic attempt only ever goes back to being lost.
-      if (error instanceof Cancelled || isAutomatic) this.#state = back;
+      else if (error instanceof Cancelled || isAutomatic) this.#state = back;
       else {
         const reason = messageOf(error);
         this.#state = { name: "failed", reason };

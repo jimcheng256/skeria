@@ -1,9 +1,12 @@
+import { loadConfig } from "../config/games.ts";
 import { endpointFor } from "../kernel/endpoint.ts";
 import { messageOf } from "../runtime/errors.ts";
+import { systemFiles } from "../runtime/files.ts";
 import { launch } from "../runtime/launch.ts";
 import type { Locations } from "../runtime/locations.ts";
 import { parsePort } from "./arguments.ts";
 import { KernelClient } from "./kernel-client.ts";
+import { reconnect } from "./reconnect.ts";
 
 /** As typed by the user. */
 export interface NewSession {
@@ -61,5 +64,32 @@ export function sessionLinks(locations: Locations) {
       startNewSession({ name, host, port: String(port) }, locations, signal),
     connect: (name: string) =>
       KernelClient.connect(endpointFor(name, locations).socket),
+    game: async (name: string) => {
+      const { games } = await loadConfig(locations, systemFiles);
+      const game = games.get(name);
+      return game === undefined
+        ? undefined
+        : { host: game.host, port: game.port };
+    },
   };
+}
+
+/**
+ * Start a game that is not running, and connect to it. If another client
+ * starts it first, connect to that session instead. Its hello has been read.
+ */
+export async function startAndConnect(
+  game: { readonly name: string; readonly host: string; readonly port: number },
+  locations: Locations,
+  signal: AbortSignal,
+): Promise<KernelClient> {
+  const links = sessionLinks(locations);
+  const { client } = await reconnect({
+    // No session has ended, so any that answers is the one to join.
+    previous: "",
+    signal,
+    start: (stopping) => links.start(game.name, game.host, game.port, stopping),
+    connect: () => links.connect(game.name),
+  });
+  return client;
 }

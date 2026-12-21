@@ -693,7 +693,11 @@ test("the program is installed only when none is running", async (t) => {
 test("mistakes are explained and change nothing", async (t) => {
   const { root, run } = await world(t);
   const mistakes: [string, RegExp, number][] = [
-    ["dance", /unknown command "dance"/, 64],
+    [
+      "dance",
+      /"dance" is not a command, a running session or a game in .*config\.toml/,
+      64,
+    ],
     ["start demo localhost", /expected NAME, or NAME HOST PORT/, 64],
     ["start demo localhost 99999", /port must be from 1 to 65535/, 64],
     ["start a/b localhost 4000", /cannot be a name/, 1],

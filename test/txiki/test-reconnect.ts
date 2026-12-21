@@ -9,7 +9,7 @@ import {
   reconnect,
   reconnectRetryMilliseconds,
   reconnectWaitMilliseconds,
-} from "../../src/tui/reconnect.ts";
+} from "../../src/cli/reconnect.ts";
 import { equal, runSuite, test } from "./suite.ts";
 
 /**

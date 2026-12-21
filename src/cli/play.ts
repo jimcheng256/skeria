@@ -17,6 +17,8 @@ export interface PlayOptions {
   readonly takeover: boolean;
   /** How many events back to begin. */
   readonly last: number;
+  /** The kernel's hello has been read already. */
+  readonly isGreeted?: boolean;
 }
 
 /** A minimal interactive client: the output as it comes, and lines to send. */
@@ -52,8 +54,8 @@ class Player {
   }
 
   async run(): Promise<void> {
-    const { client, last } = this.#options;
-    await client.expect("hello");
+    const { client, last, isGreeted = false } = this.#options;
+    if (!isGreeted) await client.expect("hello");
     await client.request("status");
     const { status } = await client.expect("status");
     this.#hide(status.serverEchoes);

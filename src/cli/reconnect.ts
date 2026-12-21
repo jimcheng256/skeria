@@ -1,5 +1,5 @@
 /* Starting a new session with the name of one that has ended. */
-import type { KernelClient } from "../cli/kernel-client.ts";
+import type { KernelClient } from "./kernel-client.ts";
 import type { Message, Status } from "../service/messages.ts";
 import { hasCode } from "../runtime/errors.ts";
 import { Cancelled, nameHeldCode } from "../runtime/launch.ts";
