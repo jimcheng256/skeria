@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { once } from "node:events";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
@@ -103,19 +104,26 @@ test("a suspended client holds up no one and later misses nothing", async (t) =>
     assert.ok(line.startsWith(`${index + 1} `), line);
 });
 
-test("serve stays in the foreground and stops on Ctrl-C", async (t) => {
+test("serve stays in the foreground and stops on Ctrl-C, SIGTERM or a closed terminal", async (t) => {
   const { port, connection, follow, run } = await world(t);
-  const serving = follow("serve", "demo", "127.0.0.1", port);
-  await serving.until("\n");
-  assert.equal(
-    (JSON.parse(serving.output()) as { ready: { pid: number } }).ready.pid,
-    serving.child.pid,
-  );
-  await connection();
-  const ended = once(serving.child, "exit");
-  serving.child.kill("SIGINT");
-  assert.deepEqual(await ended, [0, null]);
-  assert.equal((await run("status", "demo")).code, 1);
+  // SIGHUP is what a terminal sends when it closes.
+  for (const [count, signal] of [
+    [1, "SIGINT"],
+    [2, "SIGTERM"],
+    [3, "SIGHUP"],
+  ] as const) {
+    const serving = follow("serve", "demo", "127.0.0.1", port);
+    await serving.until("\n");
+    assert.equal(
+      (JSON.parse(serving.output()) as { ready: { pid: number } }).ready.pid,
+      serving.child.pid,
+    );
+    await connection(count);
+    const ended = once(serving.child, "exit");
+    serving.child.kill(signal);
+    assert.deepEqual(await ended, [0, null], signal);
+    assert.equal((await run("status", "demo")).code, 1, signal);
+  }
 });
 
 test("a started kernel survives its terminal and rude clients", async (t) => {
@@ -131,6 +139,59 @@ test("a started kernel survives its terminal and rude clients", async (t) => {
   }
   await sleep(200);
   assert.equal((await status()).pid, pid);
+});
+
+test("a started kernel keeps no file of its starter's, and stop removes its socket", async (t) => {
+  const { root, env, port, connection, ok } = await world(t);
+  const inherited = join(root, "inherited");
+  const file = openSync(inherited, "w");
+  // The starter has it open as its fourth file, which a child would inherit.
+  const starting = spawn(ske, ["start", "demo", "127.0.0.1", port, "--json"], {
+    env,
+    stdio: ["ignore", "pipe", "pipe", file],
+  });
+  closeSync(file);
+  let stdout = "";
+  starting.stdout?.on("data", (bytes: Buffer) => (stdout += bytes.toString()));
+  assert.deepEqual(await once(starting, "exit"), [0, null]);
+  const { pid } = JSON.parse(stdout) as { pid: number };
+  t.after(() => {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // It has stopped.
+    }
+  });
+  await connection();
+  const files = await new Promise<string>((done) => {
+    execFile("/usr/sbin/lsof", ["-p", `${pid}`, "-Fn"], (_error, out) => {
+      done(out);
+    });
+  });
+  assert.ok(files.includes("demo.lock"), "lsof shows no files");
+  assert.ok(!files.includes(inherited), files);
+  await ok("stop", "demo");
+  await assert.rejects(stat(join(root, "run/skeria/demo.sock")), {
+    code: "ENOENT",
+  });
+});
+
+test("of several starts at once, one wins", async (t) => {
+  const { run, port, connection, status, ok } = await world(t);
+  const results = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      run("start", "demo", "127.0.0.1", port, "--json"),
+    ),
+  );
+  const winners = results.filter(({ code }) => code === 0);
+  assert.equal(winners.length, 1, JSON.stringify(results));
+  for (const loser of results.filter(({ code }) => code !== 0))
+    assert.match(loser.stderr, /already running/);
+  const [winner] = winners;
+  await connection();
+  const { pid } = JSON.parse(winner?.stdout ?? "") as { pid: number };
+  assert.equal((await status()).pid, pid);
+  await ok("stop", "demo");
 });
 
 test("a slow reader gets everything", async (t) => {

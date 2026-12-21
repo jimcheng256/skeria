@@ -1,21 +1,11 @@
 import { runChecks } from "./checks.ts";
-import { ping, serve, start } from "./daemon.ts";
 
-const usage = `usage: skeria-probe checks
-       skeria-probe serve --dir DIR    run in the foreground
-       skeria-probe start --dir DIR    run detached, return once ready
-       skeria-probe ping --dir DIR     echo one line through a running probe
+const usage = `usage: skeria-probe checks             run the runtime checks
        skeria-probe flood              fill stdout and report event loop stalls`;
 
 /** Arguments after the program name, whether compiled or run as a script. */
 function userArguments(): string[] {
   return tjs.args.slice(tjs.args[1] === "run" ? 3 : 1);
-}
-
-function directory(args: readonly string[]): string {
-  const value = args[args.indexOf("--dir") + 1];
-  if (!args.includes("--dir") || value === undefined) throw new Error(usage);
-  return value.startsWith("/") ? value : `${tjs.cwd}/${value}`;
 }
 
 /**
@@ -29,16 +19,10 @@ function flood(): void {
 }
 
 async function main(): Promise<number> {
-  const [command, ...rest] = userArguments();
+  const [command] = userArguments();
   switch (command) {
     case "checks":
       return await runChecks();
-    case "serve":
-      return await serve(directory(rest), rest.includes("--detached"));
-    case "start":
-      return await start(directory(rest));
-    case "ping":
-      return await ping(directory(rest));
     case "flood":
       flood();
       return 0;

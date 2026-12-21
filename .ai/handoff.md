@@ -41,5 +41,4 @@ Smaller items and ideas left over from the first workplan:
 - A Telnet interface, so that traditional MUD clients can use a session
 - Access from another computer, first by way of a remote terminal session
 - Encodings other than UTF-8 and US-ASCII, each with its own filter
-- The launch code that `probe/` still duplicates from stage 1
 - The [txiki.js bug report](../etc/txiki-textdecoder-bug.md), which the user will edit and file

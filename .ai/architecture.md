@@ -99,7 +99,7 @@ Input from the game passes through a fixed sequence of state machines. Each has 
 
 ## Rules learned from the runtime
 
-These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks the basic runtime behavior, and [stage 1](archive/first-release/stage-1-runtime.md) has the full list.
+These apply to txiki.js 26.11.0. Check them at every upgrade. `probe/` checks the basic runtime behavior, and the packaged tests of `ske` check launching. [Stage 1](archive/first-release/stage-1-runtime.md) has the full list.
 
 - Cancel a connection with `socket.close()`. `writer.abort()` can hang.
 - Never use `console` in the kernel, because a full pipe blocks everything. Write command output to `/dev/stdout`, and try again when it is full.
