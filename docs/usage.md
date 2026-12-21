@@ -120,7 +120,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 | `serve NAME HOST PORT` | Does the same in the foreground, for use under a supervisor. Prints one line of JSON when it is connected. Stops when the connection ends, on Ctrl-C, or when its terminal closes                                                                     |
 | `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                                                                                                  |
 | `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                                                                                       |
-| `status NAME`          | Shows the connection, the history and each attached client by number, name if known, and whether it has control                                                                                                                                       |
+| `status NAME`          | Shows the connection, the history and each client taking part, by number, name if known, and whether it has control. `status` itself, and other commands that only ask, such as `list`, are not among them                                            |
 | `play NAME`            | Plays a session on the whole screen, with its output above what you type. See [playing](#playing). If it is not running, starts the game of that name in the file. The session goes on when you leave                                                 |
 | `NAME`                 | The same as `play NAME`, if `NAME` is not a command                                                                                                                                                                                                   |
 | `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                                                                                           |
@@ -156,7 +156,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 `AGE` is in hours, days or weeks, such as `12h`, `90d` or `8w`. `SIZE` needs a unit, too, such as `500M` or `1.5G`. With both options, `prune` first chooses by age, and then by size if the rest do not fit.
 
-Clients that play, follow output, send a command or request a disconnect identify themselves using their `ske` command name. Client numbers distinguish connections with the same name. When a player loses control in a takeover, play shows the new holder’s name or, for an unnamed client, its number. Use `ske replay --json` to see client arrivals, renames and departures.
+Clients that play, follow output, send a command or request a disconnect identify themselves using their `ske` command name. Client numbers distinguish connections with the same name. A client gets its number when it first takes part, by following the session, taking control or sending, so `status`, `list` and `stop` use none up. When a player loses control in a takeover, play shows the new holder’s name or, for an unnamed client, its number. Use `ske replay --json` to see client arrivals, renames and departures.
 
 ## Playing
 

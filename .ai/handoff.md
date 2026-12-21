@@ -15,6 +15,10 @@ Eight workplans are complete and archived:
 - [Client identity](archive/client-identity/workplan.md). Kernels number connections, record client origins and named departures, show the connected roster in status, and identify who took control.
 - [The Telnet bridge](archive/telnet-bridge/workplan.md). `ske bridge NAME` lets traditional MUD clients play a running session at `127.0.0.1` port 7575, with the main view only. The user tried it by hand with a MUD client against the local practice game.
 
+One workplan is built and waiting for the user to confirm it is finished:
+
+- [Numbers for clients that take part](participant-numbers.md), on the branch `participant-numbers`. Only a connection that identifies, subscribes, asks for control, commits, lends a size or disconnects gets a client number, so `ske status` and other questions use none up and are not listed. `hello` no longer has `client`. Once confirmed, archive the workplan, fix its links, and merge the branch.
+
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
 In Rex, the cursor looks two cells wide at the left edge, because Rex seems to fill its margin with the color of the nearest cell. That is not a fault of `ske`.

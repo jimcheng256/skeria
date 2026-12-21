@@ -51,6 +51,7 @@ A connection takes part from its first request that can cause an event or that o
 
 0. **This workplan.**
 1. **The kernel and the protocol.** Numbers given on taking part; `hello` without `client`; `acquired` with it; `status` listing participants only; the bridge reading its number from `identified`. `docs/client-protocol.md`. Service tests for each request in the table, for questions that take no number, and for the limit of 32.
+   Implemented in `90035c1`. `KernelClient.identify` now returns the number. `ske list` and `ske shutdown` no longer subtract one from each kernel's count for themselves. Packaged tests that counted the asker among the clients were corrected, and a new one checks that `status` and `list` use no numbers up.
 2. **Documentation.** `docs/usage.md` where it describes `status`, and the architecture, decisions and handoff.
 
 ## Verification
