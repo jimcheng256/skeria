@@ -284,6 +284,18 @@ test("--plain, a pipe and TERM=dumb give the line client", async (t) => {
   assert.doesNotMatch(piped.output(), /\x1b/);
 });
 
+test("ctrl+c leaves the line client, and the session goes on", async (t) => {
+  const { game, open, status, pid } = await setUp(t);
+  game.write("Hello.\r\n");
+  const plain = open(["play", "demo", "--plain"]);
+  await plain.until(() => plain.raw.includes("Hello."), "a line");
+  // The terminal makes Ctrl-C a signal, which ends the program.
+  plain.type("\x03");
+  assert.equal((await plain.left()).code, 130);
+  const after = await status();
+  assert.deepEqual([after.pid, after.connection.name], [pid, "connected"]);
+});
+
 test("a session that is not running is an ordinary error", async (t) => {
   const { open } = await setUp(t);
   const terminal = open(["play", "nothing"]);

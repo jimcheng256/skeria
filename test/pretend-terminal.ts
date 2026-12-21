@@ -7,9 +7,12 @@ import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Notes the terminal, its settings before and after, and how the program ended.
+// Ctrl-C interrupts the program, and the wrapper outlives it as a shell would,
+// to note the code. A handler, unlike ignoring it, does not pass to the program.
 const wrapper = `notes=$1; shift
 /bin/stty rows 30 cols 100
 { /usr/bin/tty; echo $$; /bin/stty -g; } >"$notes"
+trap : INT
 "$@"
 code=$?
 { /bin/stty -g; echo $code; } >>"$notes"`;

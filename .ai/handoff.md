@@ -34,7 +34,6 @@ Smaller items and ideas left over from the first workplan:
 
 - The time that the kernel takes for colored lines: about 116 µs each with one client, against 41 µs for plain ones. 20,000 colored lines at once take over 4 s to appear in the TUI, and 3 s in a client that draws nothing. Profile the handling of escape sequences first
 - A view without wrapping in the TUI, for tables on narrow screens, and the floor of 40 by 10 for lent sizes as a setting
-- `ske play --plain` of a session that is already running does not leave on Ctrl-C in the packaged tests' pretend terminal, though `docs/usage.md` says it does. Ctrl-D works. Found during Increment 2 of the configuration workplan, and older than it
 - Double, curly, dotted and dashed underlines in the TUI, which are drawn as single ones. Pi TUI does not understand their codes where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` is the workaround. Wrapping the plain text ourselves and then styling each row would fix it. The user may not want this fixed
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
