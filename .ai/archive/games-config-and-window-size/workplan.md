@@ -1,6 +1,6 @@
 # Workplan: a configuration file for games, and the window size
 
-Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Architecture](architecture.md)
+Complete and archived · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md) · [Usage](../../../docs/usage.md#games-in-a-file)
 
 ## Commits
 
@@ -12,6 +12,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 | 3. Games on the start screen | `e54d446` |
 | 4. The window size in the kernel | `585fe56` |
 | 5. The TUI lends its size | `c497c1e` |
+| 6. Documentation | `7e7e328` |
 
 ## Goal
 

@@ -77,7 +77,7 @@ From the [workplan](archive/tui-reconnect/workplan.md#decisions-in-this-plan).
 
 ## 2026-12-20: Games in a file, and the window size
 
-From the [workplan](games-config-and-window-size.md#decisions-in-this-plan).
+From the [workplan](archive/games-config-and-window-size/workplan.md#decisions-in-this-plan).
 
 1. **The file is TOML,** `$XDG_CONFIG_HOME/skeria/config.toml`, read with `smol-toml` 1.9.1, pinned. Only `src/config/toml.ts` uses its API, so that it can be replaced or vendored.
 2. **Games are keyed by name:** `[games.NAME]`, with `host` and `port` required and `window` optional. Unknown keys and tables are errors.
