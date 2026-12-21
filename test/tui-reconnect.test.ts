@@ -111,6 +111,10 @@ test("reconnecting starts a new session below a divider", async (t) => {
 
   const now = await current();
   assert.notEqual(now.session, session);
+  assert.equal(
+    now.connected.find(({ controlling }) => controlling)?.name,
+    "ske play",
+  );
   assert.equal(await sessions(), 2);
 
   // The divider fills its row at another width, too.
@@ -439,6 +443,10 @@ test("a lost socket is rejoined by itself while the session goes on", async (t) 
   const screen = await play();
   game.write("before 1\r\nbefore 2\r\n");
   await screen.until("before 2");
+  let player = (await current()).connected.find(
+    ({ controlling }) => controlling,
+  );
+  assert.equal(player?.name, "ske play");
   for (let round = 1; round <= 2; round++) {
     link.drop();
     await screen.until(
@@ -446,6 +454,12 @@ test("a lost socket is rejoined by itself while the session goes on", async (t) 
       "rejoined",
     );
     await screen.until("in control");
+    const rejoined = (await current()).connected.find(
+      ({ controlling }) => controlling,
+    );
+    assert.equal(rejoined?.name, "ske play");
+    assert.notEqual(rejoined.number, player.number);
+    player = rejoined;
     game.write(`after ${round}\r\n`);
     await screen.until(`after ${round}`);
   }

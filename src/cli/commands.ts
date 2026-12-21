@@ -16,6 +16,7 @@ import type { Locations } from "../runtime/locations.ts";
 import type { Output } from "../runtime/output.ts";
 import {
   encodeMessage,
+  eventKinds,
   type Message,
   type Status,
 } from "../service/messages.ts";
@@ -337,8 +338,13 @@ function describeStatus(status: Status): string {
       `${status.clients}${status.controlled ? ", one of them in control" : ""}`,
     ],
   ];
+  const roster = status.connected.map(
+    ({ number, name, controlling }) =>
+      `         client ${number}${name === undefined ? "" : `  ${name}`}${controlling ? " (in control)" : ""}\n`,
+  );
   return rows
     .map(([label = "", value = ""]) => `${label.padEnd(8)} ${value}\n`)
+    .concat(roster)
     .join("");
 }
 
@@ -589,20 +595,26 @@ export async function tail(context: Context): Promise<void> {
   if (after !== undefined && context.options.last !== undefined)
     throw new UsageError("use --after or --last, not both");
   const client = await connect(name, context.locations);
-  await client.request("subscribe", {
-    ...(after === undefined ? { last } : { after }),
-    ...(!context.options.json && { kinds: readableKinds }),
-  });
-  await client.expect("subscribed");
-  const print = printer(context);
-  for (;;) {
-    const message = await client.next();
-    if (message === undefined)
-      throw new Error("the kernel disconnected without saying goodbye");
-    await print(message);
-    if (message.type === "bye") break;
+  try {
+    await client.identify("ske tail");
+    await client.request("subscribe", {
+      ...(after === undefined ? { last } : { after }),
+      kinds: context.options.json
+        ? eventKinds.filter((kind) => kind !== "client")
+        : readableKinds,
+    });
+    await client.expect("subscribed");
+    const print = printer(context);
+    for (;;) {
+      const message = await client.next();
+      if (message === undefined)
+        throw new Error("the kernel disconnected without saying goodbye");
+      await print(message);
+      if (message.type === "bye") break;
+    }
+  } finally {
+    client.close();
   }
-  client.close();
 }
 
 /** NAME is neither running nor a game in the configuration file. */
@@ -720,6 +732,7 @@ export async function send(context: Context): Promise<void> {
   const [name = "", text = ""] = take(context, "NAME TEXT");
   const client = await connect(name, context.locations);
   try {
+    await client.identify("ske send");
     await client.request("acquire", { takeover: context.options.take });
     const { grant } = await client.expect("acquired");
     await client.request("send", { id: crypto.randomUUID(), grant, text });
@@ -745,19 +758,23 @@ export async function send(context: Context): Promise<void> {
 export async function disconnect(context: Context): Promise<void> {
   const [name = ""] = take(context, "NAME");
   const client = await connect(name, context.locations);
-  const { generation } = await statusOf(client);
-  await client.request("subscribe", { kinds: ["connection"] });
-  await client.request("disconnect", { generation });
-  const print = printer(context);
-  const finish = async () => {
-    for (;;) {
-      const message = await client.next();
-      if (message === undefined) return;
-      await print(message);
-    }
-  };
-  await withDeadline(finish(), stopMilliseconds, `disconnecting "${name}"`);
-  client.close();
+  try {
+    await client.identify("ske disconnect");
+    const { generation } = await statusOf(client);
+    await client.request("subscribe", { kinds: ["connection"] });
+    await client.request("disconnect", { generation });
+    const print = printer(context);
+    const finish = async () => {
+      for (;;) {
+        const message = await client.next();
+        if (message === undefined) return;
+        await print(message);
+      }
+    };
+    await withDeadline(finish(), stopMilliseconds, `disconnecting "${name}"`);
+  } finally {
+    client.close();
+  }
 }
 
 export async function replay(context: Context): Promise<void> {
@@ -771,10 +788,10 @@ export async function replay(context: Context): Promise<void> {
   let last: HistoryItem | undefined;
   for await (const item of store.read(session, context.options.after ?? 0)) {
     await print(item.type === "gap" ? item : { ...item, replay: true });
-    last = item;
+    if (item.type !== "event" || item.event.kind !== "client") last = item;
   }
-  // The last event of a session is that its connection closed. Without it, the
-  // session is still running, or its end was lost to a crash or a full disk.
+  // Client departures can follow the connection's close. Without the close,
+  // the session is still running, or its end was lost to a crash or full disk.
   if (
     last?.type === "event" &&
     !(last.event.kind === "connection" && last.event.state === "closed") &&

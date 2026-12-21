@@ -1,5 +1,5 @@
 import { eventKinds, type Message } from "../service/messages.ts";
-import type { SessionEvent } from "../session/event.ts";
+import type { ClientOrigin, SessionEvent } from "../session/event.ts";
 import { plain, type Color, type Style } from "../session/style.ts";
 import type { StyledText } from "../session/styled-text.ts";
 import { closeReason } from "../transport/upstream.ts";
@@ -11,6 +11,12 @@ import { closeReason } from "../transport/upstream.ts";
 export const readableKinds = eventKinds.filter(
   (kind) => kind !== "gmcp" && kind !== "window" && kind !== "client",
 );
+
+export function takeoverNotice(by: ClientOrigin | undefined): string {
+  const name =
+    by?.name ?? (by === undefined ? "another client" : `client ${by.number}`);
+  return `${name} took control`;
+}
 
 export interface RenderOptions {
   /** Show unfinished lines as they grow, which needs a terminal. */
@@ -81,6 +87,7 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "charset":
     case "gmcp":
     case "window":
+    case "client":
       return undefined;
   }
 }

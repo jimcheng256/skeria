@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import type { Status } from "../src/service/messages.ts";
 import { greeting } from "./txiki/dialogue.ts";
 
 /** The tests drive the built program, never the source. */
@@ -16,17 +17,6 @@ export interface Result {
   code: number;
   stdout: string;
   stderr: string;
-}
-
-export interface Status {
-  pid: number;
-  session: string;
-  host: string;
-  port: number;
-  latest: number;
-  written: number;
-  connection: { name: string };
-  clients: number;
 }
 
 /**

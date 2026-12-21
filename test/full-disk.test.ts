@@ -139,9 +139,10 @@ void describe("on a full disk", { concurrency: true }, () => {
       `-- the session has ended, but its last ${unsaved} events could not be saved\n`,
     );
     const replayed = await ok("replay", session, ...history);
-    // All of the lines, and the two events of the connection.
-    const kept = replayed.match(/^line /gm)?.length ?? 0;
-    assert.equal(1 + kept + unsaved, 3_002);
+    const saved = await ok("replay", session, ...history, "--json");
+    const kept = saved.match(/"type":"event"/g)?.length ?? 0;
+    // The lines, both upstream connection events, and the tail's identification and departure.
+    assert.equal(kept + unsaved, 3_004);
     assert.match(
       replayed,
       /\nline \d+\n-- the saved history ends here, before the session did\n$/,

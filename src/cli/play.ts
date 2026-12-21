@@ -3,7 +3,7 @@ import { readPieces } from "../split-lines.ts";
 import { CommandQueue } from "./command-queue.ts";
 import { hidesInput } from "./hidden-input.ts";
 import type { KernelClient } from "./kernel-client.ts";
-import { readableKinds, type Renderer } from "./render.ts";
+import { readableKinds, takeoverNotice, type Renderer } from "./render.ts";
 import { Typing } from "./typing.ts";
 
 export interface PlayOptions {
@@ -56,6 +56,7 @@ class Player {
   async run(): Promise<void> {
     const { client, last, isGreeted = false } = this.#options;
     if (!isGreeted) await client.expect("hello");
+    await client.identify("ske play --plain");
     await client.request("status");
     const { status } = await client.expect("status");
     this.#hide(status.serverEchoes);
@@ -90,7 +91,7 @@ class Player {
           this.#commands.revoked(message.grant) &&
           message.reason === "takeover"
         )
-          await this.#notice("-- another client took control");
+          await this.#notice(`-- ${takeoverNotice(message.by)}`);
         return;
       case "settled":
         this.#commands.settled(message.id);

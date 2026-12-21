@@ -4,7 +4,12 @@ import { matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
 import { CommandQueue, type Command } from "../cli/command-queue.ts";
 import { hidesInput } from "../cli/hidden-input.ts";
 import type { KernelClient } from "../cli/kernel-client.ts";
-import { readableKinds, Renderer, styled } from "../cli/render.ts";
+import {
+  readableKinds,
+  Renderer,
+  styled,
+  takeoverNotice,
+} from "../cli/render.ts";
 import { hasCode, messageOf } from "../runtime/errors.ts";
 import { Cancelled } from "../runtime/launch.ts";
 import { lentFloor, type Message, type Status } from "../service/messages.ts";
@@ -266,9 +271,12 @@ class SessionScreen {
     client: KernelClient,
     id: string,
     takeover: boolean,
+    signal?: AbortSignal,
   ): Promise<void> {
+    await client.identify("ske play");
     await client.request("status");
     const { status } = await client.expect("status");
+    if (signal?.aborted) throw new Cancelled();
     const previous = this.#client;
     this.#client = client;
     if (previous !== undefined) {
@@ -496,7 +504,14 @@ class SessionScreen {
         throw new Cancelled();
       }
       if (running !== undefined) {
-        await this.#rejoin(running);
+        try {
+          await running.client.identify("ske play");
+          if (isStopped()) throw new Cancelled();
+          await this.#rejoin(running);
+        } catch (error) {
+          running.client.close();
+          throw error;
+        }
         return;
       }
       if (isAutomatic) throw new Cancelled();
@@ -523,7 +538,7 @@ class SessionScreen {
       try {
         // Only the first session takes control as the player asked.
         const takeover = this.#id === "" && this.#options.takeover;
-        await this.begin(client, hello.session, takeover);
+        await this.begin(client, hello.session, takeover, stopping.signal);
       } catch (error) {
         client.close();
         throw error;
@@ -629,7 +644,7 @@ class SessionScreen {
       case "revoked":
         if (this.#commands.revoked(message.grant))
           this.#say(
-            message.reason === "takeover" ? "another client took control" : "",
+            message.reason === "takeover" ? takeoverNotice(message.by) : "",
           );
         return;
       case "settled":

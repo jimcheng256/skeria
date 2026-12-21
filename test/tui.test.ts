@@ -166,7 +166,7 @@ test("control can be lost, taken and given back", async (t) => {
   screen.type("my draft");
   await screen.until("my draft");
   await ok("send", "demo", "stolen", "--take");
-  await screen.until("another client took control");
+  await screen.until("ske send took control");
   screen.type("\r");
   await screen.until("nothing was sent");
   assert.ok(screen.has("my draft"), "the draft is kept");

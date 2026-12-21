@@ -7,6 +7,7 @@ import { createConnection, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { SessionEvent } from "../src/session/event.ts";
 import { collect, ske, world, type Result } from "./world.ts";
 
 test("a session can be followed, stopped and read again", async (t) => {
@@ -29,7 +30,18 @@ test("a session can be followed, stopped and read again", async (t) => {
   const found = await status();
   assert.equal(found.pid, pid);
   assert.equal(found.session, session);
-  assert.equal(found.latest, 3);
+  assert.equal(found.latest, 5);
+  assert.equal(found.clients, 3);
+  assert.deepEqual(
+    found.connected.map(({ name }) => name),
+    ["ske tail", "ske tail", undefined],
+  );
+  assert.equal(
+    (await status()).latest,
+    found.latest,
+    "status records no events",
+  );
+  assert.doesNotMatch(json.output(), /"kind":"client"/);
   assert.match(await ok("status", "demo"), /server +127.*connected\n/);
   assert.match(
     await ok("list"),
@@ -54,7 +66,26 @@ test("a session can be followed, stopped and read again", async (t) => {
     /^-- connected .*\nCafé Square\nNorth Road\nName: \n-- disconnected .*\n$/,
   );
   const last = await ok("replay", session, "--after", "4", "--json");
-  assert.match(last, /^\{"v":1,"type":"event",.*"seq":5,.*\}\n$/);
+  const events = last
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { event: SessionEvent }).event);
+  assert.deepEqual(
+    events.map(({ seq, kind }) => [seq, kind]),
+    [
+      [5, "client"],
+      [6, "line"],
+      [7, "connection"],
+      [8, "client"],
+      [9, "client"],
+    ],
+  );
+  assert.equal(events[2]?.client, undefined, "stop is a signal");
+  assert.equal(
+    events.filter((event) => event.kind === "client" && event.state === "left")
+      .length,
+    2,
+  );
 
   assert.deepEqual(await readdir(home), [], "the home folder is not used");
   assert.deepEqual((await readdir(root)).sort(), [
@@ -87,7 +118,7 @@ test("a suspended client holds up no one and later misses nothing", async (t) =>
     if (!socket.write(batch)) await once(socket, "drain");
   }
   await other.until(`\n${total} x`);
-  assert.equal((await status()).latest, total + 1);
+  assert.equal((await status()).latest, total + 3);
   const { stdout } = await new Promise<{ stdout: string }>((done) => {
     execFile("/bin/ps", ["-o", "rss=", "-p", `${pid}`], (_error, text) => {
       done({ stdout: text });
@@ -268,7 +299,7 @@ test("a reader that leaves early ends the command quietly", async (t) => {
 
 test("commands can be sent by hand and by scripts", async (t) => {
   const { start, connection, follow, ok, run } = await world(t);
-  await start();
+  const { session } = await start();
   const socket = await connection();
   const received = collect(socket);
   await ok("send", "demo", "look");
@@ -284,18 +315,45 @@ test("commands can be sent by hand and by scripts", async (t) => {
     [held.code, held.stderr],
     [1, "ske: another client has control. Use --take to take it\n"],
   );
-  assert.match(await ok("status", "demo"), /one of them in control/);
+  assert.match(
+    await ok("status", "demo"),
+    /client \d+ {2}ske play --plain \(in control\)/,
+  );
 
   // Suspended, the player cannot cooperate, and need not.
   player.child.kill("SIGSTOP");
   await ok("send", "demo", "stop", "--take");
   player.child.kill("SIGCONT");
-  await player.until("-- another client took control\n");
+  await player.until("-- ske send took control\n");
   player.child.stdin.write("west\n");
   await player.until("-- not sent: you do not have control\n");
   await received("look\r\n--odd  one\r\nnorth\r\nsouth\r\nstop\r\n");
   assert.doesNotMatch(player.output(), /> north/, "its own are not repeated");
   assert.match(player.output(), /> stop\n/);
+  await ok("disconnect", "demo");
+  const journal = (await ok("replay", session, "--json"))
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { event: SessionEvent }).event);
+  assert.deepEqual(
+    journal
+      .filter((event) => event.kind === "input")
+      .map((event) => [
+        "text" in event ? event.text : undefined,
+        event.client?.name,
+      ]),
+    [
+      ["look", "ske send"],
+      ["--odd  one", "ske send"],
+      ["north", "ske play --plain"],
+      ["south", "ske play --plain"],
+      ["stop", "ske send"],
+    ],
+  );
+  const closed = journal.find(
+    (event) => event.kind === "connection" && event.state === "closed",
+  );
+  assert.equal(closed?.client?.name, "ske disconnect");
 });
 
 test("play sends all of its input, in order, before it ends", async (t) => {
