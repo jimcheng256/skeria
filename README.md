@@ -4,7 +4,7 @@ Skeria is a session kernel for MUDs: a background process that owns the connecti
 
 Each session is its own small process. It handles Telnet, keeps a history, and serves the game's output to local downstream clients as JSON lines over a Unix socket. One client at a time can send upstream commands. Any number can watch, or catch up from any point in the history.
 
-Skeria's program, `ske`, also provides a lightweight terminal client, so you can play without writing anything. It's an ordinary client that connects to the session kernel from a process of its own: close it, and the session goes on.
+Skeria's program, `ske`, also provides a lightweight terminal client, so you can play without writing anything. It's an ordinary client that connects to the session kernel from a process of its own: close it, and the session goes on. If it loses touch with a running session, it rejoins it without repeating or skipping output. When the game disconnects, Ctrl-R connects again.
 
 **Status:** Very early. It currently runs on macOS only, and has had little use with real games.
 
@@ -24,7 +24,7 @@ In another terminal:
 dist/ske                                  # choose a name, host 127.0.0.1 and port 4000
 ```
 
-Running `ske` without arguments in a terminal lists the running sessions and lets you start a new one. Once you're connected, the game's output appears above the line you type on. Ctrl-Shift-F searches the output, and Ctrl-C leaves while the session goes on in the background. See [all the keys](docs/usage.md#on-the-whole-screen).
+Running `ske` without arguments in a terminal lists the running sessions and the games you have set up, and lets you start a new one. Once you're connected, the game's output appears above the line you type on. Ctrl-Shift-F searches the output, and Ctrl-C leaves while the session goes on in the background. See [all the keys](docs/usage.md#on-the-whole-screen).
 
 Or use commands instead:
 
@@ -55,6 +55,18 @@ The same example in the [Rex](https://www.superlogical.com/rex) multiplexer:
 
 ![Three panes sharing one session: ske play on the left, with the room observer's map above the raw event feed on the right](docs/images/screenshot.jpg)
 
+## Set up your games
+
+Describe each game once in `~/.config/skeria/config.toml`:
+
+```toml
+[games.demo]
+host = "127.0.0.1"
+port = 4000
+```
+
+Then `ske demo` plays it, starting it first if it isn't running. A game can also follow the size of your window: see the `window` setting in [the configuration file](docs/usage.md#the-configuration-file).
+
 ## Write a Skeria client
 
 A client can be in any language that can open a Unix socket and read and write JSON. Start with the [client protocol](docs/client-protocol.md) documentation and the [room observer](examples/room-observer.ts), a complete example that draws a map.
@@ -75,6 +87,17 @@ npm run measure    # latency, memory and catch-up; takes a few minutes
 - [Using Skeria](docs/usage.md): commands, options and files
 - [Architecture](.ai/architecture.md): how the kernel works, and why
 - [AGENTS.md](AGENTS.md): rules for contributors and coding agents
+
+## Acknowledgements
+
+Skeria stands on the work of these projects, and thanks their authors:
+
+- [txiki.js](https://github.com/saghul/txiki.js) (MIT), a small JavaScript runtime built on QuickJS-ng and libuv, is Skeria's foundation. It runs the kernel and the terminal client, and compiles them into the single `ske` executable.
+- [Pi TUI](https://github.com/earendil-works/pi/tree/main/packages/tui) (`@earendil-works/pi-tui`, MIT) draws the terminal client: the scrolling transcript, the editor you type in, and the start screen.
+- [unicode-segmenter](https://github.com/cometkim/unicode-segmenter) (MIT) divides text into characters as Unicode does, standing in for `Intl.Segmenter`, which txiki.js does not have.
+- [smol-toml](https://github.com/squirrelchat/smol-toml) (BSD-3-Clause) reads the configuration file.
+
+The tooling is [TypeScript](https://www.typescriptlang.org), [ESLint](https://eslint.org) with [typescript-eslint](https://typescript-eslint.io), [Prettier](https://prettier.io) and [Node.js](https://nodejs.org).
 
 ## License
 

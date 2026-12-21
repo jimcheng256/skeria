@@ -11,7 +11,7 @@ Six workplans are complete and archived:
 - [A small built-in TUI](archive/built-in-tui/workplan.md): plain `ske` and `ske play` on the whole screen.
 - [Older history in the TUI](archive/tui-history-backfill/workplan.md): manual paging, a 10,000-entry scrollback cap and two internal automatic modes. The default is manual loading.
 - [Reconnect and rejoin in the TUI](archive/tui-reconnect/workplan.md): Ctrl-R connects again after a session ends, with a divider between sessions. One automatic attempt, or Ctrl-R, rejoins a session that is still running after the TUI loses its socket. Earlier sessions give way to older pages of the current one.
-- [Games in a file, and the window size](archive/games-config-and-window-size/workplan.md): `config.toml` with games by name, `ske NAME` and `ske play NAME` that start a game, games on the start screen, and Ctrl-R reading the file again. The game is told a fixed size, or under follow, the size that the client in control lends, which the TUI does.
+- [The configuration file, and the window size](archive/games-config-and-window-size/workplan.md): `config.toml` with games by name, `ske NAME` and `ske play NAME` that start a game, games on the start screen, and Ctrl-R reading the file again. The game is told a fixed size, or under follow, the size that the client in control lends, which the TUI does.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 

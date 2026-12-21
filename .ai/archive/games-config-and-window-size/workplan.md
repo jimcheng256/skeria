@@ -1,6 +1,6 @@
 # Workplan: a configuration file for games, and the window size
 
-Complete and archived · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md) · [Usage](../../../docs/usage.md#games-in-a-file)
+Complete and archived · [Handoff](../../handoff.md) · [Decisions](../../decisions.md) · [Architecture](../../architecture.md) · [Usage](../../../docs/usage.md#the-configuration-file)
 
 ## Commits
 

@@ -75,7 +75,7 @@ From the [workplan](archive/tui-reconnect/workplan.md#decisions-in-this-plan).
 7. **Rejoining settles commands in flight** by their request IDs in the missed events, and returns those that the kernel never accepted to the composer.
 8. **The current session comes first in the TUI's scrollback.** When the cap is reached, a page of the current session, loaded by hand or automatically, may evict earlier sessions' output, oldest first. Loading stops only at the start of the current session or when it alone fills the cap.
 
-## 2026-12-20: Games in a file, and the window size
+## 2026-12-20: The configuration file, and the window size
 
 From the [workplan](archive/games-config-and-window-size/workplan.md#decisions-in-this-plan).
 

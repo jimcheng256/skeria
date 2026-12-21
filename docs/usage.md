@@ -40,7 +40,7 @@ ske remove SESSION              # delete one for good
 
 `demo` is a name you choose. Use up to 32 letters, digits, dots, dashes and underscores, starting with a letter or digit. Each running session needs its own name, so starting a second one with the same name is refused and leaves the first alone. You can reuse a name later, and each run is saved separately.
 
-## Games in a file
+## The configuration file
 
 Describe each game once, in `~/.config/skeria/config.toml`, and then start it by its name alone:
 
@@ -113,25 +113,25 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ## Commands
 
-| Command                | What it does                                                                                                                                                                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| (none)                 | Shows the running sessions and a form for a new one. See [playing](#playing). Without a terminal, it prints a summary of the commands                                                                                            |
-| `start NAME HOST PORT` | Connects, then leaves the session running in the background. Fails if there is no answer within 10 seconds. Ctrl-C before that cancels it. Without a host and port, starts the game of that name in [the file](#games-in-a-file) |
-| `serve NAME HOST PORT` | Does the same in the foreground, for use under a supervisor. Prints one line of JSON when it is connected. Stops when the connection ends, on Ctrl-C, or when its terminal closes                                                |
-| `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                                                                             |
-| `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                                                                  |
-| `status NAME`          | Shows the connection, the history and how many clients are attached                                                                                                                                                              |
-| `play NAME`            | Plays a session on the whole screen, with its output above what you type. See [playing](#playing). If it is not running, starts the game of that name in the file. The session goes on when you leave                            |
-| `NAME`                 | The same as `play NAME`, if `NAME` is not a command                                                                                                                                                                              |
-| `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                                                                      |
-| `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                                                                      |
-| `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                                                                            |
-| `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder                                                             |
-| `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                                                                    |
-| `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                                                                 |
-| `prune`                | Lists the saved sessions chosen by `--older-than`, `--keep` or both. With `--delete`, deletes them for good. Never chooses one that is being recorded                                                                            |
-| `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                                                                           |
-| `help`                 | Shows a summary                                                                                                                                                                                                                  |
+| Command                | What it does                                                                                                                                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (none)                 | Shows the running sessions and a form for a new one. See [playing](#playing). Without a terminal, it prints a summary of the commands                                                                                                                 |
+| `start NAME HOST PORT` | Connects, then leaves the session running in the background. Fails if there is no answer within 10 seconds. Ctrl-C before that cancels it. Without a host and port, starts the game of that name in [the configuration file](#the-configuration-file) |
+| `serve NAME HOST PORT` | Does the same in the foreground, for use under a supervisor. Prints one line of JSON when it is connected. Stops when the connection ends, on Ctrl-C, or when its terminal closes                                                                     |
+| `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                                                                                                  |
+| `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                                                                                       |
+| `status NAME`          | Shows the connection, the history and how many clients are attached                                                                                                                                                                                   |
+| `play NAME`            | Plays a session on the whole screen, with its output above what you type. See [playing](#playing). If it is not running, starts the game of that name in the file. The session goes on when you leave                                                 |
+| `NAME`                 | The same as `play NAME`, if `NAME` is not a command                                                                                                                                                                                                   |
+| `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                                                                                           |
+| `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                                                                                           |
+| `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                                                                                                 |
+| `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder                                                                                  |
+| `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                                                                                         |
+| `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                                                                                      |
+| `prune`                | Lists the saved sessions chosen by `--older-than`, `--keep` or both. With `--delete`, deletes them for good. Never chooses one that is being recorded                                                                                                 |
+| `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                                                                                                |
+| `help`                 | Shows a summary                                                                                                                                                                                                                                       |
 
 `SESSION` is an ID from `ske list --all`, which shows the last 8 characters of it. You can also give more of the end, or the full ID, which `ske start` and `--json` show. If what you give fits several sessions, the command lists them and does nothing.
 
@@ -159,7 +159,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ### Starting from ske
 
-`ske` without a command lists the running sessions, then the games in [the file](#games-in-a-file) that are not running, with a form for a new one below. Select with Up and Down or Tab. Enter opens a session, starts a game, goes to the next field, or connects from the last one. If that fails, the form says why and keeps what you typed. Ctrl-C cancels while it is connecting, and otherwise leaves.
+`ske` without a command lists the running sessions, then the games in [the configuration file](#the-configuration-file) that are not running, with a form for a new one below. Select with Up and Down or Tab. Enter opens a session, starts a game, goes to the next field, or connects from the last one. If that fails, the form says why and keeps what you typed. Ctrl-C cancels while it is connecting, and otherwise leaves.
 
 A session that you start here runs in the background, just as with `ske start`. It does not depend on the window that you started it from: leave or close that, and come back with `ske` or `ske play NAME`.
 
