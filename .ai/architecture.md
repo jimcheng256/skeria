@@ -43,6 +43,7 @@ Observers, mappers and script hosts are separate processes, so that each can be 
 | `src/storage/` | Saved history: a format-neutral interface, and the text format behind it |
 | `src/service/` | The client protocol |
 | `src/kernel/` | Puts a running kernel together |
+| `src/config/` | The configuration file: `toml.ts`, the only user of `smol-toml`, and `games.ts`, which checks and merges it. Only the command line reads it |
 | `src/cli/` | The `ske` commands. They are ordinary clients of the protocol |
 | `src/tui/` | The full-screen client, loaded only by the commands that show it. It reaches a kernel only through its socket |
 
@@ -73,7 +74,8 @@ Input from the game passes through a fixed sequence of state machines. Each has 
 - **Skeria announces what it supports as soon as it connects,** and refuses everything else.
 - **An option listens from our offer onward,** not only once the game agrees, because some games go on at once. GMCP is kept even from a game that never agrees.
 - **Once GMCP is on, Skeria sends `Core.Hello` and `Core.Supports.Set`.** It sends no other GMCP message by itself, and passes each one it receives on unread.
-- **`ClientDescription` holds everything Skeria says about itself.** It is set before connecting. No client's window changes it.
+- **`ClientDescription` holds everything Skeria says about itself,** apart from the window size, which can change. It is set before connecting.
+- **The window size belongs to the session, not to one connection.** `Window` in `src/session/window.ts` decides it: the preset, or under follow, the size that the client in control lent, raised to at least 40 by 10. A change is applied once the size has been still for 300 ms, or at once when control passes to a client that has lent one. The Telnet protocol tells the game each new size while NAWS is on, never the same one twice, and reports it, so that the session records a `window` event.
 
 ## Events and history
 
@@ -92,6 +94,7 @@ Input from the game passes through a fixed sequence of state machines. Each has 
 - **Nothing is ever sent twice.** The outcome of a command is written, discarded or uncertain. A client that lost the answer looks for its request ID in the history.
 - **A session in storage is whole or gone.** Whoever records or removes it holds a lock in its folder. Removal renames the folder before deleting it, and the next removal finishes one that was interrupted.
 - **A complete session ends with the event that its connection closed.** If that is missing from storage, the end was lost or the session is still running. `bye` counts the events at the end that could not be saved.
+- **A client may lend the size of its window,** without control. The kernel keeps each client's latest, uses it while that client has control under follow, and forgets it when the client leaves. Lending is optional: a client that does not show the game's lines as they arrive does not lend.
 - **Replay cannot send,** because the history has no path to the connection. A client must itself avoid acting on replayed events.
 
 ## Rules learned from the runtime
@@ -133,9 +136,10 @@ With the built-in TUI, on 2026-12-19: a worst p99 latency of 2.6 ms, 6.8 MB idle
 - Nothing limits how much history and logs take, except that the user can remove sessions with `ske remove` and `ske prune`. A log is set aside when a kernel starts and finds it over 1 MB, so one long session can still exceed that. The only protection against a power failure is what macOS provides. See [future concerns](decisions.md#future-concerns).
 - Settings can be changed only in code.
 - Output that arrives while a player types in `ske play --plain` appears in the middle of the line.
-- The TUI loads older history one page at a time through the client protocol. It retains up to 10,000 transcript entries. Reaching the cap stops backfill, and new output evicts the oldest entries. Manual loading is the default. The internal automatic modes load at the top or after 500 ms with no input or transcript change. Search (Ctrl-Shift-F) covers the retained output. Earlier sessions in the same window give way to older pages of the current one, oldest first. The TUI does not tell the game the size of its window.
+- The TUI loads older history one page at a time through the client protocol. It retains up to 10,000 transcript entries. Reaching the cap stops backfill, and new output evicts the oldest entries. Manual loading is the default. The internal automatic modes load at the top or after 500 ms with no input or transcript change. Search (Ctrl-Shift-F) covers the retained output. Earlier sessions in the same window give way to older pages of the current one, oldest first.
+- A game that ignores NAWS, or reads it only at login, keeps its own idea of the width. The kernel knows only what it told the game.
 - Ctrl-R in the TUI reconnects after a session ends: it starts a new session with the same name, host and port, or joins one that another client started. It waits up to 3 seconds for the ended kernel to give up the name, or for a new one that holds the name to listen. Nothing reconnects by itself. The one automatic step is a single attempt to rejoin when the TUI's socket closes without `bye`. Rejoining subscribes after the last event shown, up to the scrollback cap, and settles commands that were on their way by their request IDs. `ske play --plain` does neither. See [the workplan](archive/tui-reconnect/workplan.md) and the 2026-12-20 decisions.
-- A game may wrap its text to the fixed 100 columns, and those line breaks stay in the history.
+- A game may wrap its text to the width it was told, and those line breaks stay in the history. The kernel never rewraps them.
 - 32 clients can connect. When they have, `ske status`, `stop` and `shutdown` cannot.
 - Text in an encoding other than UTF-8 or US-ASCII is damaged.
 

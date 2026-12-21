@@ -18,8 +18,9 @@ The first release and the optional Telnet protocols are built, and the [workplan
 
 - **The program:** start, play, watch, send, stop and replay from the command line. See [usage](../docs/usage.md).
 - **A small terminal client:** plain `ske` and `ske play`. It is in the same program, but always in a process of its own.
+- **A configuration file:** games by name in `config.toml`, so that `ske NAME` starts or joins one, and the window size each is told: fixed, or following the client in control.
 - **The client protocol:** JSON over a local Unix socket, for separate programs. See [client protocol](../docs/client-protocol.md).
-- **Telnet:** ECHO, SUPPRESS-GO-AHEAD, EOR, terminal type with MTTS, window size, CHARSET and GMCP.
+- **Telnet:** ECHO, SUPPRESS-GO-AHEAD, EOR, terminal type with MTTS, window size, which can change during a session, CHARSET and GMCP.
 - **Examples:** a practice game, and a room observer that shares no code with the kernel.
 
 The scenario above runs as an automated test against the built program and a local game. The built program has also negotiated with one live game, logged in with a test name and shown a long test page intact. **It has not been used for real play yet.**

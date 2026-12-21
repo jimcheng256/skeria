@@ -11,6 +11,7 @@ Agreed 2026-12-20 · [Handoff](handoff.md) · [Decisions](decisions.md) · [Arch
 | 2. Playing by name | `6922702` |
 | 3. Games on the start screen | `e54d446` |
 | 4. The window size in the kernel | `585fe56` |
+| 5. The TUI lends its size | `c497c1e` |
 
 ## Goal
 

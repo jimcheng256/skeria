@@ -40,6 +40,39 @@ ske remove SESSION              # delete one for good
 
 `demo` is a name you choose. Use up to 32 letters, digits, dots, dashes and underscores, starting with a letter or digit. Each running session needs its own name, so starting a second one with the same name is refused and leaves the first alone. You can reuse a name later, and each run is saved separately.
 
+## Games in a file
+
+Describe each game once, in `~/.config/skeria/config.toml`, and then start it by its name alone:
+
+```toml
+[defaults]
+window = "100x24"        # what every game is told, unless it says otherwise
+
+[games.demo]
+host = "localhost"
+port = 4000
+
+[games.wide]
+host = "mud.example.org"
+port = 7000
+window = "follow"        # let the client in control lend its size
+```
+
+```sh
+ske demo                 # play it, starting it if it is not running
+ske play demo            # the same
+ske start demo           # start it in the background
+```
+
+- **A game** is `[games.NAME]`, with the rules for a session's name. A name with a dot needs quotes, as in `[games."my.game"]`. `host` and `port` are required.
+- **`window`** is optional: a size, `"COLSxROWS"`, which the game is always told, or `"follow"`. Under `"follow"`, the client in control may lend its own size, and the game is told each change; without one lent, it is told the size from `[defaults]`, or 100 by 24. See [the window size](#the-window-size).
+- **`[defaults]`** holds `window` for every game. A game's own `window` comes first.
+- **Anything else is an error,** so that a mistake is not ignored. The error names the line and column, or the setting.
+
+`ske NAME` is `ske play NAME`, unless `NAME` is a command: a game called `list` is played with `ske play list`. `ske play NAME` joins `NAME` if it is running, and otherwise starts the game of that name. `ske start NAME HOST PORT` still works without a file, and takes the window from `[defaults]` if there is one. `--size` and `--follow` override the file.
+
+Skeria reads the file only when it starts a session, including when Ctrl-R connects again. A running session keeps the settings it started with.
+
 ## Try it without a game
 
 The practice game runs on your own computer. Any name and password will do.
@@ -74,30 +107,31 @@ The history holds everything the game sent and everything you typed, with one ex
 Skeria announces what it supports as soon as it connects, and says the same whichever clients are connected:
 
 - **Client and terminal:** `Skeria`, then `xterm-256color`, then `MTTS 269`, which means ANSI, 256 colors, true color and UTF-8.
-- **Window size:** 100 columns by 24 rows, unless `--size` says otherwise. A game may wrap its text to fit. With `--follow`, the client in control may lend its own size instead, and the game is told each change. Each size the game is told is recorded as a `window` event, which `replay --json` shows.
+- **Window size:** 100 columns by 24 rows, unless the file or `--size` says otherwise. A game may wrap its text to fit. See [the window size](#the-window-size).
 - **GMCP:** its name and version, and that it wants the packages `Char` and `Room`. GMCP is data that some games send beside the text, for programs to read.
 - **Character set:** UTF-8, or US-ASCII if the game does not have it. Commands with other characters are then refused.
 
 ## Commands
 
-| Command                | What it does                                                                                                                                                                      |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| (none)                 | Shows the running sessions and a form for a new one. See [playing](#playing). Without a terminal, it prints a summary of the commands                                             |
-| `start NAME HOST PORT` | Connects, then leaves the session running in the background. Fails if there is no answer within 10 seconds. Ctrl-C before that cancels it                                         |
-| `serve NAME HOST PORT` | Does the same in the foreground, for use under a supervisor. Prints one line of JSON when it is connected. Stops when the connection ends, on Ctrl-C, or when its terminal closes |
-| `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                              |
-| `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                   |
-| `status NAME`          | Shows the connection, the history and how many clients are attached                                                                                                               |
-| `play NAME`            | Plays a session on the whole screen, with its output above what you type. See [playing](#playing). The session goes on when you leave                                             |
-| `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                       |
-| `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                       |
-| `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                             |
-| `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder              |
-| `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                     |
-| `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                  |
-| `prune`                | Lists the saved sessions chosen by `--older-than`, `--keep` or both. With `--delete`, deletes them for good. Never chooses one that is being recorded                             |
-| `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                            |
-| `help`                 | Shows a summary                                                                                                                                                                   |
+| Command                | What it does                                                                                                                                                                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (none)                 | Shows the running sessions and a form for a new one. See [playing](#playing). Without a terminal, it prints a summary of the commands                                                                                            |
+| `start NAME HOST PORT` | Connects, then leaves the session running in the background. Fails if there is no answer within 10 seconds. Ctrl-C before that cancels it. Without a host and port, starts the game of that name in [the file](#games-in-a-file) |
+| `serve NAME HOST PORT` | Does the same in the foreground, for use under a supervisor. Prints one line of JSON when it is connected. Stops when the connection ends, on Ctrl-C, or when its terminal closes                                                |
+| `stop NAME`            | Disconnects, saves the rest of the history and stops                                                                                                                                                                             |
+| `shutdown`             | Stops every session. If there are any, it lists them and stops nothing, unless you add `--force`. Anyone watching or playing is told that the session has ended                                                                  |
+| `status NAME`          | Shows the connection, the history and how many clients are attached                                                                                                                                                              |
+| `play NAME`            | Plays a session on the whole screen, with its output above what you type. See [playing](#playing). If it is not running, starts the game of that name in the file. The session goes on when you leave                            |
+| `NAME`                 | The same as `play NAME`, if `NAME` is not a command                                                                                                                                                                              |
+| `send NAME TEXT`       | Sends one command. Quote it if it has spaces, and put `--` before it if it starts with `--`                                                                                                                                      |
+| `disconnect NAME`      | Disconnects from the game, which ends the session. The same as `stop`, but shows the result                                                                                                                                      |
+| `tail NAME`            | Shows recent events, then follows the session live. You can run several at once, and pausing one affects nothing else                                                                                                            |
+| `list`                 | Lists current sessions. With `--all`, lists every saved session with its size, oldest first, and marks those still running. Sizes are in units of 1000, as in Finder                                                             |
+| `replay SESSION`       | Prints a saved session. This never sends anything to the game                                                                                                                                                                    |
+| `remove SESSION...`    | Deletes saved sessions for good, without asking again. If any of them does not exist or is still being recorded, it deletes none                                                                                                 |
+| `prune`                | Lists the saved sessions chosen by `--older-than`, `--keep` or both. With `--delete`, deletes them for good. Never chooses one that is being recorded                                                                            |
+| `version`              | Shows the version and the commit it was built from, such as `0.0.0 (2fc5a40)`. `-dirty` after the commit means that the source had uncommitted changes                                                                           |
+| `help`                 | Shows a summary                                                                                                                                                                                                                  |
 
 `SESSION` is an ID from `ske list --all`, which shows the last 8 characters of it. You can also give more of the end, or the full ID, which `ske start` and `--json` show. If what you give fits several sessions, the command lists them and does nothing.
 
@@ -125,7 +159,7 @@ Skeria announces what it supports as soon as it connects, and says the same whic
 
 ### Starting from ske
 
-`ske` without a command lists the running sessions, with a form for a new one below. Select with Up and Down or Tab. Enter opens a session, goes to the next field, or connects from the last one. If that fails, the form says why and keeps what you typed. Ctrl-C cancels while it is connecting, and otherwise leaves.
+`ske` without a command lists the running sessions, then the games in [the file](#games-in-a-file) that are not running, with a form for a new one below. Select with Up and Down or Tab. Enter opens a session, starts a game, goes to the next field, or connects from the last one. If that fails, the form says why and keeps what you typed. Ctrl-C cancels while it is connecting, and otherwise leaves.
 
 A session that you start here runs in the background, just as with `ske start`. It does not depend on the window that you started it from: leave or close that, and come back with `ske` or `ske play NAME`.
 
@@ -154,13 +188,15 @@ Press Ctrl-Shift-O once for each page of older history. While you are scrolled b
 
 The line about the session says what happened, and which keys work:
 
-| Line                                        | What happened, and what Ctrl-R does                                                                                                                           |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session ended · ctrl+r connects again`     | The connection to the game ended, or someone stopped the session. Ctrl-R starts a new session with the same name, host and port                               |
-| `lost the session · ctrl+r tries to rejoin` | `ske play` lost touch with the session, which may still be running. Ctrl-R rejoins it if it is still connected to the game. Otherwise it starts a new session |
-| `connecting to HOST:PORT · ctrl+c cancels`  | A new session is starting. Ctrl-C cancels it, and leaves nothing running                                                                                      |
-| `rejoining · ctrl+c cancels`                | `ske play` is rejoining the session                                                                                                                           |
-| `no connection · ctrl+r tries again`        | A new session could not start. The output says why. Ctrl-R tries again                                                                                        |
+| Line                                        | What happened, and what Ctrl-R does                                                                                                                                                                  |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session ended · ctrl+r connects again`     | The connection to the game ended, or someone stopped the session. Ctrl-R reads the file again, and starts a new session of the game with that name. If there is none, it uses the same host and port |
+| `lost the session · ctrl+r tries to rejoin` | `ske play` lost touch with the session, which may still be running. Ctrl-R rejoins it if it is still connected to the game. Otherwise it starts a new session                                        |
+| `connecting to HOST:PORT · ctrl+c cancels`  | A new session is starting. Ctrl-C cancels it, and leaves nothing running                                                                                                                             |
+| `rejoining · ctrl+c cancels`                | `ske play` is rejoining the session                                                                                                                                                                  |
+| `no connection · ctrl+r tries again`        | A new session could not start. The output says why. Ctrl-R tries again                                                                                                                               |
+
+If the file cannot be read, Ctrl-R shows `no connection`, and the output says what is wrong with it. Fix it, and press Ctrl-R again.
 
 A new session begins below a full-width divider, `new session · HH:MM`, and the output of the earlier ones stays above it. If another client has already started a new session with that name, Ctrl-R joins it instead of starting another. Older pages of the new session go below the divider, never among an earlier session's output.
 
@@ -204,6 +240,16 @@ While the game hides what you type, only Backspace and Ctrl-U edit it. Ctrl-U cl
 
 With `--plain`, `play` instead prints the output line by line and sends each line you type, so output can arrive in the middle of what you are typing. Ctrl-C or Ctrl-D leaves. It leaves, too, when the session ends or is lost, and neither connects again nor rejoins. It does the same when its input or output is not a terminal, as in a script, and when `TERM` is `dumb`.
 
+## The window size
+
+Each game is told a size of window, which it may use to wrap its text and lay out tables. The size is fixed at 100 columns by 24 rows, unless the file or `--size` gives another one.
+
+Under `"follow"` or `--follow`, the client in control lends its size instead: `ske play` on the whole screen lends its own, and the game is told each change once the window has been still for a moment. A size smaller than 40 columns by 10 rows is raised to that. When you leave or another client takes control, the game is told the other client's size, or the fixed one. `ske play --plain`, `ske send` and other programs lend nothing.
+
+When your screen is narrower than the game was told, the line about the session says so, as in `game at 100 cols`, because the game's tables may then break across lines. This happens under a fixed size, while another client has control, or below 40 columns. Skeria never rewraps what the game sends.
+
+A game may ignore the size, or read it only once, when you log in. Skeria cannot tell, and knows only what it told the game. Each size it told is saved, and `ske replay --json` shows it as a `window` event.
+
 ## Who can send
 
 Any number of clients can watch, but only one at a time has control and can send. `play` asks for control when it starts, and `send` takes it just long enough for one command. If another client has it, add `--take`. The other client does not need to agree, and whatever it still had waiting is not sent.
@@ -226,6 +272,7 @@ Skeria follows the XDG layout. Only you can read these files.
 
 | What              | Location                             | Variable that moves it                      |
 | ----------------- | ------------------------------------ | ------------------------------------------- |
+| Games             | `~/.config/skeria/config.toml`       | `XDG_CONFIG_HOME`                           |
 | History           | `~/.local/share/skeria/history/`     | `XDG_DATA_HOME`                             |
 | Logs              | `~/.local/state/skeria/log/NAME.log` | `XDG_STATE_HOME`                            |
 | Sockets and locks | `~/.local/state/skeria/run/`         | `XDG_RUNTIME_DIR`, or else `XDG_STATE_HOME` |

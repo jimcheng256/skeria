@@ -75,6 +75,21 @@ From the [workplan](archive/tui-reconnect/workplan.md#decisions-in-this-plan).
 7. **Rejoining settles commands in flight** by their request IDs in the missed events, and returns those that the kernel never accepted to the composer.
 8. **The current session comes first in the TUI's scrollback.** When the cap is reached, a page of the current session, loaded by hand or automatically, may evict earlier sessions' output, oldest first. Loading stops only at the start of the current session or when it alone fills the cap.
 
+## 2026-12-20: Games in a file, and the window size
+
+From the [workplan](games-config-and-window-size.md#decisions-in-this-plan).
+
+1. **The file is TOML,** `$XDG_CONFIG_HOME/skeria/config.toml`, read with `smol-toml` 1.9.1, pinned. Only `src/config/toml.ts` uses its API, so that it can be replaced or vendored.
+2. **Games are keyed by name:** `[games.NAME]`, with `host` and `port` required and `window` optional. Unknown keys and tables are errors.
+3. **`[defaults]` holds settings for every game,** and a game's own settings override it. At first it holds only `window`.
+4. **Only the command line reads the file.** The kernel is always given explicit settings, so `serve` behaves the same with or without one.
+5. **The window is fixed by default.** Under follow, the client in control may lend its size, and the preset applies when none is lent. A lent size is raised to at least 40 columns and 10 rows.
+6. **Lending is optional for every client.** The kernel never assumes that a client shows the game's lines as they arrive.
+7. **The kernel never rewraps what the game sends.** Each size the game is told is recorded as an event.
+8. **Commands take precedence over game names** in `ske NAME`.
+9. **Reconnecting reads the file again before it connects.** A running session never rereads it.
+10. **Configured games are listed on the start screen only.** `ske list` stays about sessions, for scripts.
+
 ## Future concerns
 
 Not to be addressed now.

@@ -26,14 +26,15 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review. Nothing here is approved.
 
-1. **A configuration file for games, and the window size.** Agreed in [the workplan](games-config-and-window-size.md), on the `games-config` branch. Increment 1, the configuration file, is under way.
+1. **A configuration file for games, and the window size.** [The workplan](games-config-and-window-size.md) is implemented on the `games-config` branch, through Increment 6, the documentation. It waits for the user to confirm that it is finished, then for archiving and merging.
 2. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
 3. **The wider configuration.** The [workplan above](games-config-and-window-size.md) starts `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
 
 Smaller items and ideas left over from the first workplan:
 
 - The time that the kernel takes for colored lines: about 116 µs each with one client, against 41 µs for plain ones. 20,000 colored lines at once take over 4 s to appear in the TUI, and 3 s in a client that draws nothing. Profile the handling of escape sequences first
-- Window size and wrapping, including clients of different widths
+- A view without wrapping in the TUI, for tables on narrow screens, and the floor of 40 by 10 for lent sizes as a setting
+- `ske play --plain` of a session that is already running does not leave on Ctrl-C in the packaged tests' pretend terminal, though `docs/usage.md` says it does. Ctrl-D works. Found during Increment 2 of the configuration workplan, and older than it
 - Double, curly, dotted and dashed underlines in the TUI, which are drawn as single ones. Pi TUI does not understand their codes where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` is the workaround. Wrapping the plain text ourselves and then styling each row would fix it. The user may not want this fixed
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
