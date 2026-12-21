@@ -694,7 +694,7 @@ test("mistakes are explained and change nothing", async (t) => {
   const { root, run } = await world(t);
   const mistakes: [string, RegExp, number][] = [
     ["dance", /unknown command "dance"/, 64],
-    ["start demo localhost", /expected NAME HOST PORT/, 64],
+    ["start demo localhost", /expected NAME, or NAME HOST PORT/, 64],
     ["start demo localhost 99999", /port must be from 1 to 65535/, 64],
     ["start a/b localhost 4000", /cannot be a name/, 1],
     ["status demo --last 5", /status does not take --last/, 64],

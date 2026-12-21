@@ -105,7 +105,7 @@ Plain `ske` lists the running sessions, then the games that are not running, the
 ## Increments
 
 0. **Workplan.** This file, reviewed with the user.
-1. **The configuration file.** `src/config/toml.ts`, the ESLint rule, `src/config/games.ts` with checking and merging, and `ske start NAME` from the file. Unit tests for every rule above, and packaged tests for starting a game by name, a missing file and a broken one.
+1. **The configuration file.** `src/config/toml.ts`, the ESLint rule, `src/config/games.ts` with checking and merging, and `ske start NAME` from the file. Unit tests for every rule above, and packaged tests for starting a game by name, a missing file and a broken one. The rule is ESLint's `no-restricted-syntax`, matching imports, dynamic imports and re-exports of `smol-toml` in every file but `src/config/toml.ts`, because the existing `no-restricted-imports` rules would override each other. Problems read `PATH: line L, column C: reason` for syntax, and `PATH: games.NAME.KEY …` for the rest. A file over 1 MB, or not UTF-8, is refused. The window setting is checked here, but reaches the kernel only in Increment 4, with `--size` and `--follow` on `ske start`.
 2. **Playing by name.** `ske play NAME` starting a game that is not running, in the TUI and with `--plain`, with cancelling. `ske NAME`, and the report of a game named like a command. Ctrl-R reading the file again.
 3. **Games on the start screen.**
 4. **The window size in the kernel.** `--size` and `--follow`, NAWS changes with the wait, `resize` and `resized`, the `window` event, the window in `status`, and `docs/client-protocol.md`.

@@ -1,3 +1,4 @@
+import { configPath, loadConfig } from "../config/games.ts";
 import { endpointFor } from "../kernel/endpoint.ts";
 import { serve as serveKernel } from "../kernel/serve.ts";
 import { withDeadline } from "../runtime/deadline.ts";
@@ -68,11 +69,34 @@ function take(context: Context, usage: string): string[] {
 const printJson = (context: Context, value: unknown) =>
   context.output.write(`${JSON.stringify(value)}\n`);
 
+/** The game to start: given in full, or by its name in the configuration file. */
+async function gameFor(context: Context): Promise<{
+  readonly name: string;
+  readonly host: string;
+  readonly port: string;
+}> {
+  const { words, locations } = context;
+  if (words.length === 3) {
+    const [name = "", host = "", port = ""] = words;
+    parsePort(port);
+    return { name, host, port };
+  }
+  if (words.length !== 1)
+    throw new UsageError("expected NAME, or NAME HOST PORT");
+  const [name = ""] = words;
+  const { games } = await loadConfig(locations, systemFiles);
+  const game = games.get(name);
+  if (game === undefined)
+    throw new Error(
+      `"${name}" is not a game in ${configPath(locations)}. Add it there, or give its host and port: ske start ${name} HOST PORT`,
+    );
+  return { name, host: game.host, port: String(game.port) };
+}
+
 export async function start(context: Context): Promise<void> {
   const { options, locations, output } = context;
   try {
-    const [name = "", host = "", port = ""] = take(context, "NAME HOST PORT");
-    parsePort(port);
+    const { name, host, port } = await gameFor(context);
     endpointFor(name, locations);
     const stopping = new AbortController();
     // Whoever gives up now should not find the session running later.

@@ -30,7 +30,8 @@ const usage = `Usage: ske [COMMAND] [OPTIONS]
 
 Without a command, choose a session to play or start one.
 
-  start NAME HOST PORT   connect to a game in the background
+  start NAME [HOST PORT] connect to a game in the background. Without a
+                         host and port, NAME is a game in config.toml
   serve NAME HOST PORT   the same, in the foreground
   stop NAME              disconnect and stop
   shutdown               stop every session, if none is connected

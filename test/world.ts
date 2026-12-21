@@ -21,6 +21,8 @@ export interface Result {
 export interface Status {
   pid: number;
   session: string;
+  host: string;
+  port: number;
   latest: number;
   written: number;
   connection: { name: string };

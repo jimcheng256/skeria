@@ -68,6 +68,21 @@ export default defineConfig(
     },
   },
   {
+    // Only one file may use the TOML package, so that it can be replaced.
+    files: ["**/*.ts"],
+    ignores: ["src/config/toml.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            ":matches(ImportDeclaration, ImportExpression, ExportAllDeclaration, ExportNamedDeclaration)[source.value=/^smol-toml/]",
+          message: "Use src/config/toml.ts, the only file that uses smol-toml.",
+        },
+      ],
+    },
+  },
+  {
     files: ["test/**/*.ts"],
     rules: {
       // node:test tracks the promises that test() returns.
