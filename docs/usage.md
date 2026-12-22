@@ -310,6 +310,17 @@ Use the socket path for your installation if it differs. Wait for both examples 
 
 The example uses a single word for the topic. It labels up to five eligible messages from catch-up as `Replay` before going live. Type `quit` to close an example client. To inspect the saved events, take the session ID from `ske status demo --json` and run `ske replay SESSION --json`. The `message` events include `client`, `to`, and any `replyTo` reference.
 
+### Annotate a journal line
+
+With the practice session running, use `ske tail demo --json` to find the `seq` of a finished line. In the commands below, replace `SEQ` with that number and use your session's socket path.
+
+```sh
+node examples/annotation-client.ts ~/.local/state/skeria/run/demo.sock
+node examples/annotation-client.ts ~/.local/state/skeria/run/demo.sock SEQ line.label '"welcome"'
+```
+
+Run the first command in its own terminal. It prints the annotation's sequence and the sequence of the line it labels. Restart it to see the same annotation marked `Replay`. The original line remains available separately in the journal.
+
 ## The Telnet bridge
 
 `ske bridge NAME` lets a traditional MUD client play a session that is already running, alongside `ske play` and any other client. Start the session first, then the bridge, and point the client at `127.0.0.1`, port 7575:
