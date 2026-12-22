@@ -1,10 +1,10 @@
 # Skeria handoff
 
-Updated 2026-12-21
+Updated 2026-12-22
 
 ## Where things stand
 
-Ten workplans are complete and archived:
+Eleven workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
@@ -16,6 +16,7 @@ Ten workplans are complete and archived:
 - [The Telnet bridge](archive/telnet-bridge/workplan.md). `ske bridge NAME` lets traditional MUD clients play a running session at `127.0.0.1` port 7575, with the main view only. The user tried it by hand with a MUD client against the local practice game.
 - [Numbers for clients that take part](archive/participant-numbers/workplan.md). Only a connection that identifies, subscribes, asks for control, commits, lends a size or disconnects gets a client number, so `ske status` and other questions use none up and are not listed. `hello` no longer has `client`.
 - [Inspect saved sessions](archive/session-inspect/workplan.md). `ske inspect SESSION` summarizes saved history, storage, lines, protocol signals and workload. The usage guide shows how to follow report references into replay and use the findings to build external clients.
+- [Client messaging demo](archive/messaging-demo/workplan.md). A Node example posts broadcasts and direct replies. The walkthrough and packaged test exercise plain play, the TUI, and the Telnet bridge against the practice game.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
