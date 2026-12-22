@@ -75,6 +75,18 @@ A client can have one subscription at a time.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
 - **Lending your window size.** If the session follows the client in control (`status.window.follow`), `resize` with `columns` and `rows` asks for the game to be told your size, and `resize` without them withdraws it. Each is a whole number from 1 to 65535, and a size smaller than 40 columns or 10 rows is raised to that. Any client may send it, at any time, without a grant: the kernel keeps your latest, and uses it while you have control. A change is sent once the size has been still for 300 ms. If you gain control with a size lent, it is sent at once. When you lose control, withdraw your size or disconnect, the session's preset size applies again. `applied` is true if your size is in effect or about to be, and false if the session's size is fixed or another client has control. A client that does not show the game's lines as they arrive, such as a script, should not lend a size.
 
+### Annotating the journal
+
+Send `annotate` with `target` (a positive event sequence in the running session), `topic` (as for `message`), and `data` (a JSON value of at most 8192 serialized UTF-8 bytes). A grant is unnecessary. `annotated` returns the new event's `seq`. The event has kind `annotation`, the author's `client`, and the three request fields. It can be read through subscriptions, history, and replay. A missing target or one in a gap returns `unknown-target`. The original event stays intact.
+
+### Sharing input drafts
+
+On a subscription to the running session, set `inputDrafts` to `"watch"` to receive drafts or `"edit"` to also publish drafts and receive suggestions. The active mode is shown in `status.connected[].inputDrafts`. These messages travel after `live`, independently of `kinds`, and have no journal sequence. Reconnection makes a new client number.
+
+- **`input-draft` request.** Send `revision` (a strictly increasing positive integer for this client), `text` (a string or `null`), and optionally `appliedSuggestion` with the token of an accepted suggestion. `draft-shared` echoes the revision. Other draft subscribers receive an `input-draft` message with that content and the publisher's `client` origin. `null` withdraws a draft, while an empty string shares an empty input. New watchers get the latest visible drafts, and slow watchers may skip intermediate snapshots. On withdrawal by the kernel, the clear can repeat the last revision. Hidden input and editor departure withdraw visible drafts.
+- **`suggest-input` request.** Send `to` (a connected editor's client number), `text`, and optionally `baseRevision`. `suggestion-forwarded` contains an opaque `suggestion` token for the queued delivery. The editor receives `input-suggestion` with the token, its sender's `client`, the proposed `text`, and any `baseRevision`. The editor decides whether to offer or accept it. Only a subsequent draft snapshot carrying the token reports that the editor applied it.
+- Draft and suggestion text accepts empty text and has a limit of 4094 UTF-8 bytes without control characters, unpaired surrogates or line separators. A stale draft revision returns `stale-draft`. An unsuitable editor returns `not-an-editor`, and a full suggestion queue returns `backlog`. While Telnet ECHO hides input, visible draft publication and suggestions return `input-hidden`. Neither operation sends to the game or requires a grant.
+
 ### Errors
 
 | `code`                                 | Cause                                                                   |

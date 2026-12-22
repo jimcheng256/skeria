@@ -1,6 +1,7 @@
 import type { Control, Grant, Holder } from "../session/control.ts";
 import type { Window } from "../session/window.ts";
 import type {
+  Annotation,
   ClientLifecycle,
   ClientMessage,
   ClientOrigin,
@@ -21,6 +22,9 @@ import {
   maximumRequestBytes,
   parseRequest,
   RequestError,
+  type DraftMode,
+  type DraftSnapshot,
+  type InputSuggestion,
   type Message,
   type Request,
   type Status,
@@ -38,6 +42,7 @@ export interface ServedSession {
   replay(after: number, through?: number): AsyncGenerator<HistoryItem>;
 
   readonly connection: UpstreamState;
+  readonly serverEchoes: boolean;
   readonly generation: number;
   readonly control: Control;
   readonly window: Window;
@@ -52,6 +57,7 @@ export interface ServedSession {
     client: ClientOrigin,
   ): number | undefined;
   disconnect(generation: number, client: ClientOrigin): boolean;
+  recordAnnotation(event: Annotation): number;
   recordMessage(event: ClientMessage): number;
   recordClient(event: ClientLifecycle): void;
 }
@@ -67,6 +73,12 @@ export interface ClientOptions {
   readonly close: () => void;
   readonly session: ServedSession;
   readonly status: () => Status;
+  readonly drafts: () => Iterable<DraftSnapshot>;
+  readonly publishDraft: (snapshot: DraftSnapshot) => void;
+  readonly forwardSuggestion: (
+    request: SuggestRequest,
+    client: ClientOrigin,
+  ) => string;
 }
 
 /** How much is encoded before waiting for the client to take it. */
@@ -84,13 +96,20 @@ const refusals = {
 };
 
 type Subscribe = Extract<Request, { op: "subscribe" }>;
+type SuggestRequest = Extract<Request, { op: "suggest-input" }>;
 type HistoryRequest = Extract<Request, { op: "history" }>;
 type HistoryPage = Extract<Message, { type: "history" }>;
 
 interface Subscription {
   cancelled: boolean;
   /** Wakes a subscription that is waiting for something new. */
-  readonly wake: PromiseWithResolvers<undefined>;
+  wake: PromiseWithResolvers<undefined>;
+  readonly inputDrafts?: DraftMode;
+  readonly drafts: Map<
+    number,
+    { clear?: DraftSnapshot; latest?: DraftSnapshot }
+  >;
+  readonly suggestions: InputSuggestion[];
   done: Promise<void>;
 }
 
@@ -108,6 +127,8 @@ export class Client {
   #written: Promise<void> = Promise.resolve();
   #subscription: Subscription | undefined;
   #readingHistory = false;
+  #draftRevision = 0;
+  #draft: DraftSnapshot | undefined;
   #stopping = false;
   #left = false;
   #name: string | undefined;
@@ -151,6 +172,75 @@ export class Client {
     return !this.#left;
   }
 
+  get inputDrafts(): DraftMode | undefined {
+    return this.connected && !this.#subscription?.cancelled
+      ? this.#subscription?.inputDrafts
+      : undefined;
+  }
+
+  get draft(): DraftSnapshot | undefined {
+    return this.inputDrafts === "edit" ? this.#draft : undefined;
+  }
+
+  queueDraft(snapshot: DraftSnapshot): void {
+    const subscription = this.#subscription;
+    if (
+      subscription === undefined ||
+      this.inputDrafts === undefined ||
+      snapshot.client.number === this.#number
+    )
+      return;
+    const number = snapshot.client.number;
+    const previous = subscription.drafts.get(number);
+    // Disconnected publishers can accumulate if the reader stops taking bytes.
+    if (previous === undefined && subscription.drafts.size >= 64) {
+      this.close();
+      return;
+    }
+    subscription.drafts.set(
+      number,
+      snapshot.text === null
+        ? { clear: snapshot }
+        : { ...previous, latest: snapshot },
+    );
+    this.#wake(subscription);
+  }
+
+  queueSuggestion(suggestion: InputSuggestion): boolean {
+    const subscription = this.#subscription;
+    if (
+      subscription === undefined ||
+      this.inputDrafts !== "edit" ||
+      subscription.suggestions.length >= 16
+    )
+      return false;
+    subscription.suggestions.push(suggestion);
+    this.#wake(subscription);
+    return true;
+  }
+
+  hideDrafts(): void {
+    this.#withdrawDraft();
+    this.#subscription?.suggestions.splice(0);
+  }
+
+  #withdrawDraft(): void {
+    if (this.#draft === undefined) return;
+    const { client, revision } = this.#draft;
+    this.#draft = undefined;
+    this.#options.publishDraft({
+      type: "input-draft",
+      client,
+      revision,
+      text: null,
+    });
+  }
+
+  #wake(subscription: Subscription): void {
+    subscription.wake.resolve(undefined);
+    subscription.wake = Promise.withResolvers<undefined>();
+  }
+
   get controlling(): boolean {
     return this.#options.session.control.holder === this.#holder;
   }
@@ -159,6 +249,7 @@ export class Client {
   leave(): void {
     if (this.#left) return;
     this.#left = true;
+    this.#withdrawDraft();
     const { session } = this.#options;
     session.control.release(this.#holder);
     session.window.forget(this.#holder);
@@ -335,6 +426,82 @@ export class Client {
           ...(replyTo !== undefined && { replyTo }),
         });
         await this.#send({ type: "posted", id, seq });
+        break;
+      }
+      case "annotate": {
+        const { session } = this.#options;
+        const { target, topic, data } = request;
+        let found = false;
+        if (target <= session.latest) {
+          try {
+            for await (const item of session.replay(target - 1, target))
+              found = item.type === "event" && item.event.seq === target;
+          } catch (error) {
+            throw storageError(error, id);
+          }
+        }
+        if (this.#left) break;
+        if (!found)
+          throw new RequestError(
+            "unknown-target",
+            `no journal entry ${target}`,
+            id,
+          );
+        const seq = session.recordAnnotation({
+          kind: "annotation",
+          client: this.#takePart(),
+          target,
+          topic,
+          data,
+        });
+        await this.#send({ type: "annotated", id, seq });
+        break;
+      }
+      case "input-draft": {
+        const { revision, text, appliedSuggestion } = request;
+        if (this.inputDrafts !== "edit")
+          throw new RequestError(
+            "not-an-editor",
+            "subscribe as an editor first",
+            id,
+          );
+        if (text !== null && this.#options.session.serverEchoes)
+          throw new RequestError(
+            "input-hidden",
+            "the game is hiding input",
+            id,
+          );
+        if (revision <= this.#draftRevision)
+          throw new RequestError(
+            "stale-draft",
+            "the revision must increase",
+            id,
+          );
+        this.#draftRevision = revision;
+        const snapshot: DraftSnapshot = {
+          type: "input-draft",
+          client: this.#takePart(),
+          revision,
+          text,
+          ...(appliedSuggestion !== undefined && { appliedSuggestion }),
+        };
+        this.#draft = text === null ? undefined : snapshot;
+        this.#options.publishDraft(snapshot);
+        await this.#send({ type: "draft-shared", id, revision });
+        break;
+      }
+      case "suggest-input": {
+        if (this.#options.session.serverEchoes)
+          throw new RequestError(
+            "input-hidden",
+            "the game is hiding input",
+            id,
+          );
+        const suggestion = this.#options.forwardSuggestion(
+          request,
+          this.#takePart(),
+        );
+        await this.#send({ type: "suggestion-forwarded", id, suggestion });
         break;
       }
       case "gmcp":
@@ -520,7 +687,7 @@ export class Client {
   }
 
   async #subscribe(request: Subscribe): Promise<void> {
-    const { id, session: wanted, after, last } = request;
+    const { id, session: wanted, after, last, inputDrafts } = request;
     const { session } = this.#options;
     if (this.#subscription !== undefined)
       throw new RequestError(
@@ -536,6 +703,12 @@ export class Client {
       }))
     )
       throw new RequestError("unknown-session", `no session ${wanted}`, id);
+    if (!isLive && inputDrafts !== undefined)
+      throw new RequestError(
+        "bad-request",
+        '"inputDrafts" is only for the running session',
+        id,
+      );
     if (!isLive && last !== undefined)
       throw new RequestError(
         "bad-request",
@@ -553,8 +726,13 @@ export class Client {
       cancelled: false,
       wake: Promise.withResolvers<undefined>(),
       done: Promise.resolve(),
+      ...(inputDrafts !== undefined && { inputDrafts }),
+      drafts: new Map(),
+      suggestions: [],
     };
     this.#subscription = subscription;
+    if (inputDrafts !== undefined)
+      for (const snapshot of this.#options.drafts()) this.queueDraft(snapshot);
     void this.#send({
       type: "subscribed",
       id,
@@ -573,7 +751,10 @@ export class Client {
       // A failed write means that the client has left, which ends its reads.
       .catch(() => undefined)
       .finally(() => {
-        if (this.#subscription === subscription) this.#subscription = undefined;
+        if (this.#subscription === subscription) {
+          this.#subscription = undefined;
+          this.#withdrawDraft();
+        }
       });
   }
 
@@ -581,6 +762,7 @@ export class Client {
     const subscription = this.#subscription;
     if (subscription === undefined) return false;
     subscription.cancelled = true;
+    this.#withdrawDraft();
     subscription.wake.resolve(undefined);
     await subscription.done;
     return true;
@@ -630,6 +812,7 @@ export class Client {
       // with the events before it, and no change can slip by unnoticed.
       const isCurrent = next === session.latest;
       const { changed, tail } = session;
+      const awake = subscription.wake.promise;
       if (isCurrent) {
         if (tail !== undefined && tail.revision !== revision && wantsLines) {
           revision = tail.revision;
@@ -640,11 +823,23 @@ export class Client {
           batch += encodeMessage({ type: "recording", recording });
         }
       }
+      if (isCurrent && subscription.inputDrafts !== undefined) {
+        for (const { clear, latest } of subscription.drafts.values()) {
+          if (clear !== undefined) batch += encodeMessage(clear);
+          if (latest !== undefined && !session.serverEchoes)
+            batch += encodeMessage(latest);
+        }
+        subscription.drafts.clear();
+        if (!session.serverEchoes)
+          for (const suggestion of subscription.suggestions)
+            batch += encodeMessage(suggestion);
+        subscription.suggestions.length = 0;
+      }
       if (batch !== "") await this.#write(batch);
       if (isCancelled()) return;
       if (!isCurrent) continue;
       if (this.#stopping) return;
-      await Promise.race([changed, subscription.wake.promise]);
+      await Promise.race([changed, awake]);
       if (isCancelled()) return;
     }
   }

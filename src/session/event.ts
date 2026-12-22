@@ -29,10 +29,30 @@ export type ClientMessage = MessageContent & {
   readonly client: ClientOrigin;
 };
 
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+
+export type AnnotationContent = {
+  readonly target: number;
+  readonly topic: string;
+  readonly data: JsonValue;
+};
+
+export type Annotation = AnnotationContent & {
+  readonly kind: "annotation";
+  readonly client: ClientOrigin;
+};
+
 /** What happened, and which client caused it if known. */
 export type EventBody = { readonly client?: ClientOrigin } & (
   | ClientLifecycle
   | ClientMessage
+  | Annotation
   /** A connection opened. */
   | {
       readonly kind: "connection";

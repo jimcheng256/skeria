@@ -376,6 +376,196 @@ test("messages are attributed, routed and kept in the session history", async ()
   for (const client of [sender, recipient, observer, inspector]) client.leave();
 });
 
+test("annotations preserve the target and journal attribution", async () => {
+  const harness = await new Harness().connect();
+  const author = await harness.client();
+  const watcher = await harness.client();
+  await identify(author, "mapper", 1);
+  await harness.deliver("Market Square\r\n");
+  const target = harness.session.latest;
+  watcher.send({ id: "sub", op: "subscribe", kinds: ["annotation"], after: 0 });
+  await watcher.until("recording");
+  const post = {
+    id: "tag",
+    op: "annotate",
+    target,
+    topic: "map.room",
+    data: { name: "Market Square" },
+  };
+  for (const invalid of [
+    { target: 0 },
+    { data: undefined },
+    { data: "x".repeat(8192) },
+  ]) {
+    author.send({ ...post, ...invalid });
+    equal(brief(await author.next()), "error tag bad-request");
+  }
+  author.send({ ...post, target: target + 1 });
+  equal(brief(await author.next()), "error tag unknown-target");
+  author.send(post);
+  equal(await author.next(), {
+    v: 1,
+    type: "annotated",
+    id: "tag",
+    seq: target + 1,
+  });
+  const received = await watcher.next();
+  if (received.type !== "event" || received.event.kind !== "annotation")
+    throw new Error("missing annotation");
+  const { client, topic, data } = received.event;
+  equal(
+    [received.event.target, client, topic, data],
+    [target, { number: 1, name: "mapper" }, post.topic, post.data],
+  );
+  watcher.send({ ...post, data: null });
+  equal(brief(await watcher.next()), "annotated");
+  const events = await recorded(harness);
+  equal(
+    events.slice(-3).map(({ kind }) => kind),
+    ["line", "annotation", "annotation"],
+  );
+  equal(harness.upstream.sent, []);
+  author.leave();
+  watcher.leave();
+});
+
+test("drafts and addressed suggestions follow editor presence and ECHO", async () => {
+  const harness = await new Harness().connect();
+  const editor = await harness.client();
+  const viewer = await harness.client();
+  const silent = await harness.client();
+  await identify(editor, "editor", 1);
+  await identify(viewer, "observer", 2);
+  viewer.send({
+    id: "watch",
+    op: "subscribe",
+    inputDrafts: "watch",
+    kinds: ["annotation"],
+  });
+  await viewer.until("recording");
+  const post = { id: "draft", op: "input-draft", revision: 1, text: "look" };
+  viewer.send(post);
+  equal(brief(await viewer.next()), "error draft not-an-editor");
+  editor.send({
+    id: "edit",
+    op: "subscribe",
+    inputDrafts: "edit",
+    kinds: ["annotation"],
+  });
+  await editor.until("recording");
+  viewer.send({ id: "status", op: "status" });
+  const status = await viewer.next();
+  if (status.type !== "status") throw new Error("missing status");
+  equal(
+    status.status.connected.map(({ number, inputDrafts }) => [
+      number,
+      inputDrafts,
+    ]),
+    [
+      [1, "edit"],
+      [2, "watch"],
+    ],
+  );
+  for (const invalid of [
+    { revision: 0 },
+    { text: "a\nb" },
+    { text: "é".repeat(2048) },
+  ]) {
+    editor.send({ ...post, ...invalid });
+    equal(brief(await editor.next()), "error draft bad-request");
+  }
+  editor.send(post);
+  equal(brief(await editor.next()), "draft-shared");
+  const snapshot = {
+    v: 1,
+    type: "input-draft",
+    client: { number: 1, name: "editor" },
+    revision: 1,
+    text: "look",
+  };
+  equal(await viewer.next(), snapshot);
+  editor.send(post);
+  equal(brief(await editor.next()), "error draft stale-draft");
+
+  const late = await harness.client();
+  late.send({ id: "watch", op: "subscribe", inputDrafts: "watch" });
+  equal(await late.until("input-draft"), [
+    "subscribed",
+    "live",
+    "recording",
+    "input-draft",
+  ]);
+  const suggestion = {
+    id: "offer",
+    op: "suggest-input",
+    to: 1,
+    baseRevision: 1,
+    text: "look north",
+  };
+  viewer.send({ ...suggestion, to: 2 });
+  equal(brief(await viewer.next()), "error offer not-an-editor");
+  viewer.send(suggestion);
+  equal(await viewer.next(), {
+    v: 1,
+    type: "suggestion-forwarded",
+    id: "offer",
+    suggestion: "s1",
+  });
+  equal(await editor.next(), {
+    v: 1,
+    type: "input-suggestion",
+    suggestion: "s1",
+    client: { number: 2, name: "observer" },
+    text: "look north",
+    baseRevision: 1,
+  });
+  editor.send({
+    ...post,
+    revision: 2,
+    text: "look north",
+    appliedSuggestion: "s1",
+  });
+  equal(brief(await editor.next()), "draft-shared");
+  const applied = {
+    ...snapshot,
+    revision: 2,
+    text: "look north",
+    appliedSuggestion: "s1",
+  };
+  equal(await viewer.next(), applied);
+  equal(await late.next(), applied);
+  equal(
+    (await recorded(harness)).map(({ kind }) => kind),
+    ["connection", "client", "client"],
+  );
+  equal(harness.upstream.sent, []);
+  silent.send({ id: "status", op: "status" });
+  equal(brief(await silent.next()), "status");
+
+  harness.upstream.deliver(new Uint8Array([255, 251, 1]));
+  equal(await viewer.next(), { ...snapshot, revision: 2, text: null });
+  editor.send({ ...post, revision: 3 });
+  equal(brief(await editor.next()), "error draft input-hidden");
+  viewer.send(suggestion);
+  equal(brief(await viewer.next()), "error offer input-hidden");
+  harness.upstream.deliver(new Uint8Array([255, 252, 1]));
+  await settle();
+  editor.send({ ...post, revision: 3, text: "" });
+  equal(brief(await editor.next()), "draft-shared");
+  equal(await viewer.next(), { ...snapshot, revision: 3, text: "" });
+  editor.send({ id: "off", op: "unsubscribe" });
+  equal(brief(await editor.next()), "unsubscribed");
+  equal(await viewer.next(), { ...snapshot, revision: 3, text: null });
+  viewer.send({ id: "status", op: "status" });
+  const after = await viewer.next();
+  if (after.type !== "status") throw new Error("missing status");
+  equal(
+    after.status.connected.find(({ number }) => number === 1)?.inputDrafts,
+    undefined,
+  );
+  for (const client of [editor, viewer, silent, late]) client.leave();
+});
+
 test("connection numbers and names track each client and its history", async () => {
   const harness = await new Harness().connect();
   const { client: first, grant } = await controller(harness);
@@ -737,6 +927,14 @@ test("events that nothing kept are an explicit gap", async () => {
   const found = await late.until("degraded");
   equal(found.slice(0, 2), ["subscribed", "replay 1 connection"]);
   equal(/^gap 2-\d+ not-recorded$/.test(found[2] ?? ""), true, found[2]);
+  late.send({
+    id: "tag",
+    op: "annotate",
+    target: 2,
+    topic: "test",
+    data: null,
+  });
+  equal(brief(await late.next()), "error tag unknown-target");
 });
 
 async function historyPage(client: TestClient) {

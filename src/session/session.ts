@@ -20,6 +20,7 @@ import {
 import { Control, type Grant } from "./control.ts";
 import {
   recordVersion,
+  type Annotation,
   type ClientLifecycle,
   type ClientMessage,
   type ClientOrigin,
@@ -175,6 +176,10 @@ export class Session {
     if (this.state.name === "connecting" || this.state.name === "connected")
       this.#disconnectingClient = client;
     this.#upstream.close();
+  }
+
+  recordAnnotation(event: Annotation): number {
+    return this.#record(this.generation, event);
   }
 
   recordMessage(event: ClientMessage): number {

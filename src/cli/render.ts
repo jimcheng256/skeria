@@ -9,7 +9,11 @@ import { closeReason } from "../transport/upstream.ts";
  * would crowd out the lines when only the last few events are wanted.
  */
 export const readableKinds = eventKinds.filter(
-  (kind) => kind !== "gmcp" && kind !== "window" && kind !== "client",
+  (kind) =>
+    kind !== "gmcp" &&
+    kind !== "window" &&
+    kind !== "client" &&
+    kind !== "annotation",
 );
 
 export function takeoverNotice(by: ClientOrigin | undefined): string {
@@ -93,6 +97,7 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "charset":
     case "gmcp":
     case "window":
+    case "annotation":
     case "client":
       return undefined;
   }

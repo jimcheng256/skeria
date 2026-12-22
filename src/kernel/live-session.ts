@@ -1,7 +1,9 @@
+import { ECHO } from "../telnet/options/echo.ts";
 import type { Clock } from "../clock.ts";
 import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
 import type {
+  Annotation,
   ClientLifecycle,
   ClientMessage,
   ClientOrigin,
@@ -46,6 +48,7 @@ export class LiveSession implements ServedSession {
   readonly #history: History;
   readonly #session: Session;
   readonly #log: (line: string) => void;
+  #inputHidden?: () => void;
   #changed = Promise.withResolvers<undefined>();
   #host = "";
   #port = 0;
@@ -84,6 +87,13 @@ export class LiveSession implements ServedSession {
       now,
       record: (event) => {
         this.#history.record(event);
+        if (
+          event.kind === "option" &&
+          event.option === ECHO &&
+          event.side === "remote" &&
+          event.enabled
+        )
+          this.#inputHidden?.();
         this.#logConnection(event);
         this.#notify();
       },
@@ -92,6 +102,14 @@ export class LiveSession implements ServedSession {
       },
       room: () => this.#history.room(),
     });
+  }
+
+  onInputHidden(listener: () => void): void {
+    this.#inputHidden = listener;
+  }
+
+  get serverEchoes(): boolean {
+    return this.#session.serverEchoes;
   }
 
   get latest(): number {
@@ -187,6 +205,10 @@ export class LiveSession implements ServedSession {
     client: ClientOrigin,
   ): number | undefined {
     return this.#session.commit(generation, revision, client);
+  }
+
+  recordAnnotation(event: Annotation): number {
+    return this.#session.recordAnnotation(event);
   }
 
   recordMessage(event: ClientMessage): number {

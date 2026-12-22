@@ -3,7 +3,7 @@ import { hasCode } from "../runtime/errors.ts";
 import type { ByteStreams } from "../transport/upstream.ts";
 import type { Clock } from "../clock.ts";
 import type { LiveSession } from "../kernel/live-session.ts";
-import { encodeMessage } from "./messages.ts";
+import { encodeMessage, RequestError } from "./messages.ts";
 
 export const maximumClients = 32;
 
@@ -16,7 +16,8 @@ export interface ClientConnection extends ByteStreams {
 }
 
 export interface ServiceOptions {
-  readonly session: ServedSession & Pick<LiveSession, "status">;
+  readonly session: ServedSession &
+    Pick<LiveSession, "status" | "onInputHidden">;
   readonly pid: number;
   readonly clock: Clock;
   readonly log: (line: string) => void;
@@ -28,9 +29,13 @@ export class Service {
   readonly #clients = new Map<Client, Promise<void>>();
   #stopping = false;
   #lastClient = 0;
+  #lastSuggestion = 0;
 
   constructor(options: ServiceOptions) {
     this.#options = options;
+    options.session.onInputHidden(() => {
+      for (const client of this.#clients.keys()) client.hideDrafts();
+    });
   }
 
   accept(connection: ClientConnection): void {
@@ -46,13 +51,60 @@ export class Service {
         connection.close();
       },
       session,
+      drafts: () =>
+        [...this.#clients.keys()].flatMap(({ draft }) =>
+          draft === undefined ? [] : [draft],
+        ),
+      publishDraft: (snapshot) => {
+        for (const peer of this.#clients.keys()) peer.queueDraft(snapshot);
+      },
+      forwardSuggestion: ({ id, to, baseRevision, text }, client) => {
+        const peer = [...this.#clients.keys()].find(
+          (peer) => peer.connected && peer.origin?.number === to,
+        );
+        if (peer === undefined)
+          throw new RequestError(
+            "unknown-client",
+            `no connected client ${to}`,
+            id,
+          );
+        if (peer.inputDrafts !== "edit")
+          throw new RequestError(
+            "not-an-editor",
+            `client ${to} is not subscribed as an editor`,
+            id,
+          );
+        const suggestion = `s${++this.#lastSuggestion}`;
+        if (
+          !peer.queueSuggestion({
+            type: "input-suggestion",
+            suggestion,
+            client,
+            text,
+            ...(baseRevision !== undefined && { baseRevision }),
+          })
+        )
+          throw new RequestError(
+            "backlog",
+            "the editor has too many pending suggestions",
+            id,
+          );
+        return suggestion;
+      },
       status: () => {
         // Only the clients that take part, in the order they began.
         const connected = [...this.#clients.keys()]
           .flatMap((client) => {
             const { origin } = client;
+            const { inputDrafts } = client;
             return client.connected && origin !== undefined
-              ? [{ ...origin, controlling: client.controlling }]
+              ? [
+                  {
+                    ...origin,
+                    controlling: client.controlling,
+                    ...(inputDrafts !== undefined && { inputDrafts }),
+                  },
+                ]
               : [];
           })
           .sort((a, b) => a.number - b.number);

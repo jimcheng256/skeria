@@ -151,6 +151,8 @@ function brief(event: SessionEvent): string[] {
       ];
     case "client":
       return ["client", event.state, event.client.name];
+    case "annotation":
+      return ["annotation", String(event.target), event.topic];
     case "message":
       return ["message", event.topic, event.text];
     case "diagnostic":

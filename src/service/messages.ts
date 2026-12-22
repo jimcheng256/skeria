@@ -1,6 +1,8 @@
 import type { LossReason } from "../session/control.ts";
 import type {
+  AnnotationContent,
   ClientOrigin,
+  JsonValue,
   MessageContent,
   SessionEvent,
   Tail,
@@ -41,9 +43,44 @@ export const eventKinds = [
   "diagnostic",
   "client",
   "message",
+  "annotation",
 ] as const satisfies readonly SessionEvent["kind"][];
 
 export type EventKind = (typeof eventKinds)[number];
+
+export type DraftMode = "watch" | "edit";
+
+export const maximumDraftBytes = 4094;
+/** A valid draft may be empty but has no line breaks or control characters. */
+export function isDraftText(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]*$/u.test(value) &&
+    new TextEncoder().encode(value).length <= maximumDraftBytes
+  );
+}
+
+export interface DraftContent {
+  readonly revision: number;
+  readonly text: string | null;
+  readonly appliedSuggestion?: string;
+}
+
+export type DraftSnapshot = DraftContent & {
+  readonly type: "input-draft";
+  readonly client: ClientOrigin;
+};
+
+export interface SuggestionContent {
+  readonly text: string;
+  readonly baseRevision?: number;
+}
+
+export type InputSuggestion = SuggestionContent & {
+  readonly type: "input-suggestion";
+  readonly suggestion: string;
+  readonly client: ClientOrigin;
+};
 
 export type Request = { readonly id: string } & (
   | { readonly op: "status" }
@@ -52,6 +89,7 @@ export type Request = { readonly id: string } & (
   | {
       readonly op: "subscribe";
       readonly session?: string;
+      readonly inputDrafts?: DraftMode;
       readonly after?: number;
       /** Begin this many events back, counting only the kinds asked for. */
       readonly last?: number;
@@ -68,6 +106,9 @@ export type Request = { readonly id: string } & (
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
   | ({ readonly op: "message" } & MessageContent)
+  | ({ readonly op: "annotate" } & AnnotationContent)
+  | ({ readonly op: "input-draft" } & DraftContent)
+  | ({ readonly op: "suggest-input"; readonly to: number } & SuggestionContent)
   | {
       readonly op: "gmcp";
       readonly grant: number;
@@ -94,6 +135,10 @@ export type ErrorCode =
   | "unsupported-version"
   | "unknown-session"
   | "unknown-client"
+  | "unknown-target"
+  | "input-hidden"
+  | "not-an-editor"
+  | "stale-draft"
   | "bad-position"
   | "already-subscribed"
   | "not-subscribed"
@@ -145,6 +190,7 @@ export interface Status {
   readonly clients: number;
   readonly connected: readonly (ClientOrigin & {
     readonly controlling: boolean;
+    readonly inputDrafts?: DraftMode;
   })[];
 }
 
@@ -213,6 +259,19 @@ export type Message =
       readonly seq: number;
       readonly outcome: WriteOutcome;
     }
+  | { readonly type: "annotated"; readonly id: string; readonly seq: number }
+  | {
+      readonly type: "draft-shared";
+      readonly id: string;
+      readonly revision: number;
+    }
+  | {
+      readonly type: "suggestion-forwarded";
+      readonly id: string;
+      readonly suggestion: string;
+    }
+  | DraftSnapshot
+  | InputSuggestion
   | { readonly type: "posted"; readonly id: string; readonly seq: number }
   | { readonly type: "committed"; readonly id: string; readonly seq: number }
   | { readonly type: "disconnecting"; readonly id: string }
@@ -322,17 +381,9 @@ export function parseRequest(bytes: Uint8Array): Request {
       return { op, id, grant: countIn(object, "grant", id), text };
     }
     case "message": {
-      const { to, topic, text, replyTo } = object;
+      const { to, text, replyTo } = object;
       const recipient = to === "broadcast" ? to : positiveIn(object, "to", id);
-      if (
-        typeof topic !== "string" ||
-        !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u.test(topic)
-      )
-        throw new RequestError(
-          "bad-request",
-          '"topic" must have 1 to 64 single-line Unicode code points without controls',
-          id,
-        );
+      const topic = topicIn(object, id);
       if (
         typeof text !== "string" ||
         !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,4096}$/u.test(text)
@@ -350,6 +401,81 @@ export function parseRequest(bytes: Uint8Array): Request {
         text,
         ...(replyTo !== undefined && {
           replyTo: positiveIn(object, "replyTo", id),
+        }),
+      };
+    }
+    case "annotate": {
+      const { data } = object;
+      // Catch deeply nested JSON that the serializer cannot handle.
+      let encoded: string | undefined;
+      try {
+        encoded = JSON.stringify(data, (_key, value: unknown) => {
+          if (typeof value === "number" && !Number.isFinite(value))
+            throw new RangeError("non-finite number");
+          return value;
+        });
+      } catch {
+        // Treat it as an invalid value below.
+      }
+      if (
+        encoded === undefined ||
+        new TextEncoder().encode(encoded).length > 8192
+      )
+        throw new RequestError(
+          "bad-request",
+          '"data" must be a JSON value of at most 8192 UTF-8 bytes',
+          id,
+        );
+      return {
+        op,
+        id,
+        target: positiveIn(object, "target", id),
+        topic: topicIn(object, id),
+        data: data as JsonValue,
+      };
+    }
+    case "input-draft": {
+      const { text, appliedSuggestion } = object;
+      if (text !== null && !isDraftText(text))
+        throw new RequestError(
+          "bad-request",
+          '"text" must be null or bounded single-line text',
+          id,
+        );
+      if (
+        appliedSuggestion !== undefined &&
+        (text === null ||
+          typeof appliedSuggestion !== "string" ||
+          !/^s[1-9]\d{0,15}$/.test(appliedSuggestion))
+      )
+        throw new RequestError(
+          "bad-request",
+          '"appliedSuggestion" must name a suggestion on a visible snapshot',
+          id,
+        );
+      return {
+        op,
+        id,
+        text,
+        revision: positiveIn(object, "revision", id),
+        ...(appliedSuggestion !== undefined && { appliedSuggestion }),
+      };
+    }
+    case "suggest-input": {
+      const { text, baseRevision } = object;
+      if (!isDraftText(text))
+        throw new RequestError(
+          "bad-request",
+          '"text" must be bounded single-line text',
+          id,
+        );
+      return {
+        op,
+        id,
+        text,
+        to: positiveIn(object, "to", id),
+        ...(baseRevision !== undefined && {
+          baseRevision: positiveIn(object, "baseRevision", id),
         }),
       };
     }
@@ -424,6 +550,20 @@ function countIn(
   return value as number;
 }
 
+function topicIn(object: Record<string, unknown>, id: string): string {
+  const { topic } = object;
+  if (
+    typeof topic !== "string" ||
+    !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u.test(topic)
+  )
+    throw new RequestError(
+      "bad-request",
+      '"topic" must have 1 to 64 single-line Unicode code points without controls',
+      id,
+    );
+  return topic;
+}
+
 function positiveIn(
   object: Record<string, unknown>,
   name: string,
@@ -469,7 +609,7 @@ function parseKinds(object: Record<string, unknown>, id: string) {
 }
 
 function parseSubscribe(object: Record<string, unknown>, id: string): Request {
-  const { session } = object;
+  const { session, inputDrafts } = object;
   const after =
     object["after"] === undefined ? undefined : countIn(object, "after", id);
   const last =
@@ -478,12 +618,19 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     new RequestError("bad-request", message, id);
   if (session !== undefined && typeof session !== "string")
     throw refuse(`"session" must be a string`);
+  if (
+    inputDrafts !== undefined &&
+    inputDrafts !== "watch" &&
+    inputDrafts !== "edit"
+  )
+    throw refuse('"inputDrafts" must be "watch" or "edit"');
   if (after !== undefined && last !== undefined)
     throw refuse(`use "after" or "last", not both`);
   return {
     op: "subscribe",
     id,
     ...(session !== undefined && { session }),
+    ...(inputDrafts !== undefined && { inputDrafts }),
     ...(after !== undefined && { after }),
     ...(last !== undefined && { last }),
     ...parseKinds(object, id),
