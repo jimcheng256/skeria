@@ -94,4 +94,8 @@ Revisit demand tracking as a separate work effort. Explore whether the kernel ca
 
 ## Review and handoff
 
-Review this draft first. Implement the increments in order, with a review boundary at the end of each. Update the client protocol and usage guide as their behavior lands. Use local fixtures and run `npm run check` before handoff.
+The user approved autonomous implementation with a wire protocol commit followed by one commit for each demo. Leave the branch local for review. The wire protocol is in `08c905c`, and the annotation demo is in `5d998ae`.
+
+The draft demo and TUI walkthrough exercise startup with and without a watcher, visible draft revisions, Telnet ECHO suppression, inline and full replacements, stale rejection, and separate submission against the practice fixture. The [usage guide](../../docs/usage.md) describes both demos.
+
+`npm run check` passed, including the runtime suite and all 117 packaged tests. Both example walkthroughs ran against local fixtures, with the input draft walkthrough using a pseudo-terminal. The branch is ready for review.

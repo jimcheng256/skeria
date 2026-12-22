@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startGame } from "../examples/practice-game.ts";
-import { world } from "./world.ts";
+import { PretendTerminal } from "./pretend-terminal.ts";
+import { ske, world } from "./world.ts";
 
 function example(
   t: TestContext,
@@ -97,4 +98,89 @@ test("the annotation example ties a live and replayed annotation to a journal li
     history,
     new RegExp(`"kind":"annotation".*"target":${target}\\b`),
   );
+});
+
+test("the draft demo observes the TUI and suggests edits without submitting them", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, env, start, status, ok } = await world(t);
+  const { session } = await start("demo", `${game.port}`);
+  const play = () => new PretendTerminal(t, root, env, [ske, "play", "demo"]);
+  const first = play();
+  await first.ready("in control");
+  const observer = example(t, root, "input-draft-client.ts", "draft watcher");
+  await observer.until(/Live\./);
+  first.type("unshared");
+  await first.until("unshared");
+  await sleep(350);
+  assert.doesNotMatch(observer.output(), /unshared/);
+  first.press("ctrl+c");
+  await first.until(() => !first.has("unshared"), "cleared input");
+  first.press("ctrl+c");
+  assert.equal((await first.left()).code, 0);
+
+  const tui = play();
+  await tui.ready("in control");
+  tui.type("tester");
+  await observer.until(/Draft #\d+ revision \d+: "tester"/);
+  tui.press("enter");
+  await tui.until("Password:");
+  await observer.until(/\(withdrawn\)/);
+  tui.type("hidden-test-value");
+  await tui.until("••");
+  await sleep(350);
+  assert.doesNotMatch(observer.output(), /hidden-test-value/);
+  tui.press("enter");
+  await tui.until("Market Square");
+
+  tui.type("look");
+  const [, number, revision] = await observer.until(
+    /Draft #(\d+) revision (\d+): "look"/,
+  );
+  assert.ok(number && revision);
+  const editor = (await status()).connected.find(
+    ({ number: n }) => n === Number(number),
+  );
+  assert.equal(editor?.inputDrafts, "edit");
+  observer.child.stdin.write(`suggest ${number} look north\n`);
+  const [, inline] = await observer.until(/Forwarded (s\d+)/);
+  await tui.until("look north");
+  await tui.until("Ctrl+Y accepts suggestion");
+  tui.press("ctrl+y");
+  await observer.until(
+    new RegExp(`Applied ${inline} by #${number}.*"look north"`),
+  );
+
+  let offset = observer.output().length;
+  observer.child.stdin.write(`suggest-at ${number} ${revision} stale text\n`);
+  await observer.until(/Forwarded s\d+/, offset);
+  offset = observer.output().length;
+  observer.child.stdin.write(`suggest ${number} look\n`);
+  const [, replacement] = await observer.until(/Forwarded (s\d+)/, offset);
+  await tui.until("Ctrl+Y to replace: look");
+  assert.equal(tui.has("stale text"), false);
+  assert.equal(tui.has("look north"), true);
+  tui.press("ctrl+y");
+  await observer.until(
+    new RegExp(`Applied ${replacement} by #${number}.*"look"`),
+  );
+  const player = game.players[0];
+  assert.ok(player);
+  assert.equal(player.lines.includes("look"), false);
+  offset = observer.output().length;
+  tui.press("enter");
+  await observer.until(/\(withdrawn\)/, offset);
+  for (let waited = 0; !player.lines.includes("look"); waited += 10) {
+    assert.ok(waited < 5000, "submit did not reach the practice game");
+    await sleep(10);
+  }
+
+  await ok("stop", "demo");
+  await observer.exits();
+  const history = await ok("replay", session, "--json");
+  assert.doesNotMatch(
+    history,
+    /input-draft|input-suggestion|stale text|look north|hidden-test-value/,
+  );
+  assert.match(history, /"kind":"input","text":"look"/);
 });

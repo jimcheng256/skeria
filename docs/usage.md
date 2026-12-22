@@ -321,6 +321,23 @@ node examples/annotation-client.ts ~/.local/state/skeria/run/demo.sock SEQ line.
 
 Run the first command in its own terminal. It prints the annotation's sequence and the sequence of the line it labels. Restart it to see the same annotation marked `Replay`. The original line remains available separately in the journal.
 
+### Try input draft suggestions
+
+Start the practice game and `demo` session, then start the watcher before opening the TUI:
+
+```sh
+node examples/input-draft-client.ts ~/.local/state/skeria/run/demo.sock watcher
+ske play demo
+```
+
+Run these in separate terminals. Log in to the practice game and type `look` in the TUI without submitting it. The watcher shows the editor's client number and revision. Drafts are shared with other opted-in clients when one is already watching at attachment time. The watcher sees withdrawals on submit or clear and receives no text while the game hides input.
+
+1. In the watcher, type `suggest CLIENT look north`, replacing `CLIENT` with the TUI's number. The TUI shows the extra text in dim type. Press Ctrl+Y to apply it. The watcher prints the suggestion token and the applied revision.
+2. Try `suggest CLIENT examine fountain` for a full replacement. The TUI keeps your draft visible and shows the replacement above it. Ctrl+Y applies the replacement. Without an eligible preview, Ctrl+Y keeps its editor yank behavior.
+3. Change the draft, then try `suggest-at CLIENT REVISION look` with an older revision. The new typing stays in place. Press Enter when you want to send the text actually in the input box.
+
+Drafts and suggestions are live IPC messages. The game and the journal see the command when you submit it. Type `quit` to close the example.
+
 ## The Telnet bridge
 
 `ske bridge NAME` lets a traditional MUD client play a session that is already running, alongside `ske play` and any other client. Start the session first, then the bridge, and point the client at `127.0.0.1`, port 7575:

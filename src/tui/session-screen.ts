@@ -12,7 +12,14 @@ import {
 } from "../cli/render.ts";
 import { hasCode, messageOf } from "../runtime/errors.ts";
 import { Cancelled } from "../runtime/launch.ts";
-import { lentFloor, type Message, type Status } from "../service/messages.ts";
+import {
+  isDraftText,
+  lentFloor,
+  type DraftContent,
+  type InputSuggestion,
+  type Message,
+  type Status,
+} from "../service/messages.ts";
 import {
   HistoryBackfill,
   HistoryBackfillMode,
@@ -23,6 +30,8 @@ import { findRunning, reconnect, type Running } from "../cli/reconnect.ts";
 import { Secret } from "./secret.ts";
 import { dim } from "./styles.ts";
 import type { Entry } from "./virtual-list.ts";
+
+const draftInterval = 250;
 
 /** What a session shows, and the size the game is told, which it does not. */
 const shownKinds = [...readableKinds, "window"] as const;
@@ -164,6 +173,15 @@ class SessionScreen {
   #isHidden = false;
   #notice = "";
   #tailText = "";
+  #suggestion: InputSuggestion | undefined;
+  #shareDrafts = false;
+  #draftLive = false;
+  #draftRevision = 0;
+  #draftInFlight = false;
+  #draftTimer: ReturnType<typeof setTimeout> | undefined;
+  #pendingDraft: DraftContent | undefined;
+  #pendingWithdrawal: DraftContent | undefined;
+  #applyingSuggestion: string | undefined;
   /** Commands that were not sent, to be put back into the composer. */
   #returned: string[] = [];
   /** Whether the client in control may lend its size, so this one does. */
@@ -299,6 +317,7 @@ class SessionScreen {
     this.#history = this.#newHistory(id);
     this.#state = { name: "playing" };
     this.#notice = "";
+    this.#attachDrafts(status);
     this.hide(status.serverEchoes);
     this.#learnWindow(status);
     // From here on, a socket that breaks ends the session shown.
@@ -310,6 +329,7 @@ class SessionScreen {
     await client.request("subscribe", {
       last: this.#options.last,
       kinds: shownKinds,
+      inputDrafts: "edit",
     });
     // Lent first, so that gaining control applies it at once.
     await this.#lend();
@@ -324,6 +344,7 @@ class SessionScreen {
 
   /** Stop what goes on in the background, and close the session shown. */
   dispose(): void {
+    this.#resetDrafts();
     this.#history?.close();
     const { name } = this.#state;
     if (name === "reconnecting" || name === "rejoining")
@@ -335,6 +356,11 @@ class SessionScreen {
   hide(isHidden: boolean): void {
     if (isHidden === this.#isHidden) return;
     this.#isHidden = isHidden;
+    if (isHidden) {
+      this.#draftRevision++;
+      this.#discardDraft();
+      this.#showSuggestion();
+    }
     // What is in the composer stays there until it returns.
     this.#secret.clear();
     this.#screen.compose(isHidden ? this.#secret : this.#screen.editor);
@@ -463,6 +489,7 @@ class SessionScreen {
 
   /** The socket closed without `bye`. The session may still be running. */
   #lose(): void {
+    this.#resetDrafts();
     this.#state = { name: "lost" };
     this.#catchingUp = undefined;
     this.#history?.lost();
@@ -472,6 +499,7 @@ class SessionScreen {
   }
 
   #end(reason: string): void {
+    this.#resetDrafts();
     this.#state = { name: "ended", reason };
     this.#history?.close();
     this.#notice = "";
@@ -587,6 +615,7 @@ class SessionScreen {
     this.#catchingUp = isComplete;
     this.#state = { name: "playing" };
     this.#notice = "";
+    this.#attachDrafts(status);
     this.hide(status.serverEchoes);
     this.#learnWindow(status);
     this.#listen(client).catch((error: unknown) => {
@@ -597,8 +626,8 @@ class SessionScreen {
     await client.request(
       "subscribe",
       isComplete
-        ? { after: this.#latest, kinds: shownKinds }
-        : { last: room, kinds: shownKinds },
+        ? { after: this.#latest, kinds: shownKinds, inputDrafts: "edit" }
+        : { last: room, kinds: shownKinds, inputDrafts: "edit" },
     );
     this.#history?.rejoined();
     await this.#lend();
@@ -652,6 +681,17 @@ class SessionScreen {
         return;
       case "resized":
         return;
+      case "draft-shared":
+        this.#draftFinished();
+        return;
+      case "input-suggestion":
+        if (
+          !this.#isHidden &&
+          (message.baseRevision === undefined ||
+            message.baseRevision === this.#draftRevision)
+        )
+          this.#showSuggestion(message);
+        return;
       case "error":
         await this.#failed(message);
         return;
@@ -683,6 +723,8 @@ class SessionScreen {
         break;
       }
       case "live":
+        this.#draftLive = true;
+        this.#scheduleDraft();
         if (this.#catchingUp !== undefined)
           await this.#caughtUp(this.#catchingUp);
         break;
@@ -719,7 +761,10 @@ class SessionScreen {
   }
 
   async #failed(error: Extract<Message, { type: "error" }>): Promise<void> {
-    if (error.id === "acquire") {
+    if (error.id === "input-draft") {
+      this.#draftFinished();
+      if (error.code !== "input-hidden") this.#say(error.message);
+    } else if (error.id === "acquire") {
       this.#commands.acquired();
       this.#say(error.message);
     } else if (error.id === "release") {
@@ -750,8 +795,116 @@ class SessionScreen {
     for (const text of lines) this.#commands.add({ text, isHidden });
   }
 
+  #attachDrafts(status: Status): void {
+    this.#resetDrafts();
+    this.#draftRevision = 0;
+    // This connection has identified but has yet to subscribe as an editor.
+    this.#shareDrafts = status.connected.some(
+      ({ inputDrafts }) => inputDrafts !== undefined,
+    );
+  }
+
+  #resetDrafts(): void {
+    this.#draftLive = false;
+    this.#shareDrafts = false;
+    this.#draftInFlight = false;
+    this.#discardDraft();
+    this.#showSuggestion();
+  }
+
+  #discardDraft(): void {
+    clearTimeout(this.#draftTimer);
+    this.#draftTimer = undefined;
+    this.#pendingDraft = undefined;
+    this.#pendingWithdrawal = undefined;
+  }
+
+  #showSuggestion(suggestion?: InputSuggestion): void {
+    this.#suggestion = suggestion;
+    this.#screen.editor.suggestion = suggestion?.text;
+  }
+
+  #draftChanged(): void {
+    this.#showSuggestion();
+    const revision = ++this.#draftRevision;
+    if (!this.#shareDrafts || this.#isHidden || this.#hasEnded) return;
+    const text = this.#screen.editor.getExpandedText();
+    const appliedSuggestion = this.#applyingSuggestion;
+    const visible =
+      isDraftText(text) && (text !== "" || appliedSuggestion !== undefined);
+    if (!visible) {
+      this.#pendingDraft = undefined;
+      this.#pendingWithdrawal = { revision, text: null };
+      clearTimeout(this.#draftTimer);
+      this.#draftTimer = undefined;
+      this.#flushDraft();
+    } else {
+      this.#pendingDraft = {
+        revision,
+        text,
+        ...(appliedSuggestion !== undefined && { appliedSuggestion }),
+      };
+      this.#scheduleDraft();
+    }
+  }
+
+  #scheduleDraft(): void {
+    if (
+      !this.#draftLive ||
+      this.#draftInFlight ||
+      this.#draftTimer !== undefined
+    )
+      return;
+    if (this.#pendingWithdrawal !== undefined) {
+      this.#flushDraft();
+      return;
+    }
+    if (this.#pendingDraft === undefined) return;
+    this.#draftTimer = setTimeout(() => {
+      this.#draftTimer = undefined;
+      this.#flushDraft();
+    }, draftInterval);
+  }
+
+  #flushDraft(): void {
+    const draft = this.#pendingWithdrawal ?? this.#pendingDraft;
+    if (!this.#draftLive || this.#draftInFlight || draft === undefined) return;
+    const client = this.#current;
+    if (this.#pendingWithdrawal !== undefined)
+      this.#pendingWithdrawal = undefined;
+    else this.#pendingDraft = undefined;
+    this.#draftInFlight = true;
+    // The reader handles a failed socket. Acknowledgements pace publication.
+    void client.request("input-draft", draft).catch(() => undefined);
+  }
+
+  #draftFinished(): void {
+    this.#draftInFlight = false;
+    this.#scheduleDraft();
+  }
+
+  #acceptSuggestion(): boolean {
+    const suggestion = this.#suggestion;
+    if (suggestion === undefined || this.#isHidden || this.#hasEnded)
+      return false;
+    const revision = this.#draftRevision;
+    this.#applyingSuggestion = suggestion.suggestion;
+    try {
+      this.#screen.editor.setText(suggestion.text);
+      if (this.#draftRevision === revision) this.#draftChanged();
+    } finally {
+      this.#applyingSuggestion = undefined;
+    }
+    return true;
+  }
+
   #listenToKeys(): void {
     const { editor, tui } = this.#screen;
+    const changed = editor.onChange;
+    editor.onChange = (text) => {
+      changed?.(text);
+      this.#draftChanged();
+    };
     editor.onSubmit = (text) => {
       if (text !== "") editor.addToHistory(text);
       this.#send(text.split("\n"), false);
@@ -783,7 +936,9 @@ class SessionScreen {
       else if (this.#isHidden) this.#secret.clear();
       else editor.setText("");
     } else if (matchesKey(key, "ctrl+d") && isEmpty) this.#screen.close();
-    else if (matchesKey(key, "ctrl+t")) this.#changeControl();
+    else if (matchesKey(key, "ctrl+y")) {
+      if (!this.#acceptSuggestion()) return false;
+    } else if (matchesKey(key, "ctrl+t")) this.#changeControl();
     else if (matchesKey(key, "ctrl+shift+o")) this.#history?.load();
     else if (
       matchesKey(key, "ctrl+r") &&

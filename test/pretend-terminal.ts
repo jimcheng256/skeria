@@ -90,13 +90,14 @@ export class PretendTerminal {
   }
 
   /** Press and release a key, as a real terminal reports it. */
-  press(key: "up" | "down" | "enter" | "ctrl+c" | "ctrl+t"): void {
+  press(key: "up" | "down" | "enter" | "ctrl+c" | "ctrl+t" | "ctrl+y"): void {
     const [press, release] = {
       up: ["\x1b[A", "\x1b[1;1:3A"],
       down: ["\x1b[B", "\x1b[1;1:3B"],
       enter: ["\r", "\x1b[13;1:3u"],
       "ctrl+c": ["\x1b[99;5u", "\x1b[99;5:3u"],
       "ctrl+t": ["\x1b[116;5u", "\x1b[116;5:3u"],
+      "ctrl+y": ["\x1b[121;5u", "\x1b[121;5:3u"],
     }[key] as [string, string];
     const reportsReleases = (this.#keyboard & 2) !== 0;
     this.type(reportsReleases ? press + release : press);

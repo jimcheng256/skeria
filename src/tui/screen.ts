@@ -1,7 +1,7 @@
 /* Output above a composer in a real terminal, and leaving it safely. */
 import { onUncaught } from "./setup.ts";
 import type { Component } from "@earendil-works/pi-tui";
-import { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
+import { SuggestionEditor } from "./suggestion-editor.ts";
 import { ScrollView } from "@earendil-works/pi-tui/dist/components/scroll-view.js";
 import { VStack } from "@earendil-works/pi-tui/dist/components/v-stack.js";
 import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
@@ -21,7 +21,7 @@ export interface Screen {
   readonly tui: TuiAltScreen;
   readonly list: VirtualList;
   readonly scroll: ScrollView;
-  readonly editor: Editor;
+  readonly editor: SuggestionEditor;
   /** Aborted as soon as terminal restoration starts. */
   readonly closing: AbortSignal;
   /**
@@ -106,7 +106,10 @@ export function openScreen(): Screen {
     tui.requestRender();
   };
   list.attach({ scroll, rows: () => terminal.rows, draw });
-  const editor = new Editor(tui, { borderColor: dim, selectList: plainList });
+  const editor = new SuggestionEditor(tui, {
+    borderColor: dim,
+    selectList: plainList,
+  });
   // A selection outside of the list is kept as rows of the screen, so it must
   // end before something else moves into them.
   editor.onChange = () => {

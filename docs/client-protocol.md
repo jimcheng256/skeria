@@ -127,7 +127,7 @@ On a subscription to the running session, set `inputDrafts` to `"watch"` to rece
 
 ### Client numbers
 
-A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect` or a successful `message`. A connection that only asks for `status`, `sessions` or `history` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions` or `history` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 
@@ -179,7 +179,7 @@ While the game has turned off echo, do not show what the user types. To know whe
 
 A `client` event has a `state` of `identified` or `left`. The former records a first identification or a rename. The latter records a named client's departure, including when the kernel shuts down with the client still attached. Its origin always includes the name. Use `"kinds":["client"]` to request these events alone.
 
-Client-caused events carry a `client` origin with `number` and, if the client had identified, its name at the time. This includes control changes, commands, client messages, client-sent GMCP, lent window sizes, committed prompts, requested closes, and client lifecycle events. Preset window sizes and events caused by the game or kernel omit the origin, as do entries from earlier recordings. Protocol and record versions remain 1.
+Client-caused events carry a `client` origin with `number` and, if the client had identified, its name at the time. This includes control changes, commands, client messages, annotations, client-sent GMCP, lent window sizes, committed prompts, requested closes, and client lifecycle events. Preset window sizes and events caused by the game or kernel omit the origin, as do entries from earlier recordings. Protocol and record versions remain 1.
 
 A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `committed` if a client recognized a prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.
 
