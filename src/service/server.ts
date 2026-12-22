@@ -96,13 +96,14 @@ export class Service {
         const connected = [...this.#clients.keys()]
           .flatMap((client) => {
             const { origin } = client;
-            const { inputDrafts } = client;
+            const { inputDrafts, topics } = client;
             return client.connected && origin !== undefined
               ? [
                   {
                     ...origin,
                     controlling: client.controlling,
                     ...(inputDrafts !== undefined && { inputDrafts }),
+                    ...(topics !== undefined && { topics }),
                   },
                 ]
               : [];

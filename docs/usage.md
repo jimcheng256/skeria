@@ -319,7 +319,23 @@ node examples/annotation-client.ts ~/.local/state/skeria/run/demo.sock
 node examples/annotation-client.ts ~/.local/state/skeria/run/demo.sock SEQ line.label '"welcome"'
 ```
 
-Run the first command in its own terminal. It prints the annotation's sequence and the sequence of the line it labels. Restart it to see the same annotation marked `Replay`. The original line remains available separately in the journal.
+Run the first command in its own terminal. It prints the annotation's sequence and the sequence of the line it labels. Restart it to see the same annotation marked `Replay`. Use `get-event` to fetch the original line directly. Set `seq` below to the target sequence printed by the example:
+
+```sh
+(echo '{"v":1,"id":"target","op":"get-event","seq":42}'; sleep 1) |
+  nc -U ~/.local/state/skeria/run/demo.sock
+```
+
+### Try topic filters and publisher hints
+
+Use the running practice session and a finished line's sequence number, as in [the annotation example](#annotate-a-journal-line). Replace `SEQ` below with that sequence. The publisher prints its client number. Replace `CLIENT` with that number in a separate terminal:
+
+```sh
+node examples/topic-client.ts ~/.local/state/skeria/run/demo.sock publish SEQ
+node examples/topic-client.ts ~/.local/state/skeria/run/demo.sock watch CLIENT
+```
+
+Once the watcher says `Live.`, type `post` in the publisher. The watcher uses the advertised `map` prefix and shows a `map.room` annotation and an undeclared `map.exit` message. The unrelated topics are filtered out. Type `withdraw` and check `ske status demo --json` to see that the hints are gone. Type `post` again to see that the active subscription still works. To receive every topic, omit `topics` when sending a [subscription or history request](client-protocol.md#filtering-by-topic).
 
 ### Try input draft suggestions
 

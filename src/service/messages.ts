@@ -82,26 +82,36 @@ export type InputSuggestion = SuggestionContent & {
   readonly client: ClientOrigin;
 };
 
+export interface EventFilter {
+  readonly kinds?: ReadonlySet<EventKind>;
+  readonly topics?: readonly string[];
+}
+
+export interface TopicHints {
+  readonly message?: readonly string[];
+  readonly annotation?: readonly string[];
+}
+
 export type Request = { readonly id: string } & (
   | { readonly op: "status" }
   | { readonly op: "identify"; readonly name: string }
   | { readonly op: "sessions" }
-  | {
+  | (EventFilter & {
       readonly op: "subscribe";
       readonly session?: string;
       readonly inputDrafts?: DraftMode;
       readonly after?: number;
       /** Begin this many events back, counting only the kinds asked for. */
       readonly last?: number;
-      readonly kinds?: ReadonlySet<EventKind>;
-    }
+    })
   | { readonly op: "unsubscribe" }
-  | {
+  | { readonly op: "get-event"; readonly seq: number }
+  | (EventFilter & {
       readonly op: "history";
       readonly before: number;
       readonly limit: number;
-      readonly kinds?: ReadonlySet<EventKind>;
-    }
+    })
+  | { readonly op: "advertise-topics"; readonly topics: TopicHints }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
@@ -191,6 +201,7 @@ export interface Status {
   readonly connected: readonly (ClientOrigin & {
     readonly controlling: boolean;
     readonly inputDrafts?: DraftMode;
+    readonly topics?: TopicHints;
   })[];
 }
 
@@ -227,6 +238,16 @@ export type Message =
       readonly through: number | null;
     }
   | { readonly type: "unsubscribed"; readonly id: string }
+  | {
+      readonly type: "topics-advertised";
+      readonly id: string;
+      readonly client?: number;
+    }
+  | {
+      readonly type: "event-result";
+      readonly id: string;
+      readonly item: HistoryItem;
+    }
   | {
       readonly type: "history";
       readonly id: string;
@@ -511,6 +532,10 @@ export function parseRequest(bytes: Uint8Array): Request {
       return { op, id, ...parseSize(object, id) };
     case "subscribe":
       return parseSubscribe(object, id);
+    case "advertise-topics":
+      return { op, id, topics: parseTopicHints(object["topics"], id) };
+    case "get-event":
+      return { op, id, seq: positiveIn(object, "seq", id) };
     case "history": {
       const { before } = object;
       if (typeof before !== "number" || !Number.isSafeInteger(before))
@@ -527,7 +552,7 @@ export function parseRequest(bytes: Uint8Array): Request {
           '"limit" must be between 1 and 500',
           id,
         );
-      return { op, id, before, limit, ...parseKinds(object, id) };
+      return { op, id, before, limit, ...parseFilter(object, id) };
     }
     default:
       throw new RequestError("bad-request", `unknown "op"`, id);
@@ -550,12 +575,16 @@ function countIn(
   return value as number;
 }
 
+function isTopic(topic: unknown): topic is string {
+  return (
+    typeof topic === "string" &&
+    /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u.test(topic)
+  );
+}
+
 function topicIn(object: Record<string, unknown>, id: string): string {
   const { topic } = object;
-  if (
-    typeof topic !== "string" ||
-    !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u.test(topic)
-  )
+  if (!isTopic(topic))
     throw new RequestError(
       "bad-request",
       '"topic" must have 1 to 64 single-line Unicode code points without controls',
@@ -608,6 +637,54 @@ function parseKinds(object: Record<string, unknown>, id: string) {
   return { kinds: new Set(kinds) };
 }
 
+const maximumTopicPrefixes = 32;
+
+function topicList(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= maximumTopicPrefixes &&
+    value.every(isTopic)
+  );
+}
+
+function parseFilter(object: Record<string, unknown>, id: string): EventFilter {
+  const { topics } = object;
+  if (topics !== undefined && (!topicList(topics) || topics.length === 0))
+    throw new RequestError(
+      "bad-request",
+      '"topics" must list 1 to 32 valid topic prefixes',
+      id,
+    );
+  return { ...parseKinds(object, id), ...(topics !== undefined && { topics }) };
+}
+
+function parseTopicHints(value: unknown, id: string): TopicHints {
+  const refuse = () =>
+    new RequestError(
+      "bad-request",
+      '"topics" must be an object with up to 32 topic prefixes under "message" and "annotation"',
+      id,
+    );
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw refuse();
+  const hints = value as Record<string, unknown>;
+  if (
+    Object.keys(hints).some((key) => key !== "message" && key !== "annotation")
+  )
+    throw refuse();
+  const { message = [], annotation = [] } = hints;
+  if (
+    !topicList(message) ||
+    !topicList(annotation) ||
+    message.length + annotation.length > maximumTopicPrefixes
+  )
+    throw refuse();
+  return {
+    ...(message.length > 0 && { message }),
+    ...(annotation.length > 0 && { annotation }),
+  };
+}
+
 function parseSubscribe(object: Record<string, unknown>, id: string): Request {
   const { session, inputDrafts } = object;
   const after =
@@ -633,6 +710,6 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     ...(inputDrafts !== undefined && { inputDrafts }),
     ...(after !== undefined && { after }),
     ...(last !== undefined && { last }),
-    ...parseKinds(object, id),
+    ...parseFilter(object, id),
   };
 }

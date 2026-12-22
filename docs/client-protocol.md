@@ -17,19 +17,21 @@ Try it from a shell:
 
 A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.
 
-| `op`          | Fields                                            | Answer                              |
-| ------------- | ------------------------------------------------- | ----------------------------------- |
-| `status`      |                                                   | `status`                            |
-| `identify`    | `name`                                            | `identified`, with `client`         |
-| `sessions`    |                                                   | `sessions`: every saved session     |
-| `subscribe`   | `after`, `last`, `session`, `kinds`, all optional | `subscribed`, then events           |
-| `unsubscribe` |                                                   | `unsubscribed`. No events follow it |
-| `history`     | `before`, optional `limit` and `kinds`            | `history`, one page of older events |
+| `op`               | Fields                                                      | Answer                                                    |
+| ------------------ | ----------------------------------------------------------- | --------------------------------------------------------- |
+| `status`           |                                                             | `status`                                                  |
+| `identify`         | `name`                                                      | `identified`, with `client`                               |
+| `sessions`         |                                                             | `sessions`: every saved session                           |
+| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, all optional | `subscribed`, then events                                 |
+| `unsubscribe`      |                                                             | `unsubscribed`. No events follow it                       |
+| `advertise-topics` | `topics`                                                    | `topics-advertised`, with the client number when assigned |
+| `get-event`        | `seq`                                                       | `event-result`, one history item                          |
+| `history`          | `before`, optional `limit`, `kinds`, `topics`               | `history`, one page of older events                       |
 
 To identify or rename your connection, send `identify` with a name of 1 to 64 Unicode code points. Unicode control characters and unpaired surrogates are invalid. Names are display labels and may be shared by several clients. Repeating the current name returns `identified` without adding an event. The reply's `client` is the connection's number. See [Client numbers](#client-numbers).
 
 - **`after`** is the number of the last event you have handled. Use 0 for everything. Without it, you get only what is new.
-- **`last`** begins that many events back instead, counting only the `kinds` you ask for. It works only for the running session.
+- **`last`** begins that many events back instead, counting only events eligible under the filters and recipient rules. It works only for the running session.
 - **`session`** is the ID of an earlier session. Without it, you get the running one.
 - **`kinds`** is a list of the event kinds you want, such as `["line"]`.
 
@@ -45,9 +47,51 @@ A client can have one subscription at a time.
 ```
 
 - `before` must be a safe integer from 1 through the newest sequence number plus one. `limit` defaults to 200 and accepts 1–500 items. `kinds` works as it does for `subscribe`.
-- The reply covers sequences from `nextBefore` (included) to `before` (excluded). It returns items in ascending order. Each item is an `event` object with an `event` field, or a `gap` with `from`, `to` and `reason`. These items have no protocol envelope of their own. Gaps ignore the kind filter and are clipped to the covered range.
+- The reply covers sequences from `nextBefore` (included) to `before` (excluded). It returns items in ascending order. Each item is an `event` object with an `event` field, or a `gap` with `from`, `to` and `reason`. These items have no protocol envelope of their own. Gaps ignore the kind and topic filters and are clipped to the covered range.
 - The kernel looks back at most 2,000 sequence positions and targets a reply of at most 256 KiB, including the newline. It can send a single larger item so a large event is still readable. The page may contain fewer items than requested, including zero.
 - Pass `nextBefore` as `before` on the next request. A value of 1 means the start of history. Each connection may have one page request pending, including its reply. Other protocol messages can arrive while a page is pending, so match the reply by `id`.
+
+### Filtering by topic
+
+Set `topics` on `subscribe` or `history` to a list of 1–32 prefixes. Each prefix follows the same text rules as a message or annotation topic. A prefix matches its exact topic and any dot-separated descendant, case-sensitively. For example, `"map"` matches `map`, `map.room` and `map.room.isDark`. It skips `mapper` and `Map.room`. Any matching prefix is enough.
+
+`kinds` selects event kinds first. The topic filter then narrows messages and annotations. Other selected kinds pass through, and subscriptions retain their existing recipient rules. Filtering applies to live delivery, catch-up, saved-session subscriptions, and history pages.
+
+Omit `topics` to **accept all topics** on either request. An empty list is invalid, and `"*"` has no special meaning. This example subscribes to all messages and annotations regardless of topic:
+
+```jsonl
+{
+  "v": 1,
+  "id": "all",
+  "op": "subscribe",
+  "kinds": [
+    "message",
+    "annotation"
+  ]
+}
+```
+
+### Advertising topic hints
+
+Send `advertise-topics` with a `topics` object whose optional `message` and `annotation` lists contain up to 32 prefixes in total. These lists use the same prefix rules. The declaration replaces all previous hints for the connection. An empty object or lists with no entries withdraw the hints. Other clients can see nonempty hints on that connection's `topics` field in `status.connected`. Disconnecting removes the declaration.
+
+```jsonl
+{"v":1,"id":"hints","op":"advertise-topics","topics":{"message":["mapper.status"],"annotation":["map"]}}
+{"v":1,"id":"hints","type":"topics-advertised","client":4}
+```
+
+Advertisements are optional. Any client may publish undeclared topics. A nonempty declaration assigns a client number if needed. A withdrawal on a connection without a number leaves it unnumbered and omits `client` from the acknowledgement. Advertisements need no command grant and create no journal events.
+
+### Fetching one event
+
+Send `get-event` with the `seq` of an entry in the running session. The `event-result` reply carries the original entry as an `item` of type `event`. If that position is in a gap, the item has type `gap`, with `from` and `to` both equal to the requested sequence. `seq` must be a positive safe integer. A valid number past the newest event returns `bad-position`.
+
+```jsonl
+{"v":1,"id":"target","op":"get-event","seq":42}
+{"v":1,"id":"target","type":"event-result","item":{"type":"gap","from":42,"to":42,"reason":"not-recorded"}}
+```
+
+Use the reply `id` to match concurrent subscription messages. Both `get-event` and `history` use the connection's one pending history read. The lookup uses the visibility of an explicit history request, including for directed messages. It needs no grant or client number and adds no event to the journal.
 
 ### Sending commands
 
@@ -89,20 +133,20 @@ On a subscription to the running session, set `inputDrafts` to `"watch"` to rece
 
 ### Errors
 
-| `code`                                 | Cause                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------- |
-| `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                                  |
-| `unknown-session`, `bad-position`      | No such session, or `after`, `before` or `replyTo` is outside its range |
-| `unknown-client`                       | The addressed client number is absent from the connected roster         |
-| `already-subscribed`, `not-subscribed` | See `subscribe`                                                         |
-| `history-busy`                         | A history request is already pending on this connection                 |
-| `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended                   |
-| `not-connected`                        | There is no connection to the game                                      |
-| `backlog`                              | The game has stopped reading, and too many commands are waiting         |
-| `gmcp-off`                             | The game has not turned on GMCP                                         |
-| `stale-tail`                           | The unfinished line has changed                                         |
-| `storage-failed`                       | The history could not be read                                           |
-| `too-many-clients`                     | 32 clients are connected already                                        |
+| `code`                                 | Cause                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------ |
+| `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                                         |
+| `unknown-session`, `bad-position`      | No such session, or `after`, `before`, `replyTo` or `seq` is outside its range |
+| `unknown-client`                       | The addressed client number is absent from the connected roster                |
+| `already-subscribed`, `not-subscribed` | See `subscribe`                                                                |
+| `history-busy`                         | A history page or exact lookup is already pending on this connection           |
+| `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended                          |
+| `not-connected`                        | There is no connection to the game                                             |
+| `backlog`                              | The game has stopped reading, and too many commands are waiting                |
+| `gmcp-off`                             | The game has not turned on GMCP                                                |
+| `stale-tail`                           | The unfinished line has changed                                                |
+| `storage-failed`                       | The history could not be read                                                  |
+| `too-many-clients`                     | 32 clients are connected already                                               |
 
 ## Messages
 
@@ -127,7 +171,7 @@ On a subscription to the running session, set `inputDrafts` to `"watch"` to rece
 
 ### Client numbers
 
-A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions` or `history` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics`, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 

@@ -184,3 +184,44 @@ test("the draft demo observes the TUI and suggests edits without submitting them
   );
   assert.match(history, /"kind":"input","text":"look"/);
 });
+
+test("the topic demo discovers hints and follows matching declared and undeclared topics", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, start, status, ok, follow } = await world(t);
+  await start("demo", `${game.port}`);
+  const journal = follow("tail", "demo", "--json");
+  await journal.until("Welcome to the practice game.");
+  const target =
+    /"seq":(\d+)[^\n]*"text":"Welcome to the practice game\."/.exec(
+      journal.output(),
+    )?.[1];
+  assert.ok(target);
+
+  const publisher = example(t, root, "topic-client.ts", "publish", target);
+  const [, number] = await publisher.until(/Publisher #(\d+)/);
+  assert.ok(number);
+  const watcher = example(t, root, "topic-client.ts", "watch", number);
+  await watcher.until(/Discovered #\d+: \{"annotation":\["map"\]\}/);
+  await watcher.until(/Live\./);
+  publisher.child.stdin.write("post\n");
+  await watcher.until(/Annotation \[map\.room\]/);
+  await watcher.until(/Message \[map\.exit\]: Undeclared message\./);
+  assert.doesNotMatch(watcher.output(), /mapper\.note|chat\.example/);
+
+  publisher.child.stdin.write("withdraw\n");
+  await publisher.until(/Hints withdrawn/);
+  const peer = (await status()).connected.find(
+    (client) => client.number === Number(number),
+  );
+  assert.ok(peer);
+  assert.equal(peer.topics, undefined);
+  const offset = watcher.output().length;
+  publisher.child.stdin.write("post\n");
+  await watcher.until(/Message \[map\.exit\]/, offset);
+  assert.doesNotMatch(watcher.output(), /mapper\.note|chat\.example/);
+  publisher.child.stdin.write("quit\n");
+  await publisher.exits();
+  await ok("stop", "demo");
+  await watcher.exits();
+});

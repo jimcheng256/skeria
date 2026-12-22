@@ -24,10 +24,12 @@ import {
   RequestError,
   type DraftMode,
   type DraftSnapshot,
+  type EventFilter,
   type InputSuggestion,
   type Message,
   type Request,
   type Status,
+  type TopicHints,
 } from "./messages.ts";
 
 /** The running session, as clients may use it. */
@@ -98,6 +100,7 @@ const refusals = {
 type Subscribe = Extract<Request, { op: "subscribe" }>;
 type SuggestRequest = Extract<Request, { op: "suggest-input" }>;
 type HistoryRequest = Extract<Request, { op: "history" }>;
+type HistoryRead = HistoryRequest | Extract<Request, { op: "get-event" }>;
 type HistoryPage = Extract<Message, { type: "history" }>;
 
 interface Subscription {
@@ -111,6 +114,21 @@ interface Subscription {
   >;
   readonly suggestions: InputSuggestion[];
   done: Promise<void>;
+}
+
+function matchesFilter(
+  event: SessionEvent,
+  { kinds, topics }: EventFilter,
+): boolean {
+  if (kinds !== undefined && !kinds.has(event.kind)) return false;
+  return (
+    topics === undefined ||
+    (event.kind !== "message" && event.kind !== "annotation") ||
+    topics.some(
+      (prefix) =>
+        event.topic === prefix || event.topic.startsWith(prefix + "."),
+    )
+  );
 }
 
 const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -128,6 +146,7 @@ export class Client {
   #subscription: Subscription | undefined;
   #readingHistory = false;
   #draftRevision = 0;
+  #topics: TopicHints | undefined;
   #draft: DraftSnapshot | undefined;
   #stopping = false;
   #left = false;
@@ -170,6 +189,10 @@ export class Client {
 
   get connected(): boolean {
     return !this.#left;
+  }
+
+  get topics(): TopicHints | undefined {
+    return this.#topics;
   }
 
   get inputDrafts(): DraftMode | undefined {
@@ -378,6 +401,7 @@ export class Client {
         await this.#subscribe(request);
         break;
       case "history":
+      case "get-event":
         this.#startHistory(request);
         break;
       case "unsubscribe":
@@ -428,20 +452,29 @@ export class Client {
         await this.#send({ type: "posted", id, seq });
         break;
       }
+      case "advertise-topics": {
+        const { topics } = request;
+        this.#topics =
+          topics.message === undefined && topics.annotation === undefined
+            ? undefined
+            : topics;
+        const client =
+          this.#topics === undefined ? this.#number : this.#takePart().number;
+        await this.#send({
+          type: "topics-advertised",
+          id,
+          ...(client !== undefined && { client }),
+        });
+        break;
+      }
       case "annotate": {
         const { session } = this.#options;
         const { target, topic, data } = request;
-        let found = false;
-        if (target <= session.latest) {
-          try {
-            for await (const item of session.replay(target - 1, target))
-              found = item.type === "event" && item.event.seq === target;
-          } catch (error) {
-            throw storageError(error, id);
-          }
-        }
+        const item = await this.#entryAt(target).catch((error: unknown) => {
+          throw storageError(error, id);
+        });
         if (this.#left) break;
-        if (!found)
+        if (item?.type !== "event")
           throw new RequestError(
             "unknown-target",
             `no journal entry ${target}`,
@@ -545,10 +578,19 @@ export class Client {
     }
   }
 
-  #startHistory(request: HistoryRequest): void {
-    const { before, id } = request;
+  #startHistory(request: HistoryRead): void {
+    const { id } = request;
     const latest = this.#options.session.latest;
-    if (before < 1 || before - 1 > latest)
+    if (request.op === "get-event" && request.seq > latest)
+      throw new RequestError(
+        "bad-position",
+        '"seq" is past the newest event',
+        id,
+      );
+    if (
+      request.op === "history" &&
+      (request.before < 1 || request.before - 1 > latest)
+    )
       throw new RequestError(
         "bad-position",
         `"before" must be between 1 and ${latest + 1}`,
@@ -569,10 +611,15 @@ export class Client {
       });
   }
 
-  async #sendHistory(request: HistoryRequest): Promise<void> {
-    let page: HistoryPage | undefined;
+  async #sendHistory(request: HistoryRead): Promise<void> {
+    let result: Message | undefined;
     try {
-      page = await this.#historyPage(request);
+      if (request.op === "history") result = await this.#historyPage(request);
+      else {
+        const { id, seq } = request;
+        const item = await this.#entryAt(seq);
+        if (item !== undefined) result = { type: "event-result", id, item };
+      }
     } catch (error) {
       if (!this.#stopping) {
         const { code, message } = storageError(error);
@@ -580,15 +627,24 @@ export class Client {
       }
       return;
     }
-    if (page !== undefined && !this.#stopping) await this.#send(page);
+    if (result !== undefined && !this.#stopping) await this.#send(result);
   }
 
-  async #historyPage({
-    id,
-    before,
-    limit,
-    kinds,
-  }: HistoryRequest): Promise<HistoryPage | undefined> {
+  async #entryAt(seq: number): Promise<HistoryItem | undefined> {
+    const { session } = this.#options;
+    if (seq > session.latest) return undefined;
+    for await (const item of session.replay(seq - 1, seq)) {
+      if (item.type === "gap")
+        return { type: "gap", from: seq, to: seq, reason: item.reason };
+      if (item.event.seq === seq) return item;
+    }
+    return { type: "gap", from: seq, to: seq, reason: "damaged" };
+  }
+
+  async #historyPage(
+    request: HistoryRequest,
+  ): Promise<HistoryPage | undefined> {
+    const { id, before, limit } = request;
     const { session } = this.#options;
     let nextBefore = Math.max(1, before - historyPositions);
     const envelope = {
@@ -605,11 +661,7 @@ export class Client {
     let seen = 0;
     for await (const item of session.replay(nextBefore - 1, before - 1)) {
       if (this.#stopping) return undefined;
-      if (
-        item.type === "gap" ||
-        kinds === undefined ||
-        kinds.has(item.event.kind)
-      ) {
+      if (item.type === "gap" || matchesFilter(item.event, request)) {
         // Include a separator. The first item doesn't need one.
         const itemBytes = this.#encoder.encode(JSON.stringify(item)).length + 1;
         retained.push({ item, bytes: itemBytes });
@@ -770,16 +822,17 @@ export class Client {
 
   async #follow(
     subscription: Subscription,
-    { kinds, after, last }: Subscribe,
+    request: Subscribe,
     through: number,
   ): Promise<void> {
+    const { kinds, after, last } = request;
     const { session } = this.#options;
     const isCancelled = () => subscription.cancelled;
     const wantsLines = kinds === undefined || kinds.has("line");
     let next =
       last === undefined
         ? (after ?? through)
-        : await this.#before(subscription, last, kinds, through);
+        : await this.#before(subscription, last, request, through);
     if (isCancelled()) return;
     let isLive = false;
     let revision = 0;
@@ -797,7 +850,7 @@ export class Client {
         for await (const item of session.replay(next)) {
           const replay = !isLive;
           if (item.type === "gap") batch += encodeMessage(item);
-          else if (this.#follows(item.event, kinds))
+          else if (this.#follows(item.event, request))
             batch += encodeMessage({ ...item, replay });
           next = item.type === "gap" ? item.to : item.event.seq;
           goLive();
@@ -845,8 +898,8 @@ export class Client {
   }
 
   /** Routing applies to both new events and catch-up on the current session. */
-  #follows(event: SessionEvent, kinds: Subscribe["kinds"]): boolean {
-    if (kinds !== undefined && !kinds.has(event.kind)) return false;
+  #follows(event: SessionEvent, filter: EventFilter): boolean {
+    if (!matchesFilter(event, filter)) return false;
     if (event.kind !== "message") return true;
     return event.to === "broadcast"
       ? event.client.number !== this.#number
@@ -860,7 +913,7 @@ export class Client {
   async #before(
     subscription: Subscription,
     last: number,
-    kinds: Subscribe["kinds"],
+    filter: EventFilter,
     through: number,
   ): Promise<number> {
     if (last === 0) return through;
@@ -869,7 +922,7 @@ export class Client {
       const found: number[] = [];
       let seen = 0;
       for await (const item of this.#options.session.replay(from, through)) {
-        if (item.type === "event" && this.#follows(item.event, kinds))
+        if (item.type === "event" && this.#follows(item.event, filter))
           found.push(item.event.seq);
         if (++seen % batchEvents === 0) await nextTurn();
         if (subscription.cancelled) return through;
@@ -882,19 +935,17 @@ export class Client {
 
   async #replayStored(
     subscription: Subscription,
-    { kinds, after }: Subscribe,
+    request: Subscribe,
     wanted: string,
   ): Promise<void> {
     let batch = "";
     let seen = 0;
-    const isWanted = (event: SessionEvent) =>
-      kinds === undefined || kinds.has(event.kind);
     for await (const item of this.#options.session.store.read(
       wanted,
-      after ?? 0,
+      request.after ?? 0,
     )) {
       if (item.type === "gap") batch += encodeMessage(item);
-      else if (isWanted(item.event))
+      else if (matchesFilter(item.event, request))
         batch += encodeMessage({ ...item, replay: true });
       if (batch.length < batchLength && ++seen < batchEvents) continue;
       if (batch === "") await nextTurn();

@@ -944,6 +944,247 @@ async function historyPage(client: TestClient) {
   return page;
 }
 
+test("topic filters select subtrees across delivery and history without changing routing", async () => {
+  const harness = await new Harness().connect();
+  const author = await harness.client();
+  const watcher = await harness.client();
+  const partner = await harness.client();
+  await identify(watcher, "watcher", 1);
+  await identify(partner, "partner", 2);
+  const publish = async (fields: object) => {
+    author.send({ id: "post", ...fields });
+    const result = await author.next();
+    if (result.type !== "posted" && result.type !== "annotated")
+      throw new Error(`expected a publication, got ${brief(result)}`);
+    return result.seq;
+  };
+  const note = (topic: string) =>
+    publish({ op: "annotate", topic, target: 1, data: null });
+  const post = (topic: string, to: number | "broadcast" = "broadcast") =>
+    publish({ op: "message", to, topic, text: "message" });
+  const filter = {
+    kinds: ["line", "message", "annotation"],
+    topics: ["map", "combat.damage"],
+  };
+  const exact = await note("map");
+  await note("mapper");
+  const child = await post("map.room.isDark");
+  const privateMessage = await post("map.room", 2);
+  await post("Map.exit");
+  const other = await note("combat.damage.fire");
+  const excluded = await note("combat.damages");
+  watcher.send({ id: "last", op: "subscribe", last: 3, ...filter });
+  equal(await watcher.until("recording"), [
+    "subscribed",
+    `replay ${exact} annotation`,
+    `replay ${child} message`,
+    `replay ${other} annotation`,
+    "live",
+    "recording",
+  ]);
+
+  await post("mapping");
+  const direct = await post("map.exit", 1);
+  equal(brief(await watcher.next()), `${direct} message`);
+  await harness.deliver("plain line\n");
+  const line = harness.session.latest;
+  equal(brief(await watcher.next()), `${line} line`);
+
+  watcher.send({ id: "page", op: "history", before: line + 1, ...filter });
+  equal(
+    (await historyPage(watcher)).items.map((item) =>
+      item.type === "event" ? item.event.seq : item.type,
+    ),
+    [exact, child, privateMessage, other, direct, line],
+  );
+  watcher.send({ id: "one", op: "get-event", seq: excluded });
+  const result = await watcher.next();
+  if (result.type !== "event-result" || result.item.type !== "event")
+    throw new Error("expected exact lookup");
+  equal(result.item.event.seq, excluded);
+
+  const old = harness.store.create({ id: earlier, name: "old", started });
+  for (const [index, topic] of ["maple", "map.room"].entries())
+    await old.append([
+      {
+        type: "event",
+        event: {
+          v: 1,
+          session: earlier,
+          seq: index + 1,
+          time: started,
+          generation: 1,
+          kind: "annotation",
+          target: 1,
+          client: { number: 3 },
+          topic,
+          data: null,
+        },
+      },
+    ]);
+  partner.send({
+    id: "saved",
+    op: "subscribe",
+    session: earlier,
+    topics: ["map"],
+  });
+  equal(await partner.until("end"), [
+    "subscribed",
+    "replay 2 annotation",
+    "end",
+  ]);
+  for (const client of [author, watcher, partner]) client.leave();
+});
+
+test("topic hints replace live roster metadata without writing journal events", async () => {
+  const harness = await new Harness().connect();
+  const publisher = await harness.client();
+  const inspector = await harness.client();
+  const request = (topics: unknown) => {
+    publisher.send({ id: "hints", op: "advertise-topics", topics });
+  };
+  const roster = async () => {
+    inspector.send({ id: "roster", op: "status" });
+    const result = await inspector.next();
+    if (result.type !== "status") throw new Error("expected status");
+    equal(result.status.latest, 1);
+    return result.status.connected;
+  };
+  for (const topics of [
+    [],
+    { input: ["map"] },
+    { message: ["bad\n"] },
+    {
+      message: Array(20).fill("map") as string[],
+      annotation: Array(20).fill("map") as string[],
+    },
+  ]) {
+    request(topics);
+    equal(brief(await publisher.next()), "error hints bad-request");
+  }
+  for (const topics of [
+    [],
+    [""],
+    ["map", 1],
+    Array(33).fill("map") as string[],
+  ]) {
+    publisher.send({ id: "filter", op: "subscribe", topics });
+    equal(brief(await publisher.next()), "error filter bad-request");
+  }
+  request({});
+  equal(await publisher.next(), {
+    v: 1,
+    type: "topics-advertised",
+    id: "hints",
+  });
+  equal(await roster(), []);
+  request({ message: ["map"], annotation: ["look"] });
+  equal(await publisher.next(), {
+    v: 1,
+    type: "topics-advertised",
+    id: "hints",
+    client: 1,
+  });
+  equal(await roster(), [
+    {
+      number: 1,
+      controlling: false,
+      topics: { message: ["map"], annotation: ["look"] },
+    },
+  ]);
+  request({ annotation: ["map.room"] });
+  equal(brief(await publisher.next()), "topics-advertised");
+  equal((await roster())[0]?.topics, { annotation: ["map.room"] });
+  request({});
+  equal(brief(await publisher.next()), "topics-advertised");
+  equal(await roster(), [{ number: 1, controlling: false }]);
+  request({ message: ["map"] });
+  equal(brief(await publisher.next()), "topics-advertised");
+  publisher.leave();
+  await settle();
+  equal(await roster(), []);
+  inspector.leave();
+});
+
+test("get-event returns exactly one recorded entry without joining the session", async () => {
+  const harness = await new Harness(6_000).connect();
+  for (let batch = 0; batch < 6; batch++)
+    await harness.deliver("line\n".repeat(20));
+  const latest = harness.session.latest;
+  const read = await harness.client();
+  let diskReads = 0;
+  harness.files.before = (operation) => {
+    if (operation === "read") diskReads++;
+  };
+
+  for (const [seq, kind] of [
+    [latest, "line"],
+    [1, "connection"],
+    [latest, "line"],
+  ] as const) {
+    read.send({ id: "lookup", op: "get-event", seq });
+    const result = await read.next();
+    if (result.type !== "event-result" || result.item.type !== "event")
+      throw new Error("expected a recorded entry");
+    equal(
+      [result.id, result.item.event.seq, result.item.event.kind],
+      ["lookup", seq, kind],
+    );
+    if (seq === 1) equal(diskReads > 0, true, "the older entry is on disk");
+  }
+  for (const seq of [undefined, 0, -1, 1.2, "1", Number.MAX_SAFE_INTEGER + 1]) {
+    read.send({ id: "bad", op: "get-event", seq });
+    equal(brief(await read.next()), "error bad bad-request");
+  }
+  read.send({ id: "future", op: "get-event", seq: latest + 1 });
+  equal(brief(await read.next()), "error future bad-position");
+  read.send({ id: "status", op: "status" });
+  const status = await read.next();
+  if (status.type !== "status") throw new Error("expected status");
+  equal(
+    [status.status.latest, status.status.clients, status.status.connected],
+    [latest, 0, []],
+  );
+
+  await identify(read, "reader", 1);
+  read.leave();
+});
+
+test("a pending exact lookup shares the history limit and leaves live events flowing", async () => {
+  const harness = await new Harness(6_000).connect();
+  for (let batch = 0; batch < 6; batch++)
+    await harness.deliver("old\n".repeat(20));
+  const client = await harness.client();
+  client.send({ id: "sub", op: "subscribe", kinds: ["line"] });
+  await client.until("recording");
+
+  const reading = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  harness.files.before = async (operation) => {
+    if (operation !== "read") return;
+    reading.resolve(undefined);
+    await release.promise;
+  };
+  const next = harness.session.latest + 1;
+  client.send({ id: "lookup", op: "get-event", seq: 1 });
+  try {
+    await within(reading.promise, "the lookup disk read");
+    client.send({ id: "page", op: "history", before: next });
+    equal(brief(await client.next()), "error page history-busy");
+    await harness.deliver("live\n");
+    equal(brief(await client.next()), `${next} line`);
+  } finally {
+    release.resolve(undefined);
+  }
+  equal(brief(await client.next()), "event-result");
+  harness.files.before = (operation) => {
+    if (operation === "read") throw new Error("unreadable journal");
+  };
+  client.send({ id: "failed", op: "get-event", seq: 1 });
+  equal(brief(await client.next()), "error failed storage-failed");
+  client.leave();
+});
+
 test("history request parsing checks field types and accepts the maximum limit", () => {
   const request = (fields: object) =>
     parseRequest(
@@ -1041,12 +1282,20 @@ test("history pages clip lost ranges to the requested bounds", async () => {
     op: "history",
     before: 2_050,
     kinds: ["connection"],
+    topics: ["map"],
   });
   const page = await historyPage(client);
   equal(
     [page.nextBefore, page.items],
     [50, [{ type: "gap", from: 50, to: 2_049, reason: "not-recorded" }]],
   );
+  client.send({ id: "one-gap", op: "get-event", seq: 100 });
+  equal(await client.next(), {
+    v: 1,
+    type: "event-result",
+    id: "one-gap",
+    item: { type: "gap", from: 100, to: 100, reason: "not-recorded" },
+  });
 });
 
 test("history keeps the newest items under its byte target or sends one large item", async () => {
