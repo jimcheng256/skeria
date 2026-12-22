@@ -51,21 +51,25 @@ A client can have one subscription at a time.
 
 ### Sending commands
 
-| `op`         | Fields                               | Answer                                                                             |
-| ------------ | ------------------------------------ | ---------------------------------------------------------------------------------- |
-| `acquire`    | `takeover`, optional                 | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
-| `release`    | `grant`                              | `released`                                                                         |
-| `send`       | `grant`, `text`                      | `accepted`, then `settled`                                                         |
-| `gmcp`       | `grant`, `package`, `data`, optional | `accepted`, then `settled`                                                         |
-| `commit`     | `generation`, `revision`             | `committed`, with the `seq` of the line                                            |
-| `disconnect` | `generation`                         | `disconnecting`                                                                    |
-| `resize`     | `columns` and `rows`, or neither     | `resized`, with `applied`                                                          |
+| `op`         | Fields                                    | Answer                                                                             |
+| ------------ | ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| `acquire`    | `takeover`, optional                      | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
+| `release`    | `grant`                                   | `released`                                                                         |
+| `send`       | `grant`, `text`                           | `accepted`, then `settled`                                                         |
+| `message`    | `to`, `topic`, `text`, optional `replyTo` | `posted`, with the message's `seq`                                                 |
+| `gmcp`       | `grant`, `package`, `data`, optional      | `accepted`, then `settled`                                                         |
+| `commit`     | `generation`, `revision`                  | `committed`, with the `seq` of the line                                            |
+| `disconnect` | `generation`                              | `disconnecting`                                                                    |
+| `resize`     | `columns` and `rows`, or neither          | `resized`, with `applied`                                                          |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
   - `written`: it was handed to the system. The game may still not have received it.
   - `discarded`: it was not sent.
   - `uncertain`: the connection ended while it was being sent.
+- **Posting a client message.** Set `to` to a connected client number from `status.connected` or to `"broadcast"`. A subscription to the running session receives messages addressed to its client number and broadcasts from other clients, including during catch-up, if it includes the `message` kind. A broadcast is skipped for its sender. `last` counts only the events eligible for that subscription. Posting needs no grant and sends nothing to the game. `posted` acknowledges the journal event, independent of whether any recipient is subscribed.
+- **Message fields.** `topic` has 1–64 Unicode code points and `text` has 1–4096. Both are single-line strings without control characters or unpaired surrogates. A reply can supply the earlier message's `seq` as `replyTo`, scoped to the current session. The kernel checks that the sequence is in range. The client chooses the recipient and the message it is replying to.
+- **Reading past messages.** Direct messages and broadcasts are recorded in session order. Explicit `history` requests and replay of saved sessions can read them regardless of the original recipients.
 - **Sending GMCP.** `package` is a name such as `Core.Supports.Set`, and `data` is a string that usually holds JSON. They are sent as they are. The rules are those of `send`, and `settled` means the same. It fails with `gmcp-off` if the game has not turned on GMCP.
 - **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
@@ -73,19 +77,20 @@ A client can have one subscription at a time.
 
 ### Errors
 
-| `code`                                 | Cause                                                           |
-| -------------------------------------- | --------------------------------------------------------------- |
-| `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                          |
-| `unknown-session`, `bad-position`      | No such session, or `after` or `before` is outside its range    |
-| `already-subscribed`, `not-subscribed` | See `subscribe`                                                 |
-| `history-busy`                         | A history request is already pending on this connection         |
-| `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended           |
-| `not-connected`                        | There is no connection to the game                              |
-| `backlog`                              | The game has stopped reading, and too many commands are waiting |
-| `gmcp-off`                             | The game has not turned on GMCP                                 |
-| `stale-tail`                           | The unfinished line has changed                                 |
-| `storage-failed`                       | The history could not be read                                   |
-| `too-many-clients`                     | 32 clients are connected already                                |
+| `code`                                 | Cause                                                                   |
+| -------------------------------------- | ----------------------------------------------------------------------- |
+| `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                                  |
+| `unknown-session`, `bad-position`      | No such session, or `after`, `before` or `replyTo` is outside its range |
+| `unknown-client`                       | The addressed client number is absent from the connected roster         |
+| `already-subscribed`, `not-subscribed` | See `subscribe`                                                         |
+| `history-busy`                         | A history request is already pending on this connection                 |
+| `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended                   |
+| `not-connected`                        | There is no connection to the game                                      |
+| `backlog`                              | The game has stopped reading, and too many commands are waiting         |
+| `gmcp-off`                             | The game has not turned on GMCP                                         |
+| `stale-tail`                           | The unfinished line has changed                                         |
+| `storage-failed`                       | The history could not be read                                           |
+| `too-many-clients`                     | 32 clients are connected already                                        |
 
 ## Messages
 
@@ -110,7 +115,7 @@ A client can have one subscription at a time.
 
 ### Client numbers
 
-A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize` or `disconnect`. A connection that only asks for `status`, `sessions` or `history` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect` or a successful `message`. A connection that only asks for `status`, `sessions` or `history` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 
@@ -151,6 +156,7 @@ While the game has turned off echo, do not show what the user types. To know whe
 | `line`         | `text` and `ending`, with `spans` and `controls` if it has any                                                                                                                                                                         |
 | `input`        | `text`, or `"omitted":"echo"` if the game had turned off echo. Also the `grant` and the ID of the `request` that sent it                                                                                                               |
 | `control`      | `state`: `acquired` or `released`, with the `grant`. If `acquired`, `takeover` says whether another client lost control                                                                                                                |
+| `message`      | `client` (sender), `to`, `topic`, `text` and optional `replyTo`                                                                                                                                                                        |
 | `input-failed` | `input`, the `seq` of the command or GMCP message, and `outcome`: `discarded` or `uncertain`                                                                                                                                           |
 | `connection`   | `state`: `open` or `closed`, with `host`, `port` and, when closed, a `cause`                                                                                                                                                           |
 | `option`       | A Telnet option that changed: its number `option`, `enabled`, and `side`: `remote` for what the game does, `local` for what Skeria does                                                                                                |
@@ -161,7 +167,7 @@ While the game has turned off echo, do not show what the user types. To know whe
 
 A `client` event has a `state` of `identified` or `left`. The former records a first identification or a rename. The latter records a named client's departure, including when the kernel shuts down with the client still attached. Its origin always includes the name. Use `"kinds":["client"]` to request these events alone.
 
-Client-caused events carry a `client` origin with `number` and, if the client had identified, its name at the time. This includes control changes, commands, client-sent GMCP, lent window sizes, committed prompts, requested closes, and client lifecycle events. Preset window sizes and events caused by the game or kernel omit the origin, as do entries from earlier recordings. Protocol and record versions remain 1.
+Client-caused events carry a `client` origin with `number` and, if the client had identified, its name at the time. This includes control changes, commands, client messages, client-sent GMCP, lent window sizes, committed prompts, requested closes, and client lifecycle events. Preset window sizes and events caused by the game or kernel omit the origin, as do entries from earlier recordings. Protocol and record versions remain 1.
 
 A line's `ending` is `newline`, `ga` or `eor` for a marked prompt, `committed` if a client recognized a prompt, `closed` if the connection ended, or `limit` if it was too long and the next line continues it.
 

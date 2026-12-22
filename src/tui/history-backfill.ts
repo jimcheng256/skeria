@@ -383,6 +383,18 @@ function validateText(event: Record<string, unknown>): void {
       if (typeof text !== "string" && omitted !== "echo")
         throw new Error("invalid input");
       break;
+    case "message": {
+      const { client, topic } = event;
+      if (
+        typeof text !== "string" ||
+        typeof topic !== "string" ||
+        !isObject(client) ||
+        typeof client["number"] !== "number" ||
+        (client["name"] !== undefined && typeof client["name"] !== "string")
+      )
+        throw new Error("invalid message");
+      break;
+    }
     case "diagnostic":
       if (typeof message !== "string") throw new Error("invalid diagnostic");
       break;

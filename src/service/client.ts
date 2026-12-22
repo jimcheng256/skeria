@@ -2,6 +2,7 @@ import type { Control, Grant, Holder } from "../session/control.ts";
 import type { Window } from "../session/window.ts";
 import type {
   ClientLifecycle,
+  ClientMessage,
   ClientOrigin,
   SessionEvent,
   Tail,
@@ -51,6 +52,7 @@ export interface ServedSession {
     client: ClientOrigin,
   ): number | undefined;
   disconnect(generation: number, client: ClientOrigin): boolean;
+  recordMessage(event: ClientMessage): number;
   recordClient(event: ClientLifecycle): void;
 }
 
@@ -306,6 +308,35 @@ export class Client {
           this.#options.session.send(request.text, sender),
         );
         break;
+      case "message": {
+        const { to, topic, text, replyTo } = request;
+        const { session, status } = this.#options;
+        if (
+          to !== "broadcast" &&
+          !status().connected.some(({ number }) => number === to)
+        )
+          throw new RequestError(
+            "unknown-client",
+            `no connected client ${to}`,
+            id,
+          );
+        if (replyTo !== undefined && replyTo > session.latest)
+          throw new RequestError(
+            "bad-position",
+            '"replyTo" is past the newest event',
+            id,
+          );
+        const seq = session.recordMessage({
+          kind: "message",
+          client: this.#takePart(),
+          to,
+          topic,
+          text,
+          ...(replyTo !== undefined && { replyTo }),
+        });
+        await this.#send({ type: "posted", id, seq });
+        break;
+      }
       case "gmcp":
         await this.#submit(id, request.grant, (sender) =>
           this.#options.session.sendGmcp(request.package, request.data, sender),
@@ -584,7 +615,7 @@ export class Client {
         for await (const item of session.replay(next)) {
           const replay = !isLive;
           if (item.type === "gap") batch += encodeMessage(item);
-          else if (kinds === undefined || kinds.has(item.event.kind))
+          else if (this.#follows(item.event, kinds))
             batch += encodeMessage({ ...item, replay });
           next = item.type === "gap" ? item.to : item.event.seq;
           goLive();
@@ -618,6 +649,15 @@ export class Client {
     }
   }
 
+  /** Routing applies to both new events and catch-up on the current session. */
+  #follows(event: SessionEvent, kinds: Subscribe["kinds"]): boolean {
+    if (kinds !== undefined && !kinds.has(event.kind)) return false;
+    if (event.kind !== "message") return true;
+    return event.to === "broadcast"
+      ? event.client.number !== this.#number
+      : event.to === this.#number;
+  }
+
   /**
    * The position before the last events of some kinds. Others can be far more
    * common, so look further and further back until there are enough.
@@ -628,14 +668,13 @@ export class Client {
     kinds: Subscribe["kinds"],
     through: number,
   ): Promise<number> {
-    if (kinds === undefined || last === 0) return Math.max(0, through - last);
+    if (last === 0) return through;
     for (let reach = last; ; reach *= 4) {
       const from = Math.max(0, through - reach);
       const found: number[] = [];
       let seen = 0;
-      for await (const item of this.#options.session.replay(from)) {
-        if (item.type === "event" && item.event.seq > through) break;
-        if (item.type === "event" && kinds.has(item.event.kind))
+      for await (const item of this.#options.session.replay(from, through)) {
+        if (item.type === "event" && this.#follows(item.event, kinds))
           found.push(item.event.seq);
         if (++seen % batchEvents === 0) await nextTurn();
         if (subscription.cancelled) return through;

@@ -224,6 +224,158 @@ test("identify accepts 1 to 64 Unicode code points without controls", () => {
   }
 });
 
+test("message requests bound text and require positive addresses and references", () => {
+  const base = {
+    op: "message",
+    id: "post",
+    to: "broadcast",
+    topic: "🎮".repeat(64),
+    text: "🎮".repeat(4096),
+  };
+  const request = (fields: object) =>
+    parseRequest(encoder.encode(JSON.stringify({ v: 1, ...base, ...fields })));
+  equal(request({}), base);
+  equal(request({ to: 2, replyTo: 1 }), { ...base, to: 2, replyTo: 1 });
+  for (const fields of [
+    { to: undefined },
+    { to: 0 },
+    { to: "2" },
+    { to: 2.5 },
+    { replyTo: 0 },
+    { replyTo: Number.MAX_SAFE_INTEGER + 1 },
+    { replyTo: null },
+    { topic: "" },
+    { topic: "🎮".repeat(65) },
+    { topic: "hi\n" },
+    { text: "" },
+    { text: "🎮".repeat(4097) },
+    { text: "line\rbreak" },
+    { text: "\u001b[2J" },
+    { text: "\u2028" },
+    { text: "\ud800" },
+  ]) {
+    let result: unknown;
+    try {
+      result = request(fields);
+    } catch (error) {
+      result = error instanceof RequestError && [error.id, error.code];
+    }
+    equal(result, ["post", "bad-request"]);
+  }
+});
+
+test("messages are attributed, routed and kept in the session history", async () => {
+  const harness = await new Harness().connect();
+  const sender = await harness.client();
+  const recipient = await harness.client();
+  const observer = await harness.client();
+  const inspector = await harness.client();
+  await identify(sender, "mapper", 1);
+  for (const client of [sender, recipient, observer]) {
+    client.send({ id: "sub", op: "subscribe", kinds: ["message"] });
+    equal(await client.until("recording"), ["subscribed", "live", "recording"]);
+  }
+
+  sender.send({
+    id: "post",
+    op: "message",
+    to: "broadcast",
+    topic: "map",
+    text: "Ready.",
+  });
+  const posted = await sender.next();
+  if (posted.type !== "posted")
+    throw new Error("expected the posting acknowledgement");
+  const broadcast = await recipient.next();
+  if (broadcast.type !== "event" || broadcast.event.kind !== "message")
+    throw new Error("expected the broadcast message");
+  const { seq, client, to, topic, text } = broadcast.event;
+  equal(
+    [seq, client, to, topic, text],
+    [posted.seq, { number: 1, name: "mapper" }, "broadcast", "map", "Ready."],
+  );
+  equal(await observer.next(), broadcast);
+
+  recipient.send({
+    id: "reply",
+    op: "message",
+    to: 1,
+    topic: "map",
+    text: "Thanks.",
+    replyTo: seq,
+  });
+  const replied = await recipient.next();
+  if (replied.type !== "posted")
+    throw new Error("expected the reply acknowledgement");
+  const reply = await sender.next();
+  if (reply.type !== "event" || reply.event.kind !== "message")
+    throw new Error("expected the direct reply");
+  equal(
+    [reply.event.seq, reply.event.client, reply.event.to, reply.event.replyTo],
+    [replied.seq, { number: 2 }, 1, seq],
+  );
+
+  sender.send({
+    id: "missing",
+    op: "message",
+    to: 4,
+    topic: "map",
+    text: "Hi.",
+  });
+  equal(brief(await sender.next()), "error missing unknown-client");
+  sender.send({
+    id: "future",
+    op: "message",
+    to: 2,
+    topic: "map",
+    text: "Hi.",
+    replyTo: replied.seq + 1,
+  });
+  equal(brief(await sender.next()), "error future bad-position");
+
+  observer.send({ id: "unsub", op: "unsubscribe" });
+  equal(brief(await observer.next()), "unsubscribed");
+  observer.send({ id: "catch-up", op: "subscribe", last: 1 });
+  equal(await observer.until("recording"), [
+    "subscribed",
+    `replay ${seq} message`,
+    "live",
+    "recording",
+  ]);
+
+  sender.send({ id: "unsub", op: "unsubscribe" });
+  equal(brief(await sender.next()), "unsubscribed");
+  sender.send({
+    id: "catch-up",
+    op: "subscribe",
+    after: seq - 1,
+    kinds: ["message"],
+  });
+  equal(await sender.until("recording"), [
+    "subscribed",
+    `replay ${replied.seq} message`,
+    "live",
+    "recording",
+  ]);
+
+  inspector.send({
+    id: "page",
+    op: "history",
+    before: replied.seq + 1,
+    kinds: ["message"],
+  });
+  const history = await inspector.next();
+  if (history.type !== "history") throw new Error("expected message history");
+  equal(
+    history.items.map((item) =>
+      item.type === "event" ? item.event.seq : item.type,
+    ),
+    [seq, replied.seq],
+  );
+  equal(harness.upstream.sent, []);
+  for (const client of [sender, recipient, observer, inspector]) client.leave();
+});
+
 test("connection numbers and names track each client and its history", async () => {
   const harness = await new Harness().connect();
   const { client: first, grant } = await controller(harness);

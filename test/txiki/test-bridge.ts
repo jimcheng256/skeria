@@ -320,6 +320,25 @@ test("a client names itself, subscribes and asks for control", async () => {
   equal(kernel.closed, true);
 });
 
+test("client messages appear as separate Telnet notices", async () => {
+  const { kernel, client, connection } = bridged();
+  kernel.say(status());
+  const running = connection.run();
+  await until(() => kernel.ops().includes("acquire"), "acquire");
+  kernel.say(
+    event({
+      kind: "message",
+      client: { number: 2, name: "mapper" },
+      to: 7,
+      topic: "map",
+      text: "Ready.",
+    }),
+  );
+  await client.shows("-- mapper (#2) [map]: Ready.\r\n");
+  await client.leave();
+  equal(await within(running, "the end"), "left");
+});
+
 test("typed lines are sent, and only others' commands are shown", async () => {
   const { kernel, client, connection } = bridged({ takeover: true });
   kernel.say(status());

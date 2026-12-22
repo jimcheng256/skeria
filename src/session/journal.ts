@@ -29,7 +29,8 @@ export function eventCost(event: SessionEvent): number {
     event.kind === "line"
       ? (event.spans?.length ?? 0) + (event.controls?.length ?? 0)
       : 0;
-  return overheadBytes + 2 * text.length + marks * markBytes;
+  const topicLength = event.kind === "message" ? event.topic.length : 0;
+  return overheadBytes + 2 * (text.length + topicLength) + marks * markBytes;
 }
 
 /**

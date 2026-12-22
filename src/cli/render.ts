@@ -80,6 +80,12 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
       return event.outcome === "discarded"
         ? "-- that command was not sent"
         : "-- that command may not have been sent";
+    case "message": {
+      const { number, name } = event.client;
+      const sender =
+        name === undefined ? `client ${number}` : `${name} (#${number})`;
+      return `-- ${sender} [${event.topic}]: ${event.text}`;
+    }
     case "diagnostic":
       return `-- ${event.message}`;
     case "control":

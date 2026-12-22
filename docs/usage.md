@@ -289,6 +289,10 @@ Any number of clients can watch, but only one at a time has control and can send
 
 While the game hides what you type, as for a password, `play` shows only dots, or nothing with `--plain`.
 
+## Client messages
+
+A program connected to the [client protocol](client-protocol.md) can post a message to a connected client number or broadcast it to the other clients. Plain play, the TUI, and bridged Telnet connections show eligible messages as notices such as `-- mapper (#2) [map]: Ready.`. Posting uses the local client protocol, and text typed in play or Telnet remains game input. The session history records the message with its sender, recipient, topic, and any reply reference.
+
 ## The Telnet bridge
 
 `ske bridge NAME` lets a traditional MUD client play a session that is already running, alongside `ske play` and any other client. Start the session first, then the bridge, and point the client at `127.0.0.1`, port 7575:
@@ -306,9 +310,9 @@ Each MUD client that connects is a client of the session like any other. `ske st
 - **It sends what you type,** a line at a time, when it has control. It asks for control when it connects, unless another client has it. With `--take`, it takes control. A line typed without control is not sent, and the client is told who has control.
 - **It hides what you type** while the game does, as for a password.
 - **It lends its window size,** if the client reports one and the session follows the client in control. See [the window size](#the-window-size).
-- **Messages from Skeria** begin with `--`, as in `ske play --plain`: who took control, a command that was not sent, and the end of the session.
+- **Notices** begin with `--`, as in `ske play --plain`. They include control changes, command refusals, client messages, and the end of the session.
 
-The bridge gives a MUD client the game's text and a line to type in, and nothing more. It does not pass on GMCP, so mappers and other features of the client that need it do not work. Its output is always UTF-8. A client that decodes another character set by default, as Mudlet does with ISO-8859-1, must be set to UTF-8 by hand.
+The bridge displays game output and notices and lets you type game commands. It does not pass on GMCP, so mappers and other features of the client that need it do not work. Its output is always UTF-8. A client that decodes another character set by default, as Mudlet does with ISO-8859-1, must be set to UTF-8 by hand.
 
 When the session ends, the bridge tells each MUD client, hangs up and exits. Ctrl-C stops the bridge alone: each MUD client is told and disconnected, and the session goes on.
 

@@ -17,9 +17,22 @@ export type ClientLifecycle = {
   readonly client: ClientOrigin & { readonly name: string };
 };
 
+export interface MessageContent {
+  readonly to: number | "broadcast";
+  readonly topic: string;
+  readonly text: string;
+  readonly replyTo?: number;
+}
+
+export type ClientMessage = MessageContent & {
+  readonly kind: "message";
+  readonly client: ClientOrigin;
+};
+
 /** What happened, and which client caused it if known. */
 export type EventBody = { readonly client?: ClientOrigin } & (
   | ClientLifecycle
+  | ClientMessage
   /** A connection opened. */
   | {
       readonly kind: "connection";

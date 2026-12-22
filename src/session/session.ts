@@ -21,6 +21,7 @@ import { Control, type Grant } from "./control.ts";
 import {
   recordVersion,
   type ClientLifecycle,
+  type ClientMessage,
   type ClientOrigin,
   type EventBody,
   type SessionEvent,
@@ -174,6 +175,10 @@ export class Session {
     if (this.state.name === "connecting" || this.state.name === "connected")
       this.#disconnectingClient = client;
     this.#upstream.close();
+  }
+
+  recordMessage(event: ClientMessage): number {
+    return this.#record(this.generation, event);
   }
 
   recordClient(event: ClientLifecycle): void {

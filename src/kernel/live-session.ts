@@ -3,6 +3,7 @@ import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
 import type {
   ClientLifecycle,
+  ClientMessage,
   ClientOrigin,
   SessionEvent,
   Tail,
@@ -186,6 +187,10 @@ export class LiveSession implements ServedSession {
     client: ClientOrigin,
   ): number | undefined {
     return this.#session.commit(generation, revision, client);
+  }
+
+  recordMessage(event: ClientMessage): number {
+    return this.#session.recordMessage(event);
   }
 
   recordClient(event: ClientLifecycle): void {

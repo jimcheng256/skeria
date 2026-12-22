@@ -1,5 +1,10 @@
 import type { LossReason } from "../session/control.ts";
-import type { ClientOrigin, SessionEvent, Tail } from "../session/event.ts";
+import type {
+  ClientOrigin,
+  MessageContent,
+  SessionEvent,
+  Tail,
+} from "../session/event.ts";
 import type { RecordingHealth } from "../storage/recorder.ts";
 import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
@@ -35,6 +40,7 @@ export const eventKinds = [
   "window",
   "diagnostic",
   "client",
+  "message",
 ] as const satisfies readonly SessionEvent["kind"][];
 
 export type EventKind = (typeof eventKinds)[number];
@@ -61,6 +67,7 @@ export type Request = { readonly id: string } & (
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
+  | ({ readonly op: "message" } & MessageContent)
   | {
       readonly op: "gmcp";
       readonly grant: number;
@@ -86,6 +93,7 @@ export type ErrorCode =
   | "bad-request"
   | "unsupported-version"
   | "unknown-session"
+  | "unknown-client"
   | "bad-position"
   | "already-subscribed"
   | "not-subscribed"
@@ -205,6 +213,7 @@ export type Message =
       readonly seq: number;
       readonly outcome: WriteOutcome;
     }
+  | { readonly type: "posted"; readonly id: string; readonly seq: number }
   | { readonly type: "committed"; readonly id: string; readonly seq: number }
   | { readonly type: "disconnecting"; readonly id: string }
   /** `applied` is true if the size is in effect, or will be after a moment. */
@@ -312,6 +321,38 @@ export function parseRequest(bytes: Uint8Array): Request {
         throw new RequestError("bad-request", `"text" must be a string`, id);
       return { op, id, grant: countIn(object, "grant", id), text };
     }
+    case "message": {
+      const { to, topic, text, replyTo } = object;
+      const recipient = to === "broadcast" ? to : positiveIn(object, "to", id);
+      if (
+        typeof topic !== "string" ||
+        !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u.test(topic)
+      )
+        throw new RequestError(
+          "bad-request",
+          '"topic" must have 1 to 64 single-line Unicode code points without controls',
+          id,
+        );
+      if (
+        typeof text !== "string" ||
+        !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,4096}$/u.test(text)
+      )
+        throw new RequestError(
+          "bad-request",
+          '"text" must have 1 to 4096 single-line Unicode code points without controls',
+          id,
+        );
+      return {
+        op,
+        id,
+        to: recipient,
+        topic,
+        text,
+        ...(replyTo !== undefined && {
+          replyTo: positiveIn(object, "replyTo", id),
+        }),
+      };
+    }
     case "gmcp": {
       const { package: name, data } = object;
       if (typeof name !== "string")
@@ -381,6 +422,21 @@ function countIn(
       id,
     );
   return value as number;
+}
+
+function positiveIn(
+  object: Record<string, unknown>,
+  name: string,
+  id: string,
+): number {
+  const value = object[name];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new RequestError(
+      "bad-request",
+      `"${name}" must be a positive safe integer`,
+      id,
+    );
+  return value;
 }
 
 /** Both a number of columns and of rows, or neither. */

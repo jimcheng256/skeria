@@ -138,3 +138,7 @@ When the wrapped transcript fits, its last row sits immediately above the status
 - Lodo declares `typescript` ^6.0.3 and `@txikijs/types` ^26.4.0 as dev dependencies, and bundles with `tjs bundle src/main.ts dist/bundle.js`. No global `tsc` is needed.
 - The installed `tjs` reports v26.11.0. Check that the types version chosen for Skeria matches this pinned runtime.
 - Skeria pins `typescript` 6.0.3, because `typescript-eslint` 8.76.0 does not support TypeScript 7, and `@txikijs/types` 26.11.0, which matches the runtime. See [stage 1](archive/first-release/stage-1-runtime.md).
+
+## Client messages
+
+Client messages are ordered journal events attributed with the existing client origin. A client can post without a control grant, and posting has no upstream effect. Running-session subscriptions route direct messages by participant number and exclude the sender of a broadcast, both in live delivery and catch-up. Routing advances past skipped positions without emitting gaps. Explicit history reads and replay of saved sessions expose the original records. A reply reference is a positive sequence in the current session and may refer to a record no longer available in history.
