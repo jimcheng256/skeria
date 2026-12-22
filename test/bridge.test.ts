@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createConnection, createServer, type Socket } from "node:net";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startGame } from "../examples/practice-game.ts";
-import { world } from "./world.ts";
+import { PretendTerminal } from "./pretend-terminal.ts";
+import { ske, world } from "./world.ts";
 
 /** The bridge's port, which cannot be changed yet. */
 const bridgePort = 7575;
@@ -169,4 +171,127 @@ test("a MUD client plays a session through the bridge", async (t) => {
   await second.closes();
   assert.equal(await exitOf(again.child), 0);
   assert.match(again.output(), /the session "demo" has ended/);
+});
+
+function messageClient(t: TestContext, root: string, name: string) {
+  const child = spawn(process.execPath, [
+    resolve(import.meta.dirname, "../examples/message-client.ts"),
+    join(root, "run/skeria/demo.sock"),
+    name,
+  ]);
+  t.after(() => child.kill());
+  let output = "";
+  let errors = "";
+  child.stdout.setEncoding("utf8").on("data", (text: string) => {
+    output += text;
+  });
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    errors += text;
+  });
+  return {
+    child,
+    output: () => output,
+    send: (line: string) => child.stdin.write(`${line}\n`),
+    async until(wanted: RegExp) {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const match = wanted.exec(output + errors);
+        if (match !== null) return match;
+        assert.ok(
+          child.exitCode === null && Date.now() < deadline,
+          `${name}: no ${wanted} in ${JSON.stringify({ output, errors })}`,
+        );
+        await sleep(10);
+      }
+    },
+  };
+}
+
+test("the messaging example broadcasts and replies alongside all three viewers", async (t) => {
+  if (!(await isFree(bridgePort))) {
+    t.skip(`port ${bridgePort} is in use by another program`);
+    return;
+  }
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, env, start, follow, status, ok } = await world(t);
+  await start("demo", `${game.port}`);
+  const plain = follow("play", "demo", "--plain");
+  await plain.until("Welcome to the practice game.");
+  const tui = new PretendTerminal(t, root, env, [ske, "play", "demo"]);
+  await tui.ready("watching");
+  const bridge = follow("bridge", "demo");
+  await bridge.until(`at 127.0.0.1 port ${bridgePort}`);
+  const mud = await mudClient();
+  t.after(() => mud.socket.destroy());
+  await mud.shows("-- the lines above came before you connected");
+
+  const alice = messageClient(t, root, "Alice");
+  const bob = messageClient(t, root, "Bob");
+  await Promise.all([
+    alice.until(/Live\. Commands:/),
+    bob.until(/Live\. Commands:/),
+  ]);
+  const [, aliceNumber] = await alice.until(/Client #(\d+)/);
+  const [, bobNumber] = await bob.until(/Client #(\d+)/);
+  alice.send("broadcast demo Ready.");
+  const [, seq] = await alice.until(/Posted #(\d+)/);
+  await bob.until(
+    new RegExp(
+      `Message #${seq} from Alice \\(#${aliceNumber}\\) \\(broadcast\\)`,
+    ),
+  );
+  const notice = `-- Alice (#${aliceNumber}) [demo]: Ready.`;
+  await Promise.all([
+    plain.until(notice),
+    tui.until(notice),
+    mud.shows(notice, "\r\n"),
+  ]);
+
+  bob.send(`reply ${aliceNumber} ${seq} demo Thanks.`);
+  const [, reply] = await bob.until(/Posted #(\d+)/);
+  await alice.until(
+    new RegExp(
+      `Message #${reply} from Bob \\(#${bobNumber}\\) \\(to #${aliceNumber} reply to #${seq}\\)`,
+    ),
+  );
+  assert.doesNotMatch(alice.output(), /Message #\d+ from Alice/);
+
+  const { connected, session } = await status();
+  const telnet = connected.find(({ name }) => name?.startsWith("telnet "));
+  assert.ok(telnet);
+  alice.send("direct 999999 demo Missing.");
+  await alice.until(/unknown-client/);
+  alice.send(`direct ${telnet.number} demo Telnet only.`);
+  await mud.shows(`-- Alice (#${aliceNumber}) [demo]: Telnet only.\r\n`);
+
+  // A later broadcast advances every viewer beyond both direct messages.
+  alice.send("broadcast demo Finished.");
+  await bob.until(/Message #\d+ from Alice .*Finished\./);
+  await Promise.all([
+    plain.until("Finished."),
+    tui.until("Finished."),
+    mud.shows("Finished."),
+  ]);
+  assert.doesNotMatch(plain.output(), /Thanks\.|Telnet only\./);
+  assert.equal(tui.has("Thanks."), false);
+  assert.equal(tui.has("Telnet only."), false);
+  assert.doesNotMatch(mud.received(), /Thanks\./);
+  assert.doesNotMatch(bob.output(), /Thanks\.|Telnet only\./);
+  assert.deepEqual(game.players[0]?.lines, []);
+
+  const late = messageClient(t, root, "Late");
+  await late.until(new RegExp(`Replay #${seq} from Alice`));
+  await late.until(/Live\. Commands:/);
+  assert.doesNotMatch(late.output(), /Thanks\.|Telnet only\./);
+  for (const client of [alice, bob, late]) {
+    client.send("quit");
+    const [code] = (await once(client.child, "exit", {
+      signal: AbortSignal.timeout(5000),
+    })) as [number | null];
+    assert.equal(code, 0);
+  }
+  await ok("stop", "demo");
+  const journal = await ok("replay", session, "--json");
+  assert.match(journal, new RegExp(`"replyTo":${seq}\\b`));
 });

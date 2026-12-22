@@ -293,6 +293,23 @@ While the game hides what you type, as for a password, `play` shows only dots, o
 
 A program connected to the [client protocol](client-protocol.md) can post a message to a connected client number or broadcast it to the other clients. Plain play, the TUI, and bridged Telnet connections show eligible messages as notices such as `-- mapper (#2) [map]: Ready.`. Posting uses the local client protocol, and text typed in play or Telnet remains game input. The session history records the message with its sender, recipient, topic, and any reply reference.
 
+### Try the messaging example
+
+Start the [local practice game](#try-it-without-a-game) and the `demo` session. Keep `ske play demo` open and run `ske play --plain demo` in a second window. To watch through Telnet too, run `ske bridge demo` and connect a Telnet client to `127.0.0.1:7575`. Use separate terminals for the two [example clients](../examples/message-client.ts):
+
+```sh
+node examples/message-client.ts ~/.local/state/skeria/run/demo.sock Alice
+node examples/message-client.ts ~/.local/state/skeria/run/demo.sock Bob
+```
+
+Use the socket path for your installation if it differs. Wait for both examples to print `Live. Commands:`.
+
+1. In Alice's terminal, type `broadcast demo Ready.`. Alice prints `Posted #N`, with the assigned sequence number in place of `N`. Bob shows the broadcast with Alice's client number and the same sequence number. Plain play, the TUI, and Telnet display the notice.
+2. In Bob's terminal, type `reply CLIENT SEQ demo Thanks.`, using Alice's client number for `CLIENT` and the broadcast sequence for `SEQ`. Alice shows the reply, including its reference to the broadcast. The game viewers receive no live notice for this reply to Alice.
+3. Run `ske status demo` to find the number of a connected viewer. In Alice's terminal, type `direct CLIENT demo Hello.`, replacing `CLIENT` with that number. The addressed viewer displays the notice.
+
+The example uses a single word for the topic. It labels up to five eligible messages from catch-up as `Replay` before going live. Type `quit` to close an example client. To inspect the saved events, take the session ID from `ske status demo --json` and run `ske replay SESSION --json`. The `message` events include `client`, `to`, and any `replyTo` reference.
+
 ## The Telnet bridge
 
 `ske bridge NAME` lets a traditional MUD client play a session that is already running, alongside `ske play` and any other client. Start the session first, then the bridge, and point the client at `127.0.0.1`, port 7575:
