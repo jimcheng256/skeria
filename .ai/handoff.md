@@ -1,6 +1,6 @@
 # Skeria handoff
 
-Updated 2026-12-22
+Updated 2026-12-23
 
 ## Where things stand
 
@@ -33,8 +33,8 @@ Read [AGENTS.md](../AGENTS.md), then the [overview](overview.md), the [architect
 
 Draft, for the user to review.
 
-1. **Real play.** The live tests covered only a login screen and a test page. Movement, prompts during play, and `Char` and `Room` messages from a real game are untested. Parked by the user for now. It is likely to show what the others need.
-2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages, the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. It should also let a game name a Telnet port, which starts a [bridge](archive/telnet-bridge/workplan.md#left-for-later) that joins or starts the game's session; at its end, decide whether a bridge should outlive its session, and whether one bridge should serve every configured game. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
+1. **Real play.** A [working note](real-play-findings.md) reads the saved history of one session of real play, 25.7 hours long, and suggests what follows from it. The connection and the recording held up, with no gaps or diagnostics. No prompt was ever marked, and the game sent no GMCP messages, so marked prompts and `Char` and `Room` messages from a real game remain untested. More real play is parked by the user for now.
+2. **The wider configuration.** The [configuration workplan](archive/games-config-and-window-size/workplan.md) started `config.toml` with games and the window only. Later settings would join `[defaults]` and each game: the user's own policy for removing sessions and rotating logs, the GMCP packages (set aside by the user on 2026-12-23), the terminal type and the history limit, which can be changed only in code today. Only the command line reads the file, and the kernel is given explicit settings. It should also let a game name a Telnet port, which starts a [bridge](archive/telnet-bridge/workplan.md#left-for-later) that joins or starts the game's session; at its end, decide whether a bridge should outlive its session, and whether one bridge should serve every configured game. Consider, too, a way to make running sessions take up an edit to the file at once, rather than at the next start or Ctrl-R. Changing a running session's settings has consequences, and some may not be changeable, so it belongs here rather than in the first workplan.
 
 Smaller items and ideas left over from the first workplan:
 

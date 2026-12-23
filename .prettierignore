@@ -1,5 +1,7 @@
 dist/
 package-lock.json
+# Local agent settings.
+.claude/
 # Planning documents and agent instructions keep their own layout.
 .ai/
 AGENTS.md

@@ -1,6 +1,6 @@
 # Skeria project overview
 
-Updated 2026-12-21 · [Architecture](architecture.md) · [Decisions](decisions.md) · [Handoff and next steps](handoff.md) · User documentation: [usage](../docs/usage.md)
+Updated 2026-12-23 · [Architecture](architecture.md) · [Decisions](decisions.md) · [Handoff and next steps](handoff.md) · User documentation: [usage](../docs/usage.md)
 
 Skeria keeps a MUD session alive while the programs using it come and go. A player can close a terminal, restart a mapper under a debugger, and attach again without logging back into the game. Persistence here means independence from clients. A crash of the kernel or a network failure still ends the connection, and the session ends with it. The saved history stays readable.
 
@@ -24,7 +24,7 @@ The first release and the optional Telnet protocols are built, and the [workplan
 - **Telnet:** ECHO, SUPPRESS-GO-AHEAD, EOR, terminal type with MTTS, window size, which can change during a session, CHARSET and GMCP.
 - **Examples:** a practice game, and a room observer that shares no code with the kernel.
 
-The scenario above runs as an automated test against the built program and a local game. The built program has also negotiated with one live game, logged in with a test name and shown a long test page intact. **It has not been used for real play yet.**
+The scenario above runs as an automated test against the built program and a local game. The built program has also negotiated with one live game, logged in with a test name and shown a long test page intact. It has since been used for one long session of real play, 25.7 hours with no gaps in the history. The [working note](real-play-findings.md) says what that showed. Marked prompts and GMCP messages from a real game remain untested.
 
 It runs on macOS on this machine only, built with txiki.js 26.11.0.
 
