@@ -7,7 +7,7 @@ import { VStack } from "@earendil-works/pi-tui/dist/components/v-stack.js";
 import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
 import { truncateToWidth } from "@earendil-works/pi-tui/dist/utils.js";
 import { Interrupted } from "../cli/interrupted.ts";
-import { dim, plainList } from "./styles.ts";
+import { dim, menuList } from "./styles.ts";
 import { ScreenTerminal } from "./terminal.ts";
 import { VirtualList } from "./virtual-list.ts";
 
@@ -108,7 +108,7 @@ export function openScreen(): Screen {
   list.attach({ scroll, rows: () => terminal.rows, draw });
   const editor = new SuggestionEditor(tui, {
     borderColor: dim,
-    selectList: plainList,
+    selectList: menuList,
   });
   // A selection outside of the list is kept as rows of the screen, so it must
   // end before something else moves into them.

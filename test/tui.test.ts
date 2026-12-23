@@ -470,3 +470,46 @@ test("searching finds older output and leaves the draft alone", async (t) => {
   assert.equal(screen.rows.get(29), "draft");
   await received("");
 });
+
+test("a slash never reaches the game by mistake", async (t) => {
+  const { game, play, ok } = await setUp(t);
+  const received = collect(game);
+  const screen = await play();
+  screen.type("/");
+  await screen.until("List the commands");
+  screen.type("\x1b[27u");
+  await screen.until(() => !screen.has("List the commands"), "a closed menu");
+  screen.type("who");
+  await screen.until("/who");
+  screen.press("enter");
+  await screen.until("no such command");
+  assert.ok(screen.has("/who"));
+  screen.press("ctrl+c");
+  await screen.until(() => !screen.has("/who"), "an empty composer");
+  screen.type("\\/who\r");
+  await received("/who\r\n");
+  await screen.until("> /who");
+  // Several lines are for the game as they are.
+  screen.type("\x1b[200~/one\ntwo\x1b[201~\r");
+  await received("/who\r\n/one\r\ntwo\r\n");
+  // All at once, so that the menu cannot keep up.
+  screen.type("/help\r");
+  await screen.until("-- commands:");
+
+  game.write(echoOn);
+  await screen.until("hidden:");
+  screen.type("/quit\r");
+  await received("/who\r\n/one\r\ntwo\r\n\ufffd\ufffd\u0001/quit\r\n");
+  game.write(echoOff);
+  await screen.until(() => !screen.has("hidden:"), "the composer");
+  screen.type("/control\r");
+  await screen.until("watching");
+  screen.type("/control\r");
+  await screen.until("in control");
+  screen.type("/reconnect\r");
+  await screen.until("nothing to reconnect");
+  await ok("stop", "demo");
+  await screen.until("session ended");
+  screen.type("/quit\r");
+  assert.equal((await screen.left()).code, 0);
+});

@@ -3,7 +3,7 @@ import { Editor } from "@earendil-works/pi-tui/dist/components/editor.js";
 import { ScrollView } from "@earendil-works/pi-tui/dist/components/scroll-view.js";
 import { VStack } from "@earendil-works/pi-tui/dist/components/v-stack.js";
 import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
-import { plainList } from "../../src/tui/styles.ts";
+import { menuList } from "../../src/tui/styles.ts";
 import type { VirtualList } from "../../src/tui/virtual-list.ts";
 import { RecordingTerminal } from "./recording-terminal.ts";
 
@@ -30,7 +30,7 @@ export function stage(list: VirtualList, columns: number, rows: number) {
   });
   const editor = new Editor(tui, {
     borderColor: (text) => text,
-    selectList: plainList,
+    selectList: menuList,
   });
   tui.setLayoutRoot(
     new VStack([

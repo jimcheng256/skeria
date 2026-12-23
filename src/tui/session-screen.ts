@@ -28,7 +28,15 @@ import {
 } from "./history-backfill.ts";
 import { findRunning, reconnect, type Running } from "../cli/reconnect.ts";
 import { Secret } from "./secret.ts";
-import { dim } from "./styles.ts";
+import {
+  escapeSlash,
+  isSlashCommand,
+  SlashCommands,
+  unescapeSlash,
+  type BuiltIn,
+  type SlashAction,
+} from "./slash-commands.ts";
+import { bold, dim } from "./styles.ts";
 import type { Entry } from "./virtual-list.ts";
 
 const draftInterval = 250;
@@ -140,8 +148,6 @@ export function divider(color: boolean, now = new Date()): Entry {
     : { text: `── new session · ${time} `, banner: "rule" };
 }
 
-const bold = (text: string) => `\u001b[1m${text}\u001b[22m`;
-
 // Separate builds can select a mode for measurement. Normal builds use Off.
 declare const BUILD_HISTORY_BACKFILL: HistoryBackfillMode | undefined;
 const historyBackfillMode =
@@ -184,6 +190,13 @@ class SessionScreen {
   #applyingSuggestion: string | undefined;
   /** Commands that were not sent, to be put back into the composer. */
   #returned: string[] = [];
+  readonly #slash = new SlashCommands();
+  /**
+   * Slash commands of other clients that have not ended, as they were typed,
+   * by the ID of the request.
+   */
+  readonly #calls = new Map<string, { text: string; call?: number }>();
+  #callCount = 0;
   /** Whether the client in control may lend its size, so this one does. */
   #follows = false;
   /** The width the game was told last, as far as this screen knows. */
@@ -310,6 +323,7 @@ class SessionScreen {
       this.#latest = 0;
       this.#catchingUp = undefined;
     }
+    this.#forgetCalls();
     this.#id = id;
     this.#host = status.host;
     this.#port = status.port;
@@ -330,6 +344,7 @@ class SessionScreen {
       last: this.#options.last,
       kinds: shownKinds,
       inputDrafts: "edit",
+      commands: true,
     });
     // Lent first, so that gaining control applies it at once.
     await this.#lend();
@@ -490,6 +505,7 @@ class SessionScreen {
   /** The socket closed without `bye`. The session may still be running. */
   #lose(): void {
     this.#resetDrafts();
+    this.#forgetCalls();
     this.#state = { name: "lost" };
     this.#catchingUp = undefined;
     this.#history?.lost();
@@ -500,6 +516,7 @@ class SessionScreen {
 
   #end(reason: string): void {
     this.#resetDrafts();
+    this.#forgetCalls();
     this.#state = { name: "ended", reason };
     this.#history?.close();
     this.#notice = "";
@@ -623,12 +640,12 @@ class SessionScreen {
         error instanceof Error ? error : new Error(messageOf(error)),
       );
     });
-    await client.request(
-      "subscribe",
-      isComplete
-        ? { after: this.#latest, kinds: shownKinds, inputDrafts: "edit" }
-        : { last: room, kinds: shownKinds, inputDrafts: "edit" },
-    );
+    await client.request("subscribe", {
+      ...(isComplete ? { after: this.#latest } : { last: room }),
+      kinds: shownKinds,
+      inputDrafts: "edit",
+      commands: true,
+    });
     this.#history?.rejoined();
     await this.#lend();
     if (status.connection.name === "connected")
@@ -692,6 +709,26 @@ class SessionScreen {
         )
           this.#showSuggestion(message);
         return;
+      case "commands":
+        this.#slash.offers = message.clients;
+        return;
+      case "called": {
+        const open = this.#calls.get(message.id);
+        if (open !== undefined) open.call = message.call;
+        return;
+      }
+      case "call-updated":
+        return;
+      case "call-progress": {
+        const [, open] = this.#findCall(message.call);
+        // One line has room for the end of what it says.
+        const last = message.text.trimEnd().split("\n").at(-1) ?? "";
+        if (open !== undefined) this.#say(`${open.text}: ${last}`);
+        return;
+      }
+      case "call-ended":
+        this.#callEnded(message);
+        return;
       case "error":
         await this.#failed(message);
         return;
@@ -739,7 +776,10 @@ class SessionScreen {
 
   #show(message: Message): void {
     const entry = this.#entry(message);
-    if (entry === undefined) return;
+    if (entry !== undefined) this.#add(entry);
+  }
+
+  #add(entry: Entry): void {
     const { list } = this.#screen;
     list.add(entry);
     trimScrollback(list, this.#history);
@@ -760,6 +800,109 @@ class SessionScreen {
     };
   }
 
+  /** Say something in the transcript that is not from the game. */
+  #tell(text: string): void {
+    for (const [index, line] of text.split("\n").entries())
+      this.#add({ text: dim(`${index === 0 ? "--" : "  "} ${line}`) });
+  }
+
+  #findCall(call: number) {
+    return [...this.#calls].find(([, open]) => open.call === call) ?? [];
+  }
+
+  #callEnded(message: Extract<Message, { type: "call-ended" }>): void {
+    const [id, open] = this.#findCall(message.call);
+    if (id === undefined || open === undefined) return;
+    this.#calls.delete(id);
+    // It may be about the progress of this one.
+    this.#say("");
+    const said = message.text === undefined ? "" : message.text.trimEnd();
+    const what = {
+      done: said === "" ? "done" : said,
+      failed: said === "" ? "failed" : `failed: ${said}`,
+      cancelled: "cancelled",
+      "timed-out": "no answer in time",
+      "provider-left": "the client that offered it has left",
+    }[message.outcome];
+    this.#tell(`${open.text}: ${what}`);
+  }
+
+  /** The kernel ends the calls of a client that is gone. */
+  #forgetCalls(): void {
+    for (const { text } of this.#calls.values())
+      this.#tell(`${text}: no answer before the session was gone`);
+    this.#calls.clear();
+    this.#slash.offers = [];
+  }
+
+  #runSlash(text: string): void {
+    const { editor, scroll } = this.#screen;
+    const action = this.#slash.read(text);
+    const refuse = (notice: string, kept = text) => {
+      editor.setText(kept);
+      this.#say(notice);
+    };
+    if (action.type === "problem") {
+      refuse(action.notice, action.text);
+      return;
+    }
+    if (action.type === "call" && this.#hasEnded) {
+      refuse("nothing was called: there is no session");
+      return;
+    }
+    editor.addToHistory(text);
+    scroll.scrollToEnd();
+    this.#say("");
+    if (action.type === "call") this.#call(text, action);
+    else this.#runBuiltIn(action.name);
+  }
+
+  #call(
+    text: string,
+    { to, command, arguments: values }: Extract<SlashAction, { type: "call" }>,
+  ): void {
+    const id = `call-${++this.#callCount}`;
+    this.#calls.set(id, { text });
+    const fields = { id, to, command, arguments: values };
+    // The reader handles a failed socket.
+    void this.#current.request("call", fields).catch(() => undefined);
+  }
+
+  #runBuiltIn(name: BuiltIn): void {
+    switch (name) {
+      case "help": {
+        const all = this.#slash.list().map(({ name, hint, description }) => ({
+          usage: hint === "" ? name : `${name} ${hint}`,
+          description,
+        }));
+        const width = Math.max(...all.map(({ usage }) => usage.length));
+        const lines = all.map(
+          ({ usage, description }) => `${usage.padEnd(width)}  ${description}`,
+        );
+        this.#tell(["commands:", ...lines].join("\n"));
+        break;
+      }
+      case "control":
+        if (this.#hasEnded) this.#say("there is no session to control");
+        else this.#changeControl();
+        break;
+      case "cancel": {
+        const { call } = [...this.#calls.values()].at(-1) ?? {};
+        if (call === undefined) this.#say("no command is running");
+        else
+          void this.#current.request("cancel", { call }).catch(() => undefined);
+        break;
+      }
+      case "reconnect":
+        if (["ended", "failed", "lost"].includes(this.#state.name))
+          this.#again(false);
+        else this.#say("nothing to reconnect: the session is not over");
+        break;
+      case "quit":
+        this.#screen.close();
+    }
+  }
+
   async #failed(error: Extract<Message, { type: "error" }>): Promise<void> {
     if (error.id === "input-draft") {
       this.#draftFinished();
@@ -769,6 +912,12 @@ class SessionScreen {
       this.#say(error.message);
     } else if (error.id === "release") {
       // Another client had taken it already.
+    } else if (error.id === "cancel") {
+      // It has just ended.
+    } else if (error.id !== undefined && this.#calls.has(error.id)) {
+      const { text } = this.#calls.get(error.id) ?? {};
+      this.#calls.delete(error.id);
+      this.#tell(`${text}: not called: ${error.message}`);
     } else if (!(await this.#commands.rejected(error)))
       throw new Error(error.message);
   }
@@ -785,7 +934,7 @@ class SessionScreen {
     const draft = editor.getText();
     const parts = draft === "" ? this.#returned : [...this.#returned, draft];
     this.#returned = [];
-    editor.setText(parts.join("\n"));
+    editor.setText(escapeSlash(parts.join("\n")));
     this.#screen.draw();
   }
 
@@ -906,9 +1055,15 @@ class SessionScreen {
       this.#draftChanged();
     };
     editor.onSubmit = (text) => {
+      if (isSlashCommand(text)) {
+        this.#runSlash(text);
+        return;
+      }
       if (text !== "") editor.addToHistory(text);
-      this.#send(text.split("\n"), false);
+      this.#send(unescapeSlash(text).split("\n"), false);
     };
+    editor.setAutocompleteProvider(this.#slash);
+    editor.setAutocompleteMaxVisible(8);
     this.#secret.onSubmit = (text) => {
       this.#send([text], true);
     };
@@ -947,6 +1102,8 @@ class SessionScreen {
       this.#again(false);
     else if (
       matchesKey(key, "enter") &&
+      // Those need no control, and some of them no session.
+      (this.#isHidden || !isSlashCommand(editor.getText().trim())) &&
       (this.#hasEnded || (!hasControl && !isAcquiring))
     )
       // Keep what was typed.

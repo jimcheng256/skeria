@@ -259,3 +259,56 @@ test("the command demo offers commands that another client lists and calls", asy
   assert.match(history, /"kind":"call-ended",.*"outcome":"cancelled"/);
   assert.doesNotMatch(history, /"kind":"input"/);
 });
+
+test("the TUI lists the commands of other clients and calls them", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, env, start, ok } = await world(t);
+  const { session } = await start("demo", `${game.port}`);
+  const screen = new PretendTerminal(t, root, env, [ske, "play", "demo"]);
+  await screen.ready("in control");
+  const provider = example(t, root, "command-client.ts", "offer");
+  const [, number] = await provider.until(/Offered as #(\d+)/);
+
+  screen.type("/");
+  await screen.until("/roll SIDES");
+  assert.ok(screen.has(`Roll a die · dice #${number}`));
+  assert.ok(screen.has("/quit"));
+  screen.type("ro");
+  await screen.until(() => !screen.has("/quit"), "a shorter menu");
+  // What is missing is asked for, and nothing is called.
+  screen.press("enter");
+  await screen.until("/roll SIDES needs SIDES");
+  screen.type("1");
+  await screen.until("/roll 1");
+  screen.press("enter");
+  await screen.until("-- /roll 1: You roll 1.");
+  screen.type("/roll 0\r");
+  await screen.until("-- /roll 0: failed: That needs a whole number from 1.");
+
+  // Neither needs control.
+  screen.press("ctrl+t");
+  await screen.until("watching");
+  screen.type("/count 1000\r");
+  await screen.until(/\/count 1000: \d+ of 1000/);
+  screen.type("/cancel\r");
+  await screen.until("-- /count 1000: cancelled");
+
+  screen.type("/count 1000\r");
+  await screen.until(/\/count 1000: \d+ of 1000/);
+  screen.type("/ro");
+  await screen.until("/roll SIDES");
+  provider.child.stdin.end();
+  await provider.exits();
+  await screen.until("-- /count 1000: the client that offered it has left");
+  // The menu is still open with what has gone.
+  screen.press("enter");
+  await screen.until("no such command");
+  assert.ok(screen.has("/roll"));
+  screen.press("ctrl+c");
+  screen.type("/quit\r");
+  assert.equal((await screen.left()).code, 0);
+  const history = await ok("replay", session, "--json");
+  assert.doesNotMatch(history, /"kind":"input"/);
+  await ok("stop", "demo");
+});

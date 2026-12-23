@@ -169,16 +169,21 @@ export class PretendTerminal {
   }
 
   async until(
-    wanted: string | (() => boolean),
+    wanted: string | RegExp | (() => boolean),
     what = "",
     milliseconds = 5_000,
   ): Promise<void> {
-    const test = typeof wanted === "string" ? () => this.has(wanted) : wanted;
+    const test =
+      typeof wanted === "string"
+        ? () => this.has(wanted)
+        : wanted instanceof RegExp
+          ? () => [...this.rows.values()].some((row) => wanted.test(row))
+          : wanted;
     const deadline = Date.now() + milliseconds;
     while (!test()) {
       assert.ok(
         Date.now() < deadline,
-        `no ${typeof wanted === "string" ? wanted : what}\n${this.show()}`,
+        `no ${typeof wanted === "function" ? what : String(wanted)}\n${this.show()}`,
       );
       await sleep(5);
     }

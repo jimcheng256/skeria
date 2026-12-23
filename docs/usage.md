@@ -209,6 +209,7 @@ A session that you start here runs in the background, just as with `ske start`. 
 | Ctrl-Home and Ctrl-End                | Go to the oldest output that is loaded, and back to the newest          |
 | Ctrl-Shift-F                          | Searches the output. See [below](#searching-the-output)                 |
 | Ctrl-Shift-O                          | Load one page of older output in the current session                    |
+| `/`                                   | Lists the [slash commands](#slash-commands)                             |
 | Ctrl-T                                | Takes control from another client, or gives it back                     |
 | Ctrl-R                                | After the session has ended or been lost, connects again                |
 | Ctrl-C                                | Clears what you typed. If there is nothing, leaves                      |
@@ -217,6 +218,24 @@ A session that you start here runs in the background, just as with `ske start`. 
 If you do not have control, Enter sends nothing and keeps what you typed. When the session ends, its output stays until you leave or connect again. Selecting text with the mouse copies it, if your terminal allows programs to do that. Terminal.app does not. A double click selects a word, and a triple click a line.
 
 Press Ctrl-Shift-O once for each page of older history. While you are scrolled back, the same line stays at the top as the page is inserted. If you are following new output, the view stays at the end. The TUI keeps up to 10,000 transcript entries. At capacity, new output replaces the oldest entries. Earlier sessions in the same window make way for older pages of the current one, oldest first, and the line about the session says `earlier sessions trimmed`. Loading stops at the start of the current session, or when it alone fills the 10,000 entries. The saved session is still available through `ske replay`.
+
+#### Slash commands
+
+A line that begins with `/` is a command for `ske play` or for another client of the session, never for the game. Type `/` to list them, and go on typing to narrow the list. Up and Down select, Tab completes the name, Enter runs it, and Escape closes the list.
+
+| Command      | What it does                                                         |
+| ------------ | -------------------------------------------------------------------- |
+| `/help`      | Lists all the commands                                               |
+| `/control`   | Takes control from another client, or gives it back, like Ctrl-T     |
+| `/cancel`    | Stops the last command of another client that is still running       |
+| `/reconnect` | Connects again after the session has ended or been lost, like Ctrl-R |
+| `/quit`      | Leaves. The session goes on                                          |
+
+Other clients can [offer more](client-protocol.md#offering-and-calling-commands), which are in the list while those clients are connected. Capital letters stand for what to type after the name, and square brackets for what can be left out. The answer appears in the output, dimmed and after `--`. The session's history keeps each of these calls and its answer, but not the commands in the table. None of them needs control.
+
+If two clients offer the same name, or one uses a name from the table, add the client's number, such as `/route@7`. The list shows it.
+
+To send the game a line that begins with a slash, type a backslash before it: `\/who` sends `/who`. Several lines at once always go to the game as they are, and so does what you type while the game hides it.
 
 #### When the session ends
 

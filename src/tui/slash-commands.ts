@@ -1,0 +1,223 @@
+/*
+ * Commands for this program and for other clients, which start with a slash.
+ * They are never sent to the game.
+ */
+import type {
+  AutocompleteItem,
+  AutocompleteProvider,
+  AutocompleteSuggestions,
+} from "@earendil-works/pi-tui/dist/autocomplete.js";
+import { fuzzyFilter } from "@earendil-works/pi-tui/dist/fuzzy.js";
+import type { CommandParameter, OfferedCommand } from "../service/commands.ts";
+import type { Message } from "../service/messages.ts";
+import type { JsonObject } from "../session/event.ts";
+
+export type Offers = Extract<Message, { type: "commands" }>["clients"];
+
+const builtIns = {
+  help: "List the commands",
+  control: "Take control, or give it back",
+  cancel: "Stop the last command that is still running",
+  reconnect: "Connect again after the session has ended or been lost",
+  quit: "Leave. The session goes on",
+} as const;
+
+export type BuiltIn = keyof typeof builtIns;
+
+const isBuiltIn = (name: string): name is BuiltIn =>
+  Object.hasOwn(builtIns, name);
+
+export type SlashAction =
+  | { readonly type: "built-in"; readonly name: BuiltIn }
+  | {
+      readonly type: "call";
+      readonly to: number;
+      readonly command: string;
+      readonly arguments: JsonObject;
+    }
+  /** Nothing can be done, and why. The composer gets the text back. */
+  | {
+      readonly type: "problem";
+      readonly notice: string;
+      readonly text: string;
+    };
+
+interface Listed {
+  /** With the slash, and the client's number if the name alone is not enough. */
+  readonly name: string;
+  readonly hint: string;
+  readonly description: string;
+}
+
+/** Several lines are always for the game. */
+export const isSlashCommand = (text: string): boolean =>
+  text.startsWith("/") && !text.includes("\n");
+
+/** What the game gets: a backslash lets a line begin with a slash. */
+export const unescapeSlash = (text: string): string =>
+  text.startsWith("\\/") && !text.includes("\n") ? text.slice(1) : text;
+
+/** The opposite, for text that goes back into the composer. */
+export const escapeSlash = (text: string): string =>
+  isSlashCommand(text) ? `\\${text}` : text;
+
+function hintOf({ name, type, required }: CommandParameter): string {
+  const hint = typeof type === "string" ? name.toUpperCase() : type.join("|");
+  return required === true ? hint : `[${hint}]`;
+}
+
+const hintsOf = ({ parameters = [] }: OfferedCommand): string =>
+  parameters.map(hintOf).join(" ");
+
+/** The arguments in a line, or what is wrong with them. */
+function readArguments(
+  { parameters = [] }: OfferedCommand,
+  line: string,
+): JsonObject | string {
+  const values: Record<string, string | number | boolean> = {};
+  let left = line.trim();
+  for (const { name, type, required, rest } of parameters) {
+    if (left === "") {
+      if (required === true) return `needs ${name.toUpperCase()}`;
+      break;
+    }
+    const word = rest === true ? left : (/^\S+/.exec(left)?.[0] ?? "");
+    left = left.slice(word.length).trimStart();
+    if (type === "number") {
+      const value = Number(word);
+      if (!Number.isFinite(value))
+        return `needs a number for ${name.toUpperCase()}`;
+      values[name] = value;
+    } else if (type === "boolean") {
+      if (word !== "true" && word !== "false")
+        return `needs true or false for ${name.toUpperCase()}`;
+      values[name] = word === "true";
+    } else if (typeof type !== "string" && !type.includes(word))
+      return `needs one of these for ${name.toUpperCase()}: ${type.join(", ")}`;
+    else values[name] = word;
+  }
+  return left === "" ? values : `does not take "${left}"`;
+}
+
+export class SlashCommands implements AutocompleteProvider {
+  /** What the other clients offer now. */
+  offers: Offers = [];
+
+  /** Those of other clients first, because the others are always the same. */
+  list(): readonly Listed[] {
+    const count = new Map<string, number>();
+    for (const { commands } of this.offers)
+      for (const { name } of commands)
+        count.set(name, (count.get(name) ?? 0) + 1);
+    const offered = this.offers.flatMap(({ client, commands }) =>
+      commands.map((command) => {
+        const { name, description } = command;
+        const isUnique = count.get(name) === 1 && !isBuiltIn(name);
+        const from = [client.name, `#${client.number}`].filter(Boolean);
+        return {
+          name: isUnique ? `/${name}` : `/${name}@${client.number}`,
+          hint: hintsOf(command),
+          description: `${description} · ${from.join(" ")}`,
+        };
+      }),
+    );
+    const own = Object.entries(builtIns).map(([name, description]) => ({
+      name: `/${name}`,
+      hint: "",
+      description,
+    }));
+    return [...offered, ...own];
+  }
+
+  /** What to do about a line that is a slash command. */
+  read(text: string): SlashAction {
+    const problem = (notice: string, kept = text): SlashAction => ({
+      type: "problem",
+      notice,
+      text: kept,
+    });
+    const [, name = "", number, line = ""] =
+      /^\/([^\s@]*)(?:@(\d+))?(?:\s+(.*))?$/.exec(text) ?? [];
+    if (number === undefined && isBuiltIn(name))
+      return line === ""
+        ? { type: "built-in", name }
+        : problem(`/${name} takes nothing after it`);
+    const found = this.offers.flatMap(({ client, commands }) =>
+      commands
+        .filter((command) => command.name === name)
+        .filter(() => number === undefined || client.number === Number(number))
+        .map((command) => ({ to: client.number, command })),
+    );
+    const [first] = found;
+    if (first === undefined)
+      return problem(
+        "no such command: /help lists them, and \\/ starts a line for the game",
+      );
+    if (found.length > 1)
+      return problem(
+        `several clients offer that: ${found.map(({ to }) => `/${name}@${to}`).join(", ")}`,
+      );
+    const { to, command } = first;
+    const values = readArguments(command, line);
+    if (typeof values !== "string")
+      return { type: "call", to, command: name, arguments: values };
+    const shown = number === undefined ? `/${name}` : `/${name}@${number}`;
+    return problem(
+      `${[shown, hintsOf(command)].filter(Boolean).join(" ")} ${values}`,
+      // Ready for what is missing.
+      line === "" ? `${shown} ` : text,
+    );
+  }
+
+  getSuggestions(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+    { force }: { readonly force?: boolean },
+  ): Promise<AutocompleteSuggestions | null> {
+    const line = lines[0] ?? "";
+    const prefix = line.slice(0, cursorCol);
+    const isName =
+      lines.length === 1 &&
+      cursorLine === 0 &&
+      /^\/\S*$/.test(prefix) &&
+      /^(\s|$)/.test(line.slice(cursorCol));
+    if (force === true || !isName) return Promise.resolve(null);
+    const found = fuzzyFilter([...this.list()], prefix.slice(1), ({ name }) =>
+      name.slice(1),
+    );
+    const items = found.map(({ name, hint, description }) => ({
+      value: name,
+      label: hint === "" ? name : `${name} ${hint}`,
+      description,
+    }));
+    return Promise.resolve(items.length === 0 ? null : { items, prefix });
+  }
+
+  applyCompletion(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+    item: AutocompleteItem,
+    prefix: string,
+  ): { lines: string[]; cursorLine: number; cursorCol: number } {
+    const line = lines[cursorLine] ?? "";
+    // The menu can be older than what was typed. Then what was typed counts.
+    if (line.slice(0, cursorCol) !== prefix)
+      return { lines, cursorLine, cursorCol };
+    const completed = `${item.value} `;
+    return {
+      lines: lines.with(
+        cursorLine,
+        completed + line.slice(cursorCol).trimStart(),
+      ),
+      cursorLine,
+      cursorCol: completed.length,
+    };
+  }
+
+  /** Tab does nothing outside of the menu. */
+  shouldTriggerFileCompletion(): boolean {
+    return false;
+  }
+}
