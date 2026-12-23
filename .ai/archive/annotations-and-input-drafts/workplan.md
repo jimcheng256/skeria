@@ -1,6 +1,6 @@
 # Workplan for journal annotations and input drafts
 
-Approved for implementation. Branch `work/annotations-and-input-drafts`, based on `ebd55fe`. See the [client protocol](../../docs/client-protocol.md) and [architecture](../architecture.md).
+Approved and completed 2026-12-22. Based on `ebd55fe`, and merged onto `main` by fast-forward. See the [client protocol](../../../docs/client-protocol.md) and [architecture](../../architecture.md).
 
 ## 1. Annotate an existing journal entry
 
@@ -78,7 +78,7 @@ If the user accepts the suggestion, the editor can report what it actually put i
 
 ### External demo client
 
-Add `examples/input-draft-client.ts`, a Node TypeScript example in the style of the [messaging demo](../../examples/message-client.ts). Run it as `node examples/input-draft-client.ts SOCKET NAME` alongside the TUI and the local practice game. It identifies itself and subscribes with `inputDrafts: "watch"`. After `live`, it prints each observed editor's client number, revision, text, and withdrawals.
+Add `examples/input-draft-client.ts`, a Node TypeScript example in the style of the [messaging demo](../../../examples/message-client.ts). Run it as `node examples/input-draft-client.ts SOCKET NAME` alongside the TUI and the local practice game. It identifies itself and subscribes with `inputDrafts: "watch"`. After `live`, it prints each observed editor's client number, revision, text, and withdrawals.
 
 - `suggest CLIENT TEXT` uses the most recent visible revision for that editor. `suggest-at CLIENT REVISION TEXT` uses an explicit revision so the walkthrough can reproduce a stale suggestion. Preserve spaces inside the proposed text.
 - Display the routing acknowledgement and its token. If the target later publishes a snapshot with the matching `appliedSuggestion` token, display the revision and text the editor reports applying. Leave suggestions without that snapshot unconfirmed.
@@ -146,8 +146,8 @@ Revisit demand tracking as a separate work effort. Explore whether the kernel ca
 
 ## Review and handoff
 
-The user approved autonomous implementation with a wire protocol commit followed by one commit for each demo. Leave the branch local for review. The wire protocol is in `08c905c`, and the annotation demo is in `5d998ae`.
+The user approved autonomous implementation with a wire protocol commit followed by one commit for each demo. The wire protocol is in `08c905c`, the annotation demo in `5d998ae`, input drafts in the TUI and their demo in `b3d2d19`, and event lookup and topic discovery in `8532adf`.
 
-The draft demo and TUI walkthrough exercise startup with and without a watcher, visible draft revisions, Telnet ECHO suppression, inline and full replacements, stale rejection, and separate submission against the practice fixture. The [usage guide](../../docs/usage.md) describes both demos.
+The draft demo and TUI walkthrough exercise startup with and without a watcher, visible draft revisions, Telnet ECHO suppression, inline and full replacements, stale rejection, and separate submission against the practice fixture. The [usage guide](../../../docs/usage.md) describes both demos.
 
-`npm run check` passed, including the runtime suite and all 117 packaged tests. Both example walkthroughs ran against local fixtures, with the input draft walkthrough using a pseudo-terminal. The branch is ready for review.
+`npm run check` passed, including the runtime suite and all 117 packaged tests. Both example walkthroughs ran against local fixtures, with the input draft walkthrough using a pseudo-terminal.
