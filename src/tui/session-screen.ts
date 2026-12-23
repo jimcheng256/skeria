@@ -1116,7 +1116,18 @@ class SessionScreen {
               ? "nothing was sent: ctrl+r tries to rejoin"
               : "nothing was sent: ctrl+r connects again",
       );
-    else return false;
+    else {
+      const text = editor.getText();
+      // The rest of a line can arrive before the menu of names has closed. Enter
+      // would only close it. Setting the text does that, too.
+      if (
+        matchesKey(key, "enter") &&
+        editor.isShowingAutocomplete() &&
+        /^\/\S*\s/.test(text)
+      )
+        editor.setText(text);
+      return false;
+    }
     this.#screen.draw();
     return true;
   }

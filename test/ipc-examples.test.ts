@@ -285,6 +285,13 @@ test("the TUI lists the commands of other clients and calls them", async (t) => 
   await screen.until("-- /roll 1: You roll 1.");
   screen.type("/roll 0\r");
   await screen.until("-- /roll 0: failed: That needs a whole number from 1.");
+  // All that follows at once, while the menu is still open.
+  screen.type("/");
+  await screen.until("/roll SIDES");
+  screen.type("roll none\r");
+  await screen.until("/roll SIDES needs a number for SIDES");
+  assert.ok(screen.has("/roll none"));
+  screen.press("ctrl+c");
 
   // Neither needs control.
   screen.press("ctrl+t");
