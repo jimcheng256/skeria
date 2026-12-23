@@ -19,7 +19,7 @@ Twelve workplans are complete and archived:
 - [Client messaging demo](archive/messaging-demo/workplan.md). A Node example posts broadcasts and direct replies. The walkthrough and packaged test exercise plain play, the TUI, and the Telnet bridge against the practice game.
 - [Annotations and input drafts](archive/annotations-and-input-drafts/workplan.md). Clients can annotate journal entries, fetch one event, filter by topic and advertise topics. The TUI shares its unsent input with clients that watch drafts, and Ctrl-Y accepts a suggestion into the input box. Three Node examples show these. Notifying publishers about subscriber demand is left for later.
 
-Under way on `feat/client-commands`: [commands that clients offer to each other](client-commands/workplan.md), and a slash menu for them in the TUI. The kernel's part and the menu are built. Completion of arguments is left, after `/route` in skeria-lostsouls.
+Under way on `feat/client-commands`: [commands that clients offer to each other](client-commands/workplan.md), and a slash menu for them in the TUI. The kernel's part and the menu are built. Completion of arguments is built, too.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 

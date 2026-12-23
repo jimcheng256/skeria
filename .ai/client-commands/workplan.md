@@ -61,7 +61,7 @@ Each ends with all checks and the user's review before committing.
 2. **The menu.** Built.
    - A new `src/tui/slash-commands.ts`: parsing, and a small `AutocompleteProvider`. Pi TUI's `CombinedAutocompleteProvider` is not used, because it imports `child_process` and `fs` to complete file names; its `fuzzy.js` has no imports and can be reused.
    - `session-screen.ts` (`onSubmit`, `#pressed`, subscription, results) and `styles.ts`, whose list does not mark the selected row yet. `docs/usage.md`.
-3. **Completion of arguments.** A live-only `complete` request to the provider, with a limit of 300 ms and only the latest one open.
+3. **Completion of arguments.** Built, in `src/service/completions.ts` and the menu. A live-only `complete` request to the provider, with a limit of 300 ms and only the latest one open. A parameter says that it `completes`, so that nobody is asked in vain. Enter runs the selected choice, and Tab only fills it in.
 
 **Left for later:** general keys on the blackboard, `ske call` on the command line, an MCP adapter, and slash commands in plain play and the bridge.
 
