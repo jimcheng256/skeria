@@ -12,6 +12,7 @@ import {
 } from "../cli/render.ts";
 import { hasCode, messageOf } from "../runtime/errors.ts";
 import { Cancelled } from "../runtime/launch.ts";
+import type { CompletionItem } from "../service/commands.ts";
 import {
   isDraftText,
   lentFloor,
@@ -34,6 +35,7 @@ import {
   SlashCommands,
   unescapeSlash,
   type BuiltIn,
+  type Complete,
   type SlashAction,
 } from "./slash-commands.ts";
 import { bold, dim } from "./styles.ts";
@@ -190,7 +192,15 @@ class SessionScreen {
   #applyingSuggestion: string | undefined;
   /** Commands that were not sent, to be put back into the composer. */
   #returned: string[] = [];
-  readonly #slash = new SlashCommands();
+  readonly #slash = new SlashCommands((question, signal) =>
+    this.#complete(question, signal),
+  );
+  /** Questions about arguments that have no answer yet, by request ID. */
+  readonly #questions = new Map<
+    string,
+    (items: readonly CompletionItem[]) => void
+  >();
+  #questionCount = 0;
   /**
    * Slash commands of other clients that have not ended, as they were typed,
    * by the ID of the request.
@@ -719,6 +729,9 @@ class SessionScreen {
       }
       case "call-updated":
         return;
+      case "completions":
+        this.#questions.get(message.id)?.(message.items);
+        return;
       case "call-progress": {
         const [, open] = this.#findCall(message.call);
         // One line has room for the end of what it says.
@@ -832,7 +845,31 @@ class SessionScreen {
     for (const { text } of this.#calls.values())
       this.#tell(`${text}: no answer before the session was gone`);
     this.#calls.clear();
+    for (const answer of [...this.#questions.values()]) answer([]);
     this.#slash.offers = [];
+  }
+
+  /** Every question ends: the kernel answers each, even if nobody else does. */
+  #complete(...[question, signal]: Parameters<Complete>): ReturnType<Complete> {
+    if (this.#hasEnded) return Promise.resolve([]);
+    const id = `complete-${++this.#questionCount}`;
+    const { promise, resolve } =
+      Promise.withResolvers<readonly CompletionItem[]>();
+    const giveUp = () => {
+      answer([]);
+    };
+    const answer = (items: readonly CompletionItem[]) => {
+      this.#questions.delete(id);
+      signal.removeEventListener("abort", giveUp);
+      resolve(items);
+    };
+    this.#questions.set(id, answer);
+    // More was typed, and the next question waits for this one.
+    signal.addEventListener("abort", giveUp, { once: true });
+    void this.#current
+      .request("complete", { id, ...question })
+      .catch(() => undefined);
+    return promise;
   }
 
   #runSlash(text: string): void {
@@ -912,6 +949,9 @@ class SessionScreen {
       this.#say(error.message);
     } else if (error.id === "release") {
       // Another client had taken it already.
+    } else if (error.id?.startsWith("complete-") === true) {
+      // Its client has just left, or this was given up.
+      this.#questions.get(error.id)?.([]);
     } else if (error.id === "cancel") {
       // It has just ended.
     } else if (error.id !== undefined && this.#calls.has(error.id)) {
@@ -1118,14 +1158,17 @@ class SessionScreen {
       );
     else {
       const text = editor.getText();
-      // The rest of a line can arrive before the menu of names has closed. Enter
-      // would only close it. Setting the text does that, too.
+      // For a name, Pi TUI runs the choice by itself.
       if (
         matchesKey(key, "enter") &&
         editor.isShowingAutocomplete() &&
         /^\/\S*\s/.test(text)
-      )
-        editor.setText(text);
+      ) {
+        const choice = this.#slash.choiceFor(text);
+        // Tab only inserts it. Setting the text closes the menu.
+        if (choice === "run") editor.handleInput("\t");
+        else if (choice === "ignore") editor.setText(text);
+      }
       return false;
     }
     this.#screen.draw();

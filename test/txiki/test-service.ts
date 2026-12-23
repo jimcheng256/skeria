@@ -2573,4 +2573,76 @@ test("a slow caller gets only the latest progress, and the kernel stops cleanly"
   for (const client of [provider, caller]) client.leave();
 });
 
+test("completions are asked of the provider, and only the latest is open", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller, deadlines } = await callers(harness);
+  const place = { name: "place", type: "string", completes: true };
+  const commands = [{ ...route, parameters: [place] }, explore];
+  provider.send({ id: "o", op: "offer-commands", commands });
+  equal(brief(await provider.next()), "commands-offered");
+  const question = { op: "complete", to: 1, command: "route" };
+  const ask = async (id: string, text: string) => {
+    caller.send({ id, ...question, parameter: "place", text });
+    const asked = await provider.next();
+    if (asked.type !== "complete") throw new Error(brief(asked));
+    equal(
+      [asked.command, asked.parameter, asked.text],
+      ["route", "place", text],
+    );
+    return asked.completion;
+  };
+  const answered = async () => {
+    const message = await caller.next();
+    return message.type === "completions"
+      ? [message.id, message.items]
+      : brief(message);
+  };
+  const offer = async (completion: number, items: unknown) => {
+    provider.send({ id: "a", op: "offer-completions", completion, items });
+    return brief(await provider.next());
+  };
+  const items = [{ value: "Market Square", description: "area" }];
+  equal(await offer(await ask("1", "mar"), items), "completions-offered");
+  equal(await answered(), ["1", items]);
+
+  const first = await ask("2", "m");
+  const second = await ask("3", "ma");
+  equal(await answered(), ["2", []]);
+  equal(await offer(first, items), "error a unknown-completion");
+  equal(deadlines(), 1);
+  harness.clock.advance(300);
+  equal(await answered(), ["3", []]);
+  equal(await offer(second, items), "error a unknown-completion");
+
+  const third = await ask("4", "");
+  for (const bad of [
+    {},
+    [{}],
+    [{ value: "" }],
+    [{ value: "a\nb" }],
+    [{ value: "a", description: 1 }],
+    Array.from({ length: 21 }, () => ({ value: "a" })),
+  ])
+    equal(await offer(third, bad), "error a bad-request");
+  for (const [fields, code] of [
+    [{ to: 9 }, "unknown-client"],
+    [{ command: "fly" }, "unknown-command"],
+    [{ command: "explore" }, "bad-request"],
+    [{ parameter: "other" }, "bad-request"],
+    [{ text: "a\nb" }, "bad-request"],
+  ] as const) {
+    const base = { ...question, parameter: "place", text: "" };
+    caller.send({ id: "x", ...base, ...fields });
+    equal(await answered(), `error x ${code}`);
+  }
+  provider.leave();
+  equal(await answered(), ["4", []]);
+  equal(deadlines(), 0);
+  equal(
+    (await recorded(harness)).some(({ kind }) => kind.startsWith("call")),
+    false,
+  );
+  caller.leave();
+});
+
 await runSuite();

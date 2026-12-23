@@ -8,7 +8,11 @@ import type {
   AutocompleteSuggestions,
 } from "@earendil-works/pi-tui/dist/autocomplete.js";
 import { fuzzyFilter } from "@earendil-works/pi-tui/dist/fuzzy.js";
-import type { CommandParameter, OfferedCommand } from "../service/commands.ts";
+import type {
+  CommandParameter,
+  CompletionItem,
+  OfferedCommand,
+} from "../service/commands.ts";
 import type { Message } from "../service/messages.ts";
 import type { JsonObject } from "../session/event.ts";
 
@@ -99,9 +103,63 @@ function readArguments(
   return left === "" ? values : `does not take "${left}"`;
 }
 
+/** The parameter that the end of a line is for, and what is typed for it. */
+function parameterAt(
+  { parameters = [] }: OfferedCommand,
+  line: string,
+): { parameter: CommandParameter; text: string; isLast: boolean } | undefined {
+  let left = line.trimStart();
+  for (const [index, parameter] of parameters.entries()) {
+    const isLast = index === parameters.length - 1;
+    const word = /^(\S+)\s+/.exec(left);
+    if (parameter.rest === true || word === null)
+      return { parameter, text: left, isLast };
+    left = left.slice(word[0].length);
+  }
+  return undefined;
+}
+
+/** Asks another client how an argument could go on. */
+export type Complete = (
+  question: {
+    readonly to: number;
+    readonly command: string;
+    readonly parameter: string;
+    readonly text: string;
+  },
+  signal: AbortSignal,
+) => Promise<readonly CompletionItem[]>;
+
 export class SlashCommands implements AutocompleteProvider {
   /** What the other clients offer now. */
   offers: Offers = [];
+  readonly #complete: Complete;
+  /** The line that the menu was last made for. */
+  #menuFor: string | undefined;
+  /** Whether a choice in the menu is followed by more arguments. */
+  #hasMore = false;
+
+  constructor(complete: Complete = () => Promise.resolve([])) {
+    this.#complete = complete;
+  }
+
+  /**
+   * What Enter does with the menu open: run the choice, only insert it because
+   * more is to follow, or ignore it because the line has changed since.
+   */
+  choiceFor(line: string): "run" | "insert" | "ignore" {
+    if (line !== this.#menuFor) return "ignore";
+    return this.#hasMore ? "insert" : "run";
+  }
+
+  #find(name: string, number: string | undefined) {
+    return this.offers.flatMap(({ client, commands }) =>
+      commands
+        .filter((command) => command.name === name)
+        .filter(() => number === undefined || client.number === Number(number))
+        .map((command) => ({ to: client.number, command })),
+    );
+  }
 
   /** Those of other clients first, because the others are always the same. */
   list(): readonly Listed[] {
@@ -142,12 +200,7 @@ export class SlashCommands implements AutocompleteProvider {
       return line === ""
         ? { type: "built-in", name }
         : problem(`/${name} takes nothing after it`);
-    const found = this.offers.flatMap(({ client, commands }) =>
-      commands
-        .filter((command) => command.name === name)
-        .filter(() => number === undefined || client.number === Number(number))
-        .map((command) => ({ to: client.number, command })),
-    );
+    const found = this.#find(name, number);
     const [first] = found;
     if (first === undefined)
       return problem(
@@ -169,11 +222,14 @@ export class SlashCommands implements AutocompleteProvider {
     );
   }
 
-  getSuggestions(
+  async getSuggestions(
     lines: string[],
     cursorLine: number,
     cursorCol: number,
-    { force }: { readonly force?: boolean },
+    {
+      force,
+      signal,
+    }: { readonly force?: boolean; readonly signal: AbortSignal },
   ): Promise<AutocompleteSuggestions | null> {
     const line = lines[0] ?? "";
     const prefix = line.slice(0, cursorCol);
@@ -182,7 +238,11 @@ export class SlashCommands implements AutocompleteProvider {
       cursorLine === 0 &&
       /^\/\S*$/.test(prefix) &&
       /^(\s|$)/.test(line.slice(cursorCol));
-    if (force === true || !isName) return Promise.resolve(null);
+    if (force === true) return null;
+    if (!isName)
+      return lines.length === 1 && cursorCol === line.length
+        ? await this.#argumentsFor(line, signal)
+        : null;
     const found = fuzzyFilter([...this.list()], prefix.slice(1), ({ name }) =>
       name.slice(1),
     );
@@ -191,7 +251,45 @@ export class SlashCommands implements AutocompleteProvider {
       label: hint === "" ? name : `${name} ${hint}`,
       description,
     }));
-    return Promise.resolve(items.length === 0 ? null : { items, prefix });
+    if (items.length === 0) return null;
+    this.#menuFor = line;
+    this.#hasMore = false;
+    return { items, prefix };
+  }
+
+  async #argumentsFor(
+    line: string,
+    signal: AbortSignal,
+  ): Promise<AutocompleteSuggestions | null> {
+    const [, name = "", number, rest = ""] =
+      /^\/([^\s@]+)(?:@(\d+))?\s+(.*)$/.exec(line) ?? [];
+    if (number === undefined && isBuiltIn(name)) return null;
+    const [first, ...others] = this.#find(name, number);
+    if (first === undefined || others.length > 0) return null;
+    const { to, command } = first;
+    const at = parameterAt(command, rest);
+    if (at === undefined || at.text === "") return null;
+    const { parameter, text, isLast } = at;
+    const found =
+      typeof parameter.type !== "string"
+        ? parameter.type
+            .filter((choice) => choice.startsWith(text))
+            .map((value): CompletionItem => ({ value }))
+        : parameter.completes === true
+          ? await this.#complete(
+              { to, command: name, parameter: parameter.name, text },
+              signal,
+            )
+          : [];
+    if (found.length === 0 || signal.aborted) return null;
+    this.#menuFor = line;
+    this.#hasMore = !isLast;
+    const items = found.map(({ value, description }) => ({
+      value,
+      label: value,
+      ...(description !== undefined && { description }),
+    }));
+    return { items, prefix: text };
   }
 
   applyCompletion(
@@ -203,8 +301,16 @@ export class SlashCommands implements AutocompleteProvider {
   ): { lines: string[]; cursorLine: number; cursorCol: number } {
     const line = lines[cursorLine] ?? "";
     // The menu can be older than what was typed. Then what was typed counts.
-    if (line.slice(0, cursorCol) !== prefix)
-      return { lines, cursorLine, cursorCol };
+    if (line !== this.#menuFor) return { lines, cursorLine, cursorCol };
+    if (/\s/.test(line.slice(0, cursorCol))) {
+      const start = line.slice(0, cursorCol - prefix.length) + item.value;
+      const completed = this.#hasMore ? `${start} ` : start;
+      return {
+        lines: lines.with(cursorLine, completed),
+        cursorLine,
+        cursorCol: completed.length,
+      };
+    }
     const completed = `${item.value} `;
     return {
       lines: lines.with(

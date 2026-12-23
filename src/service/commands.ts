@@ -16,6 +16,14 @@ export interface CommandParameter {
   readonly required?: boolean;
   /** It takes all that is left of a line, spaces included. Only the last can. */
   readonly rest?: boolean;
+  /** The client can be asked how what is typed for it could go on. */
+  readonly completes?: boolean;
+}
+
+/** One way in which an argument could go on, as the whole argument. */
+export interface CompletionItem {
+  readonly value: string;
+  readonly description?: string;
 }
 
 export interface OfferedCommand {
@@ -63,7 +71,7 @@ export function jsonBytes(data: unknown): number | undefined {
 
 function parseParameter(value: unknown): CommandParameter | string {
   if (!isObject(value)) return "a parameter must be an object";
-  const { name, description, type, required, rest } = value;
+  const { name, description, type, required, rest, completes } = value;
   if (!isName(name))
     return "a parameter's name must be a lowercase word of up to 32 letters, digits and hyphens";
   if (description !== undefined && !isShortLine(description))
@@ -75,8 +83,8 @@ function parseParameter(value: unknown): CommandParameter | string {
     !hasDuplicates(type);
   if (type !== "string" && type !== "number" && type !== "boolean" && !isChoice)
     return `the type of "${name}" must be "string", "number", "boolean" or a list of different strings`;
-  if (!isFlag(required) || !isFlag(rest))
-    return `"required" and "rest" of "${name}" must be true or false`;
+  if (!isFlag(required) || !isFlag(rest) || !isFlag(completes))
+    return `"required", "rest" and "completes" of "${name}" must be true or false`;
   if (rest === true && type !== "string")
     return `"${name}" takes the rest of the line, so it must be a string`;
   return {
@@ -85,6 +93,7 @@ function parseParameter(value: unknown): CommandParameter | string {
     type: type as CommandParameter["type"],
     ...(required === true && { required }),
     ...(rest === true && { rest }),
+    ...(completes === true && { completes }),
   };
 }
 
@@ -145,3 +154,26 @@ export const isCallText = (value: unknown): value is string =>
   typeof value === "string" &&
   /^(?:[^\p{Cc}\p{Cs}]|\n)*$/u.test(value) &&
   new TextEncoder().encode(value).length <= maximumCallBytes;
+
+export const maximumCompletionItems = 20;
+
+/** What is typed so far, which can be nothing. */
+export const isTyped = (value: unknown): value is string =>
+  value === "" || isShortLine(value);
+
+export function parseItems(
+  value: unknown,
+): readonly CompletionItem[] | undefined {
+  if (!Array.isArray(value) || value.length > maximumCompletionItems)
+    return undefined;
+  const items: CompletionItem[] = [];
+  for (const item of value) {
+    if (!isObject(item)) return undefined;
+    const { value, description } = item;
+    if (!isShortLine(value)) return undefined;
+    if (description !== undefined && !isShortLine(description))
+      return undefined;
+    items.push({ value, ...(description !== undefined && { description }) });
+  }
+  return items;
+}

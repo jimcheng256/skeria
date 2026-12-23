@@ -292,6 +292,25 @@ test("the TUI lists the commands of other clients and calls them", async (t) => 
   await screen.until("/roll SIDES needs a number for SIDES");
   assert.ok(screen.has("/roll none"));
   screen.press("ctrl+c");
+  // The other client completes what is typed. Enter runs the choice.
+  screen.type("/greet an");
+  await screen.until("Ann of the Hill");
+  assert.ok(screen.has("Anton") && !screen.has("Berta"));
+  screen.press("down");
+  await screen.until("→ Anton");
+  screen.press("enter");
+  await screen.until("-- /greet Anton: Hello, Anton!");
+  // Tab only inserts it.
+  screen.type("/greet hill");
+  await screen.until("→ Ann of the Hill");
+  screen.type("\t");
+  await screen.until("/greet Ann of the Hill");
+  assert.ok(!screen.has("Hello, Ann"));
+  screen.press("enter");
+  await screen.until("Hello, Ann of the Hill!");
+  // Nobody answers for this, and what is typed is what is sent.
+  screen.type("/greet Zoe\r");
+  await screen.until("Hello, Zoe!");
 
   // Neither needs control.
   screen.press("ctrl+t");

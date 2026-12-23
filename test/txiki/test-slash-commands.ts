@@ -107,9 +107,10 @@ test("a name that several clients or this program use needs a number", () => {
 });
 
 test("the menu lists names only, and never replaces newer text", async () => {
+  const { signal } = new AbortController();
   const commands = slash(offer(7, "mapper", route));
   const names = async (line: string, column = line.length) => {
-    const found = await commands.getSuggestions([line], 0, column, {});
+    const found = await commands.getSuggestions([line], 0, column, { signal });
     return found?.items.map(({ value }) => value) ?? [];
   };
   equal((await names("/")).length, 6);
@@ -118,10 +119,13 @@ test("the menu lists names only, and never replaces newer text", async () => {
   for (const line of ["", "look", "/route ", "/route x", "/zzz", " /"])
     equal(await names(line), [], line);
   equal(await names("/route", 3), []);
-  equal(await commands.getSuggestions(["/", ""], 0, 1, {}), null);
-  equal(await commands.getSuggestions(["/"], 0, 1, { force: true }), null);
+  equal(await commands.getSuggestions(["/", ""], 0, 1, { signal }), null);
+  equal(
+    await commands.getSuggestions(["/"], 0, 1, { force: true, signal }),
+    null,
+  );
 
-  const found = await commands.getSuggestions(["/ro"], 0, 3, {});
+  const found = await commands.getSuggestions(["/ro"], 0, 3, { signal });
   const [item] = found?.items ?? [];
   if (item === undefined) throw new Error("nothing found");
   equal(
@@ -133,10 +137,70 @@ test("the menu lists names only, and never replaces newer text", async () => {
     cursorLine: 0,
     cursorCol: 7,
   });
+  await commands.getSuggestions(["/ro x"], 0, 3, { signal });
   equal(commands.applyCompletion(["/ro x"], 0, 3, item, "/ro").lines, [
     "/route x",
   ]);
+  equal(commands.choiceFor("/ro x"), "run");
+  equal(commands.choiceFor("/ro xy"), "ignore");
   equal(commands.applyCompletion(["/quit"], 0, 5, item, "/").lines, ["/quit"]);
+});
+
+test("arguments are completed by their client or from their choices", async () => {
+  const { signal } = new AbortController();
+  const asked: unknown[] = [];
+  const commands = new SlashCommands((question) => {
+    asked.push(question);
+    return Promise.resolve([{ value: "Market Square", description: "area" }]);
+  });
+  const completing = {
+    ...route,
+    parameters: [{ ...place, completes: true }],
+  };
+  commands.offers = [offer(7, "mapper", completing, mix)];
+  const menu = (line: string, column = line.length) =>
+    commands.getSuggestions([line], 0, column, { signal });
+  const apply = async (line: string) => {
+    const found = await menu(line);
+    const [item] = found?.items ?? [];
+    if (found === null || item === undefined) return undefined;
+    const { lines } = commands.applyCompletion(
+      [line],
+      0,
+      line.length,
+      item,
+      found.prefix,
+    );
+    return [lines[0], commands.choiceFor(line)];
+  };
+  equal(await apply("/route market sq"), ["/route Market Square", "run"]);
+  equal(asked, [
+    { to: 7, command: "route", parameter: "place", text: "market sq" },
+  ]);
+  equal(await apply("/route@7 m"), ["/route@7 Market Square", "run"]);
+  // A choice in the middle leaves room for what follows.
+  equal(await apply("/mix 2 s"), ["/mix 2 slow ", "insert"]);
+  for (const line of [
+    "/route ",
+    "/mix 2",
+    "/mix 2 x",
+    "/mix 2 slow true x",
+    "/fly x",
+    "/help x",
+  ])
+    equal(await menu(line), null, line);
+  equal(await menu("/route market", 9), null);
+  equal(asked.length, 2);
+  equal(
+    await commands.getSuggestions(["/route m"], 0, 8, {
+      signal: AbortSignal.abort(),
+    }),
+    null,
+  );
+  // Two clients offer it, so nobody can be asked.
+  commands.offers = [offer(7, "a", completing), offer(9, "b", completing)];
+  equal(await menu("/route m"), null);
+  equal((await menu("/route@9 m"))?.items.length, 1);
 });
 
 await runSuite();

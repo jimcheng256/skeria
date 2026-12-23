@@ -231,6 +231,8 @@ A line that begins with `/` is a command for `ske play` or for another client of
 | `/reconnect` | Connects again after the session has ended or been lost, like Ctrl-R |
 | `/quit`      | Leaves. The session goes on                                          |
 
+For some commands, a second list shows how an argument can go on while you type it. Enter runs the command with the selected one, and Tab only fills it in. Press Escape first to run it with exactly what you typed.
+
 Other clients can [offer more](client-protocol.md#offering-and-calling-commands), which are in the list while those clients are connected. Capital letters stand for what to type after the name, and square brackets for what can be left out. The answer appears in the output, dimmed and after `--`. The session's history keeps each of these calls and its answer, but not the commands in the table. None of them needs control.
 
 If two clients offer the same name, or one uses a name from the table, add the client's number, such as `/route@7`. The list shows it.

@@ -16,10 +16,14 @@ import type { UpstreamState, WriteOutcome } from "../transport/upstream.ts";
 import {
   isArguments,
   isCallText,
+  isTyped,
   jsonBytes,
   maximumCallBytes,
   maximumTimeoutMilliseconds,
+  maximumCompletionItems,
+  parseItems,
   parseOffer,
+  type CompletionItem,
   type OfferedCommand,
 } from "./commands.ts";
 
@@ -147,6 +151,18 @@ export type Request = { readonly id: string } & (
     }
   | { readonly op: "progress"; readonly call: number; readonly text: string }
   | { readonly op: "cancel"; readonly call: number }
+  | {
+      readonly op: "complete";
+      readonly to: number;
+      readonly command: string;
+      readonly parameter: string;
+      readonly text: string;
+    }
+  | {
+      readonly op: "offer-completions";
+      readonly completion: number;
+      readonly items: readonly CompletionItem[];
+    }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
@@ -185,6 +201,8 @@ export type ErrorCode =
   | "unknown-command"
   /** It is not open, or belongs to another client. */
   | "unknown-call"
+  /** It came too late, or belongs to another client. */
+  | "unknown-completion"
   | "too-many-calls"
   | "input-hidden"
   | "not-an-editor"
@@ -368,6 +386,20 @@ export type Message =
       readonly type: "call-updated";
       readonly id: string;
       readonly call: number;
+    }
+  /** For a provider: how could this argument go on? */
+  | {
+      readonly type: "complete";
+      readonly completion: number;
+      readonly command: string;
+      readonly parameter: string;
+      readonly text: string;
+    }
+  | { readonly type: "completions-offered"; readonly id: string }
+  | {
+      readonly type: "completions";
+      readonly id: string;
+      readonly items: readonly CompletionItem[];
     }
   | {
       readonly type: "call-progress";
@@ -602,6 +634,32 @@ export function parseRequest(bytes: Uint8Array): Request {
     }
     case "cancel":
       return { op, id, call: positiveIn(object, "call", id) };
+    case "complete": {
+      const { command, parameter, text } = object;
+      if (
+        typeof command !== "string" ||
+        typeof parameter !== "string" ||
+        !isTyped(text)
+      )
+        throw new RequestError(
+          "bad-request",
+          '"command" and "parameter" must be strings, and "text" one line of up to 200 characters',
+          id,
+        );
+      const to = positiveIn(object, "to", id);
+      return { op, id, to, command, parameter, text };
+    }
+    case "offer-completions": {
+      const items = parseItems(object["items"]);
+      if (items === undefined)
+        throw new RequestError(
+          "bad-request",
+          `"items" must be a list of up to ${maximumCompletionItems}, with a "value" and optional "description" of one line and up to 200 characters`,
+          id,
+        );
+      const completion = positiveIn(object, "completion", id);
+      return { op, id, completion, items };
+    }
     case "input-draft": {
       const { text, appliedSuggestion } = object;
       if (text !== null && !isDraftText(text))

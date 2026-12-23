@@ -33,12 +33,27 @@ const commands: readonly OfferedCommand[] = [
     parameters: [{ name: "sides", type: "number", required: true }],
   },
   {
+    name: "greet",
+    description: "Greet someone",
+    parameters: [
+      {
+        name: "who",
+        type: "string",
+        required: true,
+        rest: true,
+        completes: true,
+      },
+    ],
+  },
+  {
     name: "count",
     description: "Count slowly",
     parameters: [{ name: "to", type: "number", required: true }],
     mode: "task",
   },
 ];
+
+const people = ["Ann of the Hill", "Anton", "Berta"];
 
 /** Calls that are still counting. */
 const counting = new Map<number, NodeJS.Timeout>();
@@ -47,6 +62,10 @@ function answer({ call, command, arguments: given }: Called): void {
   const reply = (outcome: "done" | "failed", text: string) => {
     request("reply", { call, outcome, text });
   };
+  if (command === "greet") {
+    reply("done", `Hello, ${given["who"] as string}!`);
+    return;
+  }
   const limit = given[command === "roll" ? "sides" : "to"];
   // The kernel does not compare the arguments with what was offered.
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1)
@@ -147,6 +166,14 @@ try {
         console.log(`Call #${message.call} of ${message.command}`);
         answer(message);
         break;
+      case "complete": {
+        const { completion, text } = message;
+        const items = people
+          .filter((name) => name.toLowerCase().includes(text.toLowerCase()))
+          .map((value) => ({ value }));
+        request("offer-completions", { completion, items });
+        break;
+      }
       case "call-stopped":
         clearInterval(counting.get(message.call));
         counting.delete(message.call);

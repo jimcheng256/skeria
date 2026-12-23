@@ -17,6 +17,7 @@ import type {
   SessionInfo,
 } from "../storage/store.ts";
 import type { CallParty, Calls, NamedParty } from "./calls.ts";
+import type { Completions } from "./completions.ts";
 import type { OfferedCommand } from "./commands.ts";
 import type { Sender, SendResult } from "../session/session.ts";
 import type { ByteStreams, UpstreamState } from "../transport/upstream.ts";
@@ -86,6 +87,7 @@ export interface ClientOptions {
     client: ClientOrigin,
   ) => string;
   readonly calls: Calls;
+  readonly completions: Completions;
   /** The client with this number, if it is connected and takes part. */
   readonly find: (number: number) => Client | undefined;
   /** What every client offers, without those that offer nothing. */
@@ -344,6 +346,7 @@ export class Client implements CallParty {
     this.#withdrawDraft();
     const { session, calls, offersChanged } = this.#options;
     calls.leave(this);
+    this.#options.completions.leave(this);
     if (this.#commands.length > 0) offersChanged();
     session.control.release(this.#holder);
     session.window.forget(this.#holder);
@@ -556,6 +559,20 @@ export class Client implements CallParty {
       case "call":
         await this.#call(request);
         break;
+      case "complete":
+        this.#complete(request);
+        break;
+      case "offer-completions": {
+        const { completion, items } = request;
+        if (!this.#options.completions.answer(this, completion, items))
+          throw new RequestError(
+            "unknown-completion",
+            "that is not open any more, or not for this client",
+            id,
+          );
+        await this.#send({ type: "completions-offered", id });
+        break;
+      }
       case "reply":
       case "progress":
       case "cancel": {
@@ -693,26 +710,58 @@ export class Client implements CallParty {
     }
   }
 
-  async #call(request: Extract<Request, { op: "call" }>): Promise<void> {
-    const { id, to, timeoutMs } = request;
-    const provider = this.#options.find(to);
-    if (provider?.origin === undefined)
+  /** The client that is addressed, and its command. */
+  #offered({
+    id,
+    to,
+    command: wanted,
+  }: Extract<Request, { op: "call" | "complete" }>) {
+    const party = this.#options.find(to);
+    if (party?.origin === undefined)
       throw new RequestError("unknown-client", `no connected client ${to}`, id);
-    const command = provider.commands.find(
-      ({ name }) => name === request.command,
-    );
+    const command = party.commands.find(({ name }) => name === wanted);
     if (command === undefined)
       throw new RequestError(
         "unknown-command",
         `client ${to} does not offer that command`,
         id,
       );
+    return { provider: { party, origin: party.origin }, command };
+  }
+
+  #complete(request: Extract<Request, { op: "complete" }>): void {
+    const { id, text } = request;
+    const { provider, command } = this.#offered(request);
+    const parameter = command.parameters?.find(
+      ({ name }) => name === request.parameter,
+    );
+    if (parameter?.completes !== true)
+      throw new RequestError(
+        "bad-request",
+        "the command does not complete that parameter",
+        id,
+      );
+    this.#options.completions.ask({
+      caller: this,
+      provider: provider.party,
+      command: command.name,
+      parameter: parameter.name,
+      text,
+      answer: (items) => {
+        this.notify({ type: "completions", id, items });
+      },
+    });
+  }
+
+  async #call(request: Extract<Request, { op: "call" }>): Promise<void> {
+    const { id, timeoutMs } = request;
+    const { provider, command } = this.#offered(request);
     const caller: NamedParty = { party: this, origin: this.#takePart() };
     let sent = Promise.resolve();
     const call = this.#options.calls.start(
       {
         caller,
-        provider: { party: provider, origin: provider.origin },
+        provider,
         command,
         arguments: request.arguments,
         ...(timeoutMs !== undefined && { timeoutMs }),
