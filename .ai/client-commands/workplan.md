@@ -43,9 +43,10 @@ A provider hears that a call was cancelled or ran out of time by `call-stopped`.
 - **`/` as the first character** opens the menu: name, parameters, description, and which client provides it. Escape closes it.
 - **Enter in the menu** submits at once in Pi TUI. If a required parameter is missing, the TUI puts the command back in the input and shows the hint instead of calling.
 - **Unknown commands are never sent to the game.** The text stays in the input with a notice. `\/text` sends `/text` to the game.
-- **Slash commands work without control.** Today Enter is refused then, in `#pressed`.
+- **Slash commands work without control.** `#pressed` lets Enter through for them.
 - **Not in hidden input,** nor in text of several lines, which goes to the game as now.
-- **Built-in:** `/help`, `/control`, `/reconnect`, `/quit`. They win over a provider's command of that name. If two clients offer the same name, the menu lists `/route@7` and `/route@9`, and the bare name asks which.
+- **Built-in:** `/help`, `/control`, `/cancel`, `/reconnect`, `/quit`. `/cancel` was added because a task could otherwise only be stopped by leaving. They win over a provider's command of that name. If two clients offer the same name, the menu lists `/route@7` and `/route@9`, and the bare name asks which.
+- **An outdated menu changes nothing.** Text can arrive faster than the menu follows, so a completion for other text than what is typed is ignored.
 - **Results** appear dimmed in the transcript, like other notices, and are not sent anywhere.
 - `ske play --plain`, `ske send` and the Telnet bridge stay as they are.
 
@@ -57,7 +58,7 @@ Each ends with all checks and the user's review before committing.
    - `src/service/messages.ts` (requests, messages, error codes, event kinds), `client.ts` and `server.ts` (routing, deadlines through `Clock`, limits, cleanup in `leave()`), `src/session/event.ts` and `journal.ts` (the new kinds and their size).
    - Every exhaustive switch over kinds, such as `src/cli/render.ts` and `test/txiki/test-session.ts`.
    - `examples/command-client.ts`, a game-agnostic provider and caller. `docs/client-protocol.md`.
-2. **The menu.**
+2. **The menu.** Built.
    - A new `src/tui/slash-commands.ts`: parsing, and a small `AutocompleteProvider`. Pi TUI's `CombinedAutocompleteProvider` is not used, because it imports `child_process` and `fs` to complete file names; its `fuzzy.js` has no imports and can be reused.
    - `session-screen.ts` (`onSubmit`, `#pressed`, subscription, results) and `styles.ts`, whose list does not mark the selected row yet. `docs/usage.md`.
 3. **Completion of arguments.** A live-only `complete` request to the provider, with a limit of 300 ms and only the latest one open.
