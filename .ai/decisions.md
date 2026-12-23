@@ -122,6 +122,12 @@ From the [workplan](archive/participant-numbers/workplan.md#decisions-in-this-pl
 2. **`hello` no longer carries the number.** `identified` and `acquired` do. The protocol version stays 1.
 3. **`status` lists only the clients that take part.**
 
+## 2026-12-22: Keeping quiet connections open
+
+1. **The kernel sends IAC NOP every 60 seconds,** as Atlantis does, once the server has sent any Telnet negotiation. Three sessions with one game had ended with `ETIMEDOUT` after a quiet spell, noticed only when the user typed.
+2. **It does not use TCP keepalive.** txiki.js lets a program set only the first delay. After that, libuv sends a probe each second and gives up after ten, so a short loss of the network would end a quiet session. A NOP is ordinary data, which TCP goes on sending for longer.
+3. **A NOP is not recorded,** because it is neither input nor a change of state. None is sent while something else is waiting to be sent.
+
 ## Future concerns
 
 Not to be addressed now.

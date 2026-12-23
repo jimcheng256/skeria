@@ -98,6 +98,7 @@ Type `client` in the practice game to see [what Skeria tells a game about itself
 
 - **You close a client or its terminal.** The session goes on. Run `ske play demo` again.
 - **The game disconnects.** The session is over and its history is saved. In `ske play`, press Ctrl-R to connect again: that starts a new session with the same name, host and port, below a divider in the same window. Otherwise, run `ske start` again for a new one. Nothing connects again by itself.
+- **You leave the game alone for a while.** Once the game has shown that it speaks Telnet, Skeria sends it a silent Telnet command, NOP, every minute. This keeps routers from dropping a quiet connection, and shows sooner if it has failed. The game does not see it as input, so its own limit on idle players still applies.
 - **`ske play` loses touch with a session that is still running**, without the game disconnecting. It tries once to rejoin by itself. If that fails, press Ctrl-R. Rejoining shows what you missed, and says what became of commands that were on their way. See [When the session ends](#when-the-session-ends).
 - **Skeria crashes, or the computer restarts.** The connection to the game is lost, but not the history, except perhaps its last moments. `ske list --all` shows the session, and `ske replay` marks anything missing.
 

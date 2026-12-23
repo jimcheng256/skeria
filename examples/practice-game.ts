@@ -13,6 +13,7 @@ const WILL = 251;
 const WONT = 252;
 const DO = 253;
 const SB = 250;
+const NOP = 241;
 const SE = 240;
 const EOR = 239;
 const ECHO = 1;
@@ -78,6 +79,11 @@ export class Player {
     for (;;) {
       const [first, verb, option] = this.#held;
       if (first === IAC) {
+        if (verb === NOP) {
+          // Skeria sends this to keep the connection open.
+          this.#held.splice(0, 2);
+          continue;
+        }
         if (verb === undefined || option === undefined) return;
         if (verb === SB) {
           // Nothing that the client says here contains a byte 255.

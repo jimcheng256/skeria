@@ -4,7 +4,7 @@ import {
   type ClientDescription,
 } from "../telnet/description.ts";
 import { GMCP, gmcpPayload } from "../telnet/options/gmcp.ts";
-import { encodeSubnegotiation } from "../telnet/tokenizer.ts";
+import { encodeSubnegotiation, IAC, NOP } from "../telnet/tokenizer.ts";
 import type { Charset } from "../telnet/options/reports.ts";
 import {
   encodeLine,
@@ -38,6 +38,12 @@ export const maximumCommandBytes = 4 * 1024;
  * The rest is for protocol replies, because a full queue ends the connection.
  */
 export const maximumCommandBacklog = 32 * 1024;
+
+/**
+ * How often to send a Telnet NOP, so that a router does not forget a quiet
+ * connection, and a dead one is noticed.
+ */
+export const keepaliveMilliseconds = 60_000;
 
 /**
  * How much of a read is processed before checking for room. Every byte can be a
@@ -115,6 +121,7 @@ export class Session {
   #host = "";
   #port = 0;
   #disconnectingClient: ClientOrigin | undefined;
+  #cancelKeepalive: (() => void) | undefined;
 
   constructor(options: SessionOptions) {
     this.#options = options;
@@ -328,7 +335,10 @@ export class Session {
         port,
       });
       this.#conversation.protocol.start();
+      this.#keepAlive(generation);
     } else if (state.name === "closed") {
+      this.#cancelKeepalive?.();
+      this.#cancelKeepalive = undefined;
       // Release any held text before saying that the connection ended.
       this.#conversation?.protocol.end();
       this.#conversation?.lines.close();
@@ -348,6 +358,25 @@ export class Session {
       });
       this.control.end();
     }
+  }
+
+  /**
+   * Send a NOP at intervals. A server that has never negotiated might take it
+   * for input. If something is still waiting to be sent, that does the job, and
+   * more would only fill the queue.
+   */
+  #keepAlive(generation: number): void {
+    this.#cancelKeepalive = this.#options.clock.schedule(
+      keepaliveMilliseconds,
+      () => {
+        this.#keepAlive(generation);
+        if (
+          this.#conversation?.protocol.hasNegotiated === true &&
+          this.#upstream.queuedBytes === 0
+        )
+          void this.#upstream.write(generation, new Uint8Array([IAC, NOP]));
+      },
+    );
   }
 
   #publishTail(generation: number): void {

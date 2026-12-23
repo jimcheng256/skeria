@@ -68,6 +68,7 @@ export class TelnetProtocol implements TokenHandler {
   #text = "";
   /** The size to tell the server, and the last one it was told. */
   #window: { columns: number; rows: number };
+  #hasNegotiated = false;
   #toldWindow = "";
 
   constructor(
@@ -106,6 +107,11 @@ export class TelnetProtocol implements TokenHandler {
 
   get speaksGmcp(): boolean {
     return this.#options.isEnabled("remote", GMCP);
+  }
+
+  /** Whether the server has shown that it understands Telnet. */
+  get hasNegotiated(): boolean {
+    return this.#hasNegotiated;
   }
 
   /**
@@ -166,6 +172,7 @@ export class TelnetProtocol implements TokenHandler {
   }
 
   negotiation(verb: Verb, option: number): void {
+    this.#hasNegotiated = true;
     this.#options.receive(verb, option);
   }
 

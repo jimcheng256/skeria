@@ -7,6 +7,8 @@ export const WONT = 252;
 export const WILL = 251;
 const SB = 250;
 export const GA = 249;
+/** Does nothing. The other end drops it. */
+export const NOP = 241;
 const SE = 240;
 /** End of record, from RFC 885. */
 export const EOR = 239;

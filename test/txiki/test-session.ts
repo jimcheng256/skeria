@@ -7,7 +7,11 @@ import type { WindowPolicy } from "../../src/session/window.ts";
 import { newSessionId } from "../../src/session/identity.ts";
 import { originalText } from "../../src/session/styled-text.ts";
 import { eventCost, MemoryJournal } from "../../src/session/journal.ts";
-import { maximumCommandBytes, Session } from "../../src/session/session.ts";
+import {
+  keepaliveMilliseconds,
+  maximumCommandBytes,
+  Session,
+} from "../../src/session/session.ts";
 import type { Dialer } from "../../src/transport/upstream.ts";
 import { JsonlStore } from "../../src/storage/jsonl.ts";
 import { dialogue, expectedRecord, greeting } from "./dialogue.ts";
@@ -620,6 +624,73 @@ test("a line cannot be committed while more of it waits for room", async () => {
   await settle();
   equal(typeof commit(), "number");
   equal(lines, ["5000 newline", "2 committed"]);
+});
+
+/** A session on a scripted connection, past the opening announcement. */
+async function quietSession() {
+  const upstream = scriptedDial();
+  const clock = new ManualClock();
+  let events = 0;
+  const session = new Session({
+    id: "run-1",
+    dial: upstream.dial,
+    clock,
+    now: () => 0,
+    record: () => {
+      events++;
+    },
+    tail: () => undefined,
+  });
+  session.connect("fixture", 1);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 2));
+  await settle();
+  upstream.sent.length = 0;
+  const pass = async (milliseconds = keepaliveMilliseconds) => {
+    clock.advance(milliseconds);
+    await settle();
+    return upstream.sent.splice(0);
+  };
+  return { upstream, clock, session, settle, pass, count: () => events };
+}
+
+const nop = "\u00ff\u00f1";
+
+test("a Telnet server is sent a NOP every minute, which is not recorded", async () => {
+  const { upstream, clock, session, settle, pass, count } =
+    await quietSession();
+  // WONT for an option that is off already asks for no answer.
+  upstream.deliver(new Uint8Array([255, 252, 99]));
+  await settle();
+  const before = count();
+  equal(await pass(keepaliveMilliseconds - 1), []);
+  equal(await pass(1), [nop]);
+  equal(await pass(), [nop]);
+  equal(count(), before);
+
+  upstream.finish();
+  session.disconnect();
+  await settle();
+  equal([session.state.name, clock.pending], ["closed", 0]);
+});
+
+test("a server that never negotiates is sent no NOP", async () => {
+  const { upstream, settle, pass } = await quietSession();
+  upstream.deliver(bytes("Welcome\r\n> "));
+  await settle();
+  equal(await pass(3 * keepaliveMilliseconds), []);
+});
+
+test("NOPs do not pile up while the server is not reading", async () => {
+  const { upstream, session, settle, pass } = await quietSession();
+  upstream.deliver(new Uint8Array([255, 252, 99]));
+  await settle();
+  upstream.pause();
+  session.send("look");
+  await pass(5 * keepaliveMilliseconds);
+  upstream.resume();
+  await settle();
+  equal(upstream.sent.splice(0), ["look\r\n"]);
+  equal(await pass(), [nop]);
 });
 
 test("a failed attempt is recorded without an open event", async () => {
