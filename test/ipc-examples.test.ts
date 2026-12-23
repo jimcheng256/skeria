@@ -225,3 +225,37 @@ test("the topic demo discovers hints and follows matching declared and undeclare
   await ok("stop", "demo");
   await watcher.exits();
 });
+
+test("the command demo offers commands that another client lists and calls", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, start, ok } = await world(t);
+  const { session } = await start("demo", `${game.port}`);
+  const caller = example(t, root, "command-client.ts", "call");
+  await caller.until(/Nothing is offered\./);
+  const provider = example(t, root, "command-client.ts", "offer");
+  await provider.until(/Offered as #\d+/);
+  const [, number] = await caller.until(/#(\d+) dice: \/roll SIDES/);
+  assert.ok(number);
+  caller.child.stdin.write(`${number} roll 1\n`);
+  await caller.until(/Call #\d+ done: You roll 1\./);
+  caller.child.stdin.write(`${number} roll none\n`);
+  await caller.until(/Call #\d+ failed: /);
+  caller.child.stdin.write(`${number} count 3\n`);
+  await caller.until(/Call #\d+: 1 of 3/);
+  await caller.until(/Call #\d+ done: Counted to 3\./);
+  caller.child.stdin.write(`${number} count 1000\n`);
+  await caller.until(/Call #\d+: 1 of 1000/);
+  const [, call] = await caller.until(/Call #(\d+): 1 of 1000/);
+  caller.child.stdin.write(`cancel ${call}\n`);
+  await provider.until(/Call #\d+ was cancelled/);
+  provider.child.stdin.end();
+  await provider.exits();
+  await caller.until(/Nothing is offered\.[^]*Nothing is offered\./);
+  await ok("stop", "demo");
+  await caller.exits();
+  const history = await ok("replay", session, "--json");
+  assert.match(history, /"kind":"call",.*"command":"roll"/);
+  assert.match(history, /"kind":"call-ended",.*"outcome":"cancelled"/);
+  assert.doesNotMatch(history, /"kind":"input"/);
+});

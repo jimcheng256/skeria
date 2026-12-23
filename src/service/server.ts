@@ -1,3 +1,4 @@
+import { Calls } from "./calls.ts";
 import { Client, type ServedSession } from "./client.ts";
 import { hasCode } from "../runtime/errors.ts";
 import type { ByteStreams } from "../transport/upstream.ts";
@@ -27,12 +28,16 @@ export interface ServiceOptions {
 export class Service {
   readonly #options: ServiceOptions;
   readonly #clients = new Map<Client, Promise<void>>();
+  readonly #calls: Calls;
   #stopping = false;
   #lastClient = 0;
   #lastSuggestion = 0;
 
   constructor(options: ServiceOptions) {
     this.#options = options;
+    this.#calls = new Calls(options.clock, (event) =>
+      options.session.recordCall(event),
+    );
     options.session.onInputHidden(() => {
       for (const client of this.#clients.keys()) client.hideDrafts();
     });
@@ -59,9 +64,7 @@ export class Service {
         for (const peer of this.#clients.keys()) peer.queueDraft(snapshot);
       },
       forwardSuggestion: ({ id, to, baseRevision, text }, client) => {
-        const peer = [...this.#clients.keys()].find(
-          (peer) => peer.connected && peer.origin?.number === to,
-        );
+        const peer = this.#find(to);
         if (peer === undefined)
           throw new RequestError(
             "unknown-client",
@@ -91,12 +94,25 @@ export class Service {
           );
         return suggestion;
       },
+      calls: this.#calls,
+      find: (number) => this.#find(number),
+      offers: () =>
+        [...this.#clients.keys()]
+          .flatMap(({ origin, commands }) =>
+            origin === undefined || commands.length === 0
+              ? []
+              : [{ client: origin, commands }],
+          )
+          .sort((a, b) => a.client.number - b.client.number),
+      offersChanged: () => {
+        for (const peer of this.#clients.keys()) peer.offersChanged();
+      },
       status: () => {
         // Only the clients that take part, in the order they began.
         const connected = [...this.#clients.keys()]
           .flatMap((client) => {
             const { origin } = client;
-            const { inputDrafts, topics } = client;
+            const { inputDrafts, topics, commands } = client;
             return client.connected && origin !== undefined
               ? [
                   {
@@ -104,6 +120,9 @@ export class Service {
                     controlling: client.controlling,
                     ...(inputDrafts !== undefined && { inputDrafts }),
                     ...(topics !== undefined && { topics }),
+                    ...(commands.length > 0 && {
+                      commands: commands.map(({ name }) => name),
+                    }),
                   },
                 ]
               : [];
@@ -126,6 +145,12 @@ export class Service {
       })
       .finally(() => this.#clients.delete(client));
     this.#clients.set(client, done);
+  }
+
+  #find(number: number): Client | undefined {
+    return [...this.#clients.keys()].find(
+      (client) => client.connected && client.origin?.number === number,
+    );
   }
 
   /** Record departures before the session closes its history. */

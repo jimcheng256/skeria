@@ -21,7 +21,7 @@ export function eventCost(event: SessionEvent): number {
     event.kind === "diagnostic"
       ? event.message
       : "text" in event
-        ? event.text
+        ? (event.text ?? "")
         : event.kind === "gmcp"
           ? event.package + (event.data ?? "")
           : "";
@@ -33,8 +33,13 @@ export function eventCost(event: SessionEvent): number {
     event.kind === "message" || event.kind === "annotation"
       ? event.topic.length
       : 0;
-  const dataLength =
-    event.kind === "annotation" ? JSON.stringify(event.data).length : 0;
+  const data =
+    event.kind === "annotation" || event.kind === "call-ended"
+      ? event.data
+      : event.kind === "call"
+        ? event.arguments
+        : undefined;
+  const dataLength = data === undefined ? 0 : JSON.stringify(data).length;
   return (
     overheadBytes +
     2 * (text.length + topicLength + dataLength) +

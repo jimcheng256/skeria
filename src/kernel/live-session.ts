@@ -4,6 +4,7 @@ import type { Status } from "../service/messages.ts";
 import type { ServedSession } from "../service/client.ts";
 import type {
   Annotation,
+  CallEvent,
   ClientLifecycle,
   ClientMessage,
   ClientOrigin,
@@ -209,6 +210,10 @@ export class LiveSession implements ServedSession {
 
   recordAnnotation(event: Annotation): number {
     return this.#session.recordAnnotation(event);
+  }
+
+  recordCall(event: CallEvent): number {
+    return this.#session.recordCall(event);
   }
 
   recordMessage(event: ClientMessage): number {

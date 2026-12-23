@@ -30,12 +30,11 @@ export type ClientMessage = MessageContent & {
 };
 
 export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly JsonValue[]
-  | { readonly [key: string]: JsonValue };
+  null | boolean | number | string | readonly JsonValue[] | JsonObject;
+
+export interface JsonObject {
+  readonly [key: string]: JsonValue;
+}
 
 export type AnnotationContent = {
   readonly target: number;
@@ -48,11 +47,36 @@ export type Annotation = AnnotationContent & {
   readonly client: ClientOrigin;
 };
 
+/** How a call ended. Only a provider's own replies are "done" or "failed". */
+export type CallOutcome =
+  "done" | "failed" | "cancelled" | "timed-out" | "provider-left";
+
+/** One client called a command that another offers, or such a call ended. */
+export type CallEvent =
+  | {
+      readonly kind: "call";
+      readonly client: ClientOrigin;
+      readonly to: ClientOrigin;
+      readonly command: string;
+      readonly arguments: JsonObject;
+    }
+  | {
+      readonly kind: "call-ended";
+      /** Who ended it. Absent if it took too long. */
+      readonly client?: ClientOrigin;
+      /** The number of the `call` event. */
+      readonly call: number;
+      readonly outcome: CallOutcome;
+      readonly text?: string;
+      readonly data?: JsonValue;
+    };
+
 /** What happened, and which client caused it if known. */
 export type EventBody = { readonly client?: ClientOrigin } & (
   | ClientLifecycle
   | ClientMessage
   | Annotation
+  | CallEvent
   /** A connection opened. */
   | {
       readonly kind: "connection";

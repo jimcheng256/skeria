@@ -13,7 +13,9 @@ export const readableKinds = eventKinds.filter(
     kind !== "gmcp" &&
     kind !== "window" &&
     kind !== "client" &&
-    kind !== "annotation",
+    kind !== "annotation" &&
+    kind !== "call" &&
+    kind !== "call-ended",
 );
 
 export function takeoverNotice(by: ClientOrigin | undefined): string {
@@ -98,6 +100,8 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "gmcp":
     case "window":
     case "annotation":
+    case "call":
+    case "call-ended":
     case "client":
       return undefined;
   }

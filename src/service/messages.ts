@@ -1,7 +1,9 @@
 import type { LossReason } from "../session/control.ts";
 import type {
   AnnotationContent,
+  CallOutcome,
   ClientOrigin,
+  JsonObject,
   JsonValue,
   MessageContent,
   SessionEvent,
@@ -11,6 +13,15 @@ import type { RecordingHealth } from "../storage/recorder.ts";
 import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
 import type { UpstreamState, WriteOutcome } from "../transport/upstream.ts";
+import {
+  isArguments,
+  isCallText,
+  jsonBytes,
+  maximumCallBytes,
+  maximumTimeoutMilliseconds,
+  parseOffer,
+  type OfferedCommand,
+} from "./commands.ts";
 
 /*
  * What clients and the kernel say to each other: one JSON object per line.
@@ -44,6 +55,8 @@ export const eventKinds = [
   "client",
   "message",
   "annotation",
+  "call",
+  "call-ended",
 ] as const satisfies readonly SessionEvent["kind"][];
 
 export type EventKind = (typeof eventKinds)[number];
@@ -100,6 +113,8 @@ export type Request = { readonly id: string } & (
       readonly op: "subscribe";
       readonly session?: string;
       readonly inputDrafts?: DraftMode;
+      /** Also be told what commands the clients offer. */
+      readonly commands?: true;
       readonly after?: number;
       /** Begin this many events back, counting only the kinds asked for. */
       readonly last?: number;
@@ -112,6 +127,26 @@ export type Request = { readonly id: string } & (
       readonly limit: number;
     })
   | { readonly op: "advertise-topics"; readonly topics: TopicHints }
+  | {
+      readonly op: "offer-commands";
+      readonly commands: readonly OfferedCommand[];
+    }
+  | {
+      readonly op: "call";
+      readonly to: number;
+      readonly command: string;
+      readonly arguments: JsonObject;
+      readonly timeoutMs?: number;
+    }
+  | {
+      readonly op: "reply";
+      readonly call: number;
+      readonly outcome: "done" | "failed";
+      readonly text: string;
+      readonly data?: JsonValue;
+    }
+  | { readonly op: "progress"; readonly call: number; readonly text: string }
+  | { readonly op: "cancel"; readonly call: number }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
@@ -146,6 +181,11 @@ export type ErrorCode =
   | "unknown-session"
   | "unknown-client"
   | "unknown-target"
+  /** That client does not offer such a command. */
+  | "unknown-command"
+  /** It is not open, or belongs to another client. */
+  | "unknown-call"
+  | "too-many-calls"
   | "input-hidden"
   | "not-an-editor"
   | "stale-draft"
@@ -202,6 +242,8 @@ export interface Status {
     readonly controlling: boolean;
     readonly inputDrafts?: DraftMode;
     readonly topics?: TopicHints;
+    /** The names of the commands that it offers. */
+    readonly commands?: readonly string[];
   })[];
 }
 
@@ -293,6 +335,52 @@ export type Message =
     }
   | DraftSnapshot
   | InputSuggestion
+  | {
+      readonly type: "commands-offered";
+      readonly id: string;
+      readonly client?: number;
+    }
+  /** All that is offered now. It replaces the last such message. */
+  | {
+      readonly type: "commands";
+      readonly clients: readonly {
+        readonly client: ClientOrigin;
+        readonly commands: readonly OfferedCommand[];
+      }[];
+    }
+  | { readonly type: "called"; readonly id: string; readonly call: number }
+  /** For a provider: another client has called one of its commands. */
+  | {
+      readonly type: "call";
+      readonly call: number;
+      readonly client: ClientOrigin;
+      readonly command: string;
+      readonly arguments: JsonObject;
+    }
+  /** For a provider: nobody waits for this call any more. */
+  | {
+      readonly type: "call-stopped";
+      readonly call: number;
+      readonly reason: "cancelled" | "timed-out";
+    }
+  /** A reply, some progress or a cancellation was taken. */
+  | {
+      readonly type: "call-updated";
+      readonly id: string;
+      readonly call: number;
+    }
+  | {
+      readonly type: "call-progress";
+      readonly call: number;
+      readonly text: string;
+    }
+  | {
+      readonly type: "call-ended";
+      readonly call: number;
+      readonly outcome: CallOutcome;
+      readonly text?: string;
+      readonly data?: JsonValue;
+    }
   | { readonly type: "posted"; readonly id: string; readonly seq: number }
   | { readonly type: "committed"; readonly id: string; readonly seq: number }
   | { readonly type: "disconnecting"; readonly id: string }
@@ -427,21 +515,7 @@ export function parseRequest(bytes: Uint8Array): Request {
     }
     case "annotate": {
       const { data } = object;
-      // Catch deeply nested JSON that the serializer cannot handle.
-      let encoded: string | undefined;
-      try {
-        encoded = JSON.stringify(data, (_key, value: unknown) => {
-          if (typeof value === "number" && !Number.isFinite(value))
-            throw new RangeError("non-finite number");
-          return value;
-        });
-      } catch {
-        // Treat it as an invalid value below.
-      }
-      if (
-        encoded === undefined ||
-        new TextEncoder().encode(encoded).length > 8192
-      )
+      if ((jsonBytes(data) ?? Infinity) > 8192)
         throw new RequestError(
           "bad-request",
           '"data" must be a JSON value of at most 8192 UTF-8 bytes',
@@ -455,6 +529,79 @@ export function parseRequest(bytes: Uint8Array): Request {
         data: data as JsonValue,
       };
     }
+    case "offer-commands": {
+      const commands = parseOffer(object["commands"]);
+      if (typeof commands === "string")
+        throw new RequestError("bad-request", commands, id);
+      return { op, id, commands };
+    }
+    case "call": {
+      const { command, arguments: values = {}, timeoutMs } = object;
+      if (typeof command !== "string")
+        throw new RequestError("bad-request", '"command" must be a string', id);
+      if (!isArguments(values))
+        throw new RequestError(
+          "bad-request",
+          `"arguments" must be a JSON object of at most ${maximumCallBytes} UTF-8 bytes`,
+          id,
+        );
+      if (
+        timeoutMs !== undefined &&
+        positiveIn(object, "timeoutMs", id) > maximumTimeoutMilliseconds
+      )
+        throw new RequestError(
+          "bad-request",
+          `"timeoutMs" must be at most ${maximumTimeoutMilliseconds}`,
+          id,
+        );
+      return {
+        op,
+        id,
+        to: positiveIn(object, "to", id),
+        command,
+        arguments: values,
+        ...(timeoutMs !== undefined && { timeoutMs: timeoutMs as number }),
+      };
+    }
+    case "reply": {
+      const { outcome, text, data } = object;
+      if (outcome !== "done" && outcome !== "failed")
+        throw new RequestError(
+          "bad-request",
+          '"outcome" must be "done" or "failed"',
+          id,
+        );
+      if (
+        !isCallText(text) ||
+        (data !== undefined && jsonBytes(data) === undefined) ||
+        (jsonBytes({ text, data }) ?? Infinity) > maximumCallBytes
+      )
+        throw new RequestError(
+          "bad-request",
+          `"text" must be a string without controls other than line breaks, and with "data" have at most ${maximumCallBytes} UTF-8 bytes`,
+          id,
+        );
+      return {
+        op,
+        id,
+        call: positiveIn(object, "call", id),
+        outcome,
+        text,
+        ...(data !== undefined && { data: data as JsonValue }),
+      };
+    }
+    case "progress": {
+      const { text } = object;
+      if (!isCallText(text))
+        throw new RequestError(
+          "bad-request",
+          `"text" must be a string without controls other than line breaks, of at most ${maximumCallBytes} UTF-8 bytes`,
+          id,
+        );
+      return { op, id, call: positiveIn(object, "call", id), text };
+    }
+    case "cancel":
+      return { op, id, call: positiveIn(object, "call", id) };
     case "input-draft": {
       const { text, appliedSuggestion } = object;
       if (text !== null && !isDraftText(text))
@@ -686,7 +833,7 @@ function parseTopicHints(value: unknown, id: string): TopicHints {
 }
 
 function parseSubscribe(object: Record<string, unknown>, id: string): Request {
-  const { session, inputDrafts } = object;
+  const { session, inputDrafts, commands } = object;
   const after =
     object["after"] === undefined ? undefined : countIn(object, "after", id);
   const last =
@@ -701,6 +848,8 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     inputDrafts !== "edit"
   )
     throw refuse('"inputDrafts" must be "watch" or "edit"');
+  if (commands !== undefined && typeof commands !== "boolean")
+    throw refuse('"commands" must be true or false');
   if (after !== undefined && last !== undefined)
     throw refuse(`use "after" or "last", not both`);
   return {
@@ -708,6 +857,7 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     id,
     ...(session !== undefined && { session }),
     ...(inputDrafts !== undefined && { inputDrafts }),
+    ...(commands === true && { commands }),
     ...(after !== undefined && { after }),
     ...(last !== undefined && { last }),
     ...parseFilter(object, id),

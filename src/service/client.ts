@@ -2,6 +2,7 @@ import type { Control, Grant, Holder } from "../session/control.ts";
 import type { Window } from "../session/window.ts";
 import type {
   Annotation,
+  CallEvent,
   ClientLifecycle,
   ClientMessage,
   ClientOrigin,
@@ -15,6 +16,8 @@ import type {
   HistoryStore,
   SessionInfo,
 } from "../storage/store.ts";
+import type { CallParty, Calls, NamedParty } from "./calls.ts";
+import type { OfferedCommand } from "./commands.ts";
 import type { Sender, SendResult } from "../session/session.ts";
 import type { ByteStreams, UpstreamState } from "../transport/upstream.ts";
 import {
@@ -61,6 +64,7 @@ export interface ServedSession {
   disconnect(generation: number, client: ClientOrigin): boolean;
   recordAnnotation(event: Annotation): number;
   recordMessage(event: ClientMessage): number;
+  recordCall(event: CallEvent): number;
   recordClient(event: ClientLifecycle): void;
 }
 
@@ -81,7 +85,20 @@ export interface ClientOptions {
     request: SuggestRequest,
     client: ClientOrigin,
   ) => string;
+  readonly calls: Calls;
+  /** The client with this number, if it is connected and takes part. */
+  readonly find: (number: number) => Client | undefined;
+  /** What every client offers, without those that offer nothing. */
+  readonly offers: () => Extract<Message, { type: "commands" }>["clients"];
+  /** Something about the offers has changed. */
+  readonly offersChanged: () => void;
 }
+
+/**
+ * How many notices can wait for a client. One that takes none for so long has
+ * stopped reading.
+ */
+const maximumNotices = 256;
 
 /** How much is encoded before waiting for the client to take it. */
 const batchLength = 64 * 1024;
@@ -113,6 +130,9 @@ interface Subscription {
     { clear?: DraftSnapshot; latest?: DraftSnapshot }
   >;
   readonly suggestions: InputSuggestion[];
+  /** Whether to tell the client again what is offered. */
+  offersAreNew: boolean;
+  readonly watchesCommands: boolean;
   done: Promise<void>;
 }
 
@@ -138,7 +158,7 @@ const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * it moves on when the client has taken what came before. So a slow client
  * costs one batch of memory, misses nothing, and delays no one else.
  */
-export class Client {
+export class Client implements CallParty {
   readonly #options: ClientOptions;
   readonly #writer: WritableStreamDefaultWriter<Uint8Array>;
   readonly #encoder = new TextEncoder();
@@ -147,6 +167,10 @@ export class Client {
   #readingHistory = false;
   #draftRevision = 0;
   #topics: TopicHints | undefined;
+  #commands: readonly OfferedCommand[] = [];
+  #notices = 0;
+  /** The latest progress of each call that has not been sent yet. */
+  readonly #progress = new Map<number, string>();
   #draft: DraftSnapshot | undefined;
   #stopping = false;
   #left = false;
@@ -193,6 +217,51 @@ export class Client {
 
   get topics(): TopicHints | undefined {
     return this.#topics;
+  }
+
+  /** What it offers to the other clients. */
+  get commands(): readonly OfferedCommand[] {
+    return this.connected ? this.#commands : [];
+  }
+
+  /** If it wants to know what is offered, tell it that this has changed. */
+  offersChanged(): void {
+    const subscription = this.#subscription;
+    if (subscription?.watchesCommands !== true) return;
+    subscription.offersAreNew = true;
+    this.#wake(subscription);
+  }
+
+  notify(message: Message): void {
+    if (this.#notices >= maximumNotices) {
+      this.close();
+      return;
+    }
+    this.#notices++;
+    this.#send(message)
+      .catch(() => undefined) // It has left.
+      .finally(() => {
+        this.#notices--;
+      });
+  }
+
+  notifyProgress(call: number, text: string): void {
+    const isWaiting = this.#progress.has(call);
+    this.#progress.set(call, text);
+    if (isWaiting) return;
+    // By the time that the client has read what came before, there may be more.
+    void this.#written
+      .then(() => {
+        const latest = this.#progress.get(call);
+        if (latest === undefined) return;
+        this.#progress.delete(call);
+        return this.#send({ type: "call-progress", call, text: latest });
+      })
+      .catch(() => undefined);
+  }
+
+  forgetProgress(call: number): void {
+    this.#progress.delete(call);
   }
 
   get inputDrafts(): DraftMode | undefined {
@@ -273,7 +342,9 @@ export class Client {
     if (this.#left) return;
     this.#left = true;
     this.#withdrawDraft();
-    const { session } = this.#options;
+    const { session, calls, offersChanged } = this.#options;
+    calls.leave(this);
+    if (this.#commands.length > 0) offersChanged();
     session.control.release(this.#holder);
     session.window.forget(this.#holder);
     // A name is given only by identifying, which gives a number, too.
@@ -384,6 +455,7 @@ export class Client {
             state: "identified",
             client: { number, name },
           });
+          if (this.#commands.length > 0) this.#options.offersChanged();
         }
         await this.#send({ type: "identified", id, client: number });
         break;
@@ -465,6 +537,49 @@ export class Client {
           id,
           ...(client !== undefined && { client }),
         });
+        break;
+      }
+      case "offer-commands": {
+        const { commands } = request;
+        const hadSome = this.#commands.length > 0;
+        this.#commands = commands;
+        const hasSome = commands.length > 0;
+        const client = hasSome ? this.#takePart().number : this.#number;
+        if (hadSome || hasSome) this.#options.offersChanged();
+        await this.#send({
+          type: "commands-offered",
+          id,
+          ...(client !== undefined && { client }),
+        });
+        break;
+      }
+      case "call":
+        await this.#call(request);
+        break;
+      case "reply":
+      case "progress":
+      case "cancel": {
+        const { call } = request;
+        const { calls } = this.#options;
+        const isTaken =
+          request.op === "reply"
+            ? calls.reply(
+                this,
+                call,
+                request.outcome,
+                request.text,
+                request.data,
+              )
+            : request.op === "progress"
+              ? calls.progress(this, call, request.text)
+              : calls.cancel(this, call);
+        if (!isTaken)
+          throw new RequestError(
+            "unknown-call",
+            `call ${call} is not open, or not for this client`,
+            id,
+          );
+        await this.#send({ type: "call-updated", id, call });
         break;
       }
       case "annotate": {
@@ -576,6 +691,43 @@ export class Client {
         await this.#send({ type: "disconnecting", id });
         break;
     }
+  }
+
+  async #call(request: Extract<Request, { op: "call" }>): Promise<void> {
+    const { id, to, timeoutMs } = request;
+    const provider = this.#options.find(to);
+    if (provider?.origin === undefined)
+      throw new RequestError("unknown-client", `no connected client ${to}`, id);
+    const command = provider.commands.find(
+      ({ name }) => name === request.command,
+    );
+    if (command === undefined)
+      throw new RequestError(
+        "unknown-command",
+        `client ${to} does not offer that command`,
+        id,
+      );
+    const caller: NamedParty = { party: this, origin: this.#takePart() };
+    let sent = Promise.resolve();
+    const call = this.#options.calls.start(
+      {
+        caller,
+        provider: { party: provider, origin: provider.origin },
+        command,
+        arguments: request.arguments,
+        ...(timeoutMs !== undefined && { timeoutMs }),
+      },
+      (number) => {
+        sent = this.#send({ type: "called", id, call: number });
+      },
+    );
+    if (call === undefined)
+      throw new RequestError(
+        "too-many-calls",
+        "wait for an earlier call to end, or cancel one",
+        id,
+      );
+    await sent;
   }
 
   #startHistory(request: HistoryRead): void {
@@ -739,7 +891,7 @@ export class Client {
   }
 
   async #subscribe(request: Subscribe): Promise<void> {
-    const { id, session: wanted, after, last, inputDrafts } = request;
+    const { id, session: wanted, after, last, inputDrafts, commands } = request;
     const { session } = this.#options;
     if (this.#subscription !== undefined)
       throw new RequestError(
@@ -759,6 +911,12 @@ export class Client {
       throw new RequestError(
         "bad-request",
         '"inputDrafts" is only for the running session',
+        id,
+      );
+    if (!isLive && commands === true)
+      throw new RequestError(
+        "bad-request",
+        '"commands" is only for the running session',
         id,
       );
     if (!isLive && last !== undefined)
@@ -781,6 +939,8 @@ export class Client {
       ...(inputDrafts !== undefined && { inputDrafts }),
       drafts: new Map(),
       suggestions: [],
+      offersAreNew: commands === true,
+      watchesCommands: commands === true,
     };
     this.#subscription = subscription;
     if (inputDrafts !== undefined)
@@ -887,6 +1047,11 @@ export class Client {
           for (const suggestion of subscription.suggestions)
             batch += encodeMessage(suggestion);
         subscription.suggestions.length = 0;
+      }
+      if (isCurrent && subscription.offersAreNew) {
+        subscription.offersAreNew = false;
+        const clients = this.#options.offers();
+        batch += encodeMessage({ type: "commands", clients });
       }
       if (batch !== "") await this.#write(batch);
       if (isCancelled()) return;

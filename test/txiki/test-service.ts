@@ -2190,4 +2190,387 @@ test("a message is one line whatever it contains", () => {
   equal(text.indexOf("\n"), text.length - 1);
 });
 
+const route = {
+  name: "route",
+  description: "Show the way to a place",
+  parameters: [{ name: "place", type: "string", required: true, rest: true }],
+};
+const explore = {
+  name: "explore",
+  description: "Look at every room",
+  mode: "task",
+};
+
+test("offers of commands are checked", () => {
+  const request = (commands: unknown) => {
+    try {
+      const text = JSON.stringify({
+        v: 1,
+        id: "o",
+        op: "offer-commands",
+        commands,
+      });
+      const parsed = parseRequest(encoder.encode(text));
+      return parsed.op === "offer-commands" && parsed.commands;
+    } catch (error) {
+      return error instanceof RequestError && error.code;
+    }
+  };
+  equal(request([]), []);
+  equal(request([route, explore]), [route, explore]);
+  // What means nothing here is left out.
+  equal(request([{ ...explore, mode: "quick", color: "red" }]), [
+    { name: "explore", description: "Look at every room" },
+  ]);
+  const choice = { name: "way", description: "One", type: ["north", "south"] };
+  equal(request([{ ...explore, parameters: [choice] }]), [
+    {
+      name: "explore",
+      description: "Look at every room",
+      parameters: [choice],
+      mode: "task",
+    },
+  ]);
+  const place = { name: "place", type: "string" };
+  for (const invalid of [
+    undefined,
+    {},
+    [null],
+    [{ ...route, name: "Route" }],
+    [{ ...route, name: "/route" }],
+    [{ ...route, name: "r".repeat(33) }],
+    [{ ...route, description: undefined }],
+    [{ ...route, description: "two\nlines" }],
+    [{ ...route, mode: "slow" }],
+    [route, route],
+    Array.from({ length: 33 }, (_, index) => ({ ...route, name: `r${index}` })),
+    [{ ...route, parameters: [{ ...place, type: "place" }] }],
+    [{ ...route, parameters: [{ ...place, type: [] }] }],
+    [{ ...route, parameters: [{ ...place, type: ["a", "a"] }] }],
+    [{ ...route, parameters: [{ ...place, required: 1 }] }],
+    [{ ...route, parameters: [{ ...place, type: "number", rest: true }] }],
+    [{ ...route, parameters: [place, place] }],
+    // Nothing can follow the rest, and what is optional comes last.
+    [{ ...route, parameters: [{ ...place, rest: true }, choice] }],
+    [{ ...route, parameters: [place, { ...choice, required: true }] }],
+    // Too much in all.
+    Array.from({ length: 32 }, (_, index) => ({
+      name: `r${index}`,
+      description: "x".repeat(200),
+      parameters: [
+        { ...place, description: "y".repeat(200) },
+        choice,
+        {
+          name: "z",
+          type: "string",
+          description: "z".repeat(200),
+        },
+      ],
+    })),
+  ])
+    equal(request(invalid), "bad-request");
+});
+
+test("calls, replies and progress are bounded", () => {
+  const code = (fields: object) => {
+    try {
+      const text = JSON.stringify({ v: 1, id: "c", ...fields });
+      parseRequest(encoder.encode(text));
+      return "ok";
+    } catch (error) {
+      return error instanceof RequestError && error.code;
+    }
+  };
+  const call = { op: "call", to: 1, command: "route" };
+  equal(code(call), "ok");
+  equal(code({ ...call, arguments: { a: "x".repeat(8184) } }), "ok");
+  equal(code({ ...call, timeoutMs: 600_000 }), "ok");
+  const reply = { op: "reply", call: 1, outcome: "done", text: "" };
+  equal(code({ ...reply, text: "one\ntwo", data: null }), "ok");
+  for (const invalid of [
+    { ...call, to: 0 },
+    { ...call, command: 1 },
+    { ...call, arguments: [] },
+    { ...call, arguments: { a: "x".repeat(8185) } },
+    { ...call, timeoutMs: 0 },
+    { ...call, timeoutMs: 600_001 },
+    { ...reply, outcome: "cancelled" },
+    { ...reply, text: undefined },
+    { ...reply, text: "\u001b[2J" },
+    { ...reply, text: "x".repeat(5000), data: "y".repeat(5000) },
+    { op: "progress", call: 1, text: "x".repeat(8193) },
+    { op: "progress", call: 0, text: "" },
+    { op: "cancel" },
+  ])
+    equal(code(invalid), "bad-request");
+});
+
+/** A provider with number 1, and a caller with number 2. */
+async function callers(harness: Harness) {
+  const provider = await harness.client();
+  const caller = await harness.client();
+  await identify(provider, "mapper", 1);
+  await identify(caller, "player", 2);
+  provider.send({ id: "o", op: "offer-commands", commands: [route, explore] });
+  equal(await provider.next(), {
+    v: 1,
+    type: "commands-offered",
+    id: "o",
+    client: 1,
+  });
+  const call = async (command = "route", fields: object = {}) => {
+    caller.send({ id: "c", op: "call", to: 1, command, ...fields });
+    const called = await caller.next();
+    if (called.type !== "called") throw new Error(brief(called));
+    const received = await provider.next();
+    if (received.type !== "call") throw new Error(brief(received));
+    equal(received.call, called.call);
+    return { number: called.call, received };
+  };
+  /** How many calls have a deadline. The session has timers of its own. */
+  const others = harness.clock.pending;
+  const deadlines = () => harness.clock.pending - others;
+  return { provider, caller, call, deadlines };
+}
+
+test("offered commands reach those who watch, and go with their client", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller } = await callers(harness);
+  const offers = async () => {
+    const message = await caller.next();
+    if (message.type !== "commands") throw new Error(brief(message));
+    return message.clients.map(({ client, commands }) => [
+      client.number,
+      client.name,
+      ...commands.map(({ name }) => name),
+    ]);
+  };
+  const idle = await harness.client();
+  idle.send({ id: "s", op: "subscribe", kinds: ["message"] });
+  await idle.until("recording");
+  const sub = { id: "s", op: "subscribe", kinds: ["message"], commands: true };
+  caller.send(sub);
+  equal(await caller.until("recording"), ["subscribed", "live", "recording"]);
+  equal(await offers(), [[1, "mapper", "route", "explore"]]);
+
+  provider.send({ id: "o", op: "offer-commands", commands: [route] });
+  equal(brief(await provider.next()), "commands-offered");
+  equal(await offers(), [[1, "mapper", "route"]]);
+  caller.send({ id: "status", op: "status" });
+  const status = await caller.next();
+  if (status.type !== "status") throw new Error("missing status");
+  equal(
+    status.status.connected.map(({ number, commands }) => [number, commands]),
+    [
+      [1, ["route"]],
+      [2, undefined],
+      [3, undefined],
+    ],
+  );
+  await identify(provider, "atlas", 1);
+  equal(await offers(), [[1, "atlas", "route"]]);
+  provider.send({ id: "o", op: "offer-commands", commands: [] });
+  equal(brief(await provider.next()), "commands-offered");
+  equal(await offers(), []);
+  provider.send({ id: "o", op: "offer-commands", commands: [explore] });
+  equal(brief(await provider.next()), "commands-offered");
+  equal(await offers(), [[1, "atlas", "explore"]]);
+  provider.leave();
+  equal(await offers(), []);
+
+  // Others are not told, and the history knows nothing of it.
+  idle.send({ id: "u", op: "unsubscribe" });
+  equal(brief(await idle.next()), "unsubscribed");
+  idle.send({ ...sub, session: earlier });
+  equal(brief(await idle.next()), "error s unknown-session");
+  equal(
+    (await recorded(harness)).some(({ kind }) => kind.startsWith("call")),
+    false,
+  );
+  for (const client of [caller, idle]) client.leave();
+});
+
+test("a call reaches its provider, and the reply its caller", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller, call, deadlines } = await callers(harness);
+  const place = { place: "Market Square" };
+  const { number, received } = await call("route", { arguments: place });
+  equal(received, {
+    v: 1,
+    type: "call",
+    call: number,
+    client: { number: 2, name: "player" },
+    command: "route",
+    arguments: place,
+  });
+  equal(deadlines(), 1);
+  // Only those two have a part in it.
+  caller.send({
+    id: "r",
+    op: "reply",
+    call: number,
+    outcome: "done",
+    text: "",
+  });
+  equal(brief(await caller.next()), "error r unknown-call");
+  provider.send({ id: "x", op: "cancel", call: number });
+  equal(brief(await provider.next()), "error x unknown-call");
+
+  provider.send({ id: "p", op: "progress", call: number, text: "Looking" });
+  equal(brief(await provider.next()), "call-updated");
+  equal(await caller.next(), {
+    v: 1,
+    type: "call-progress",
+    call: number,
+    text: "Looking",
+  });
+  const reply = { call: number, outcome: "done", text: "3 steps", data: [3] };
+  provider.send({ id: "r", op: "reply", ...reply });
+  equal(await provider.next(), {
+    v: 1,
+    type: "call-updated",
+    id: "r",
+    call: number,
+  });
+  equal(await caller.next(), { v: 1, type: "call-ended", ...reply });
+  equal(deadlines(), 0);
+  // It cannot end again.
+  for (const op of ["reply", "progress"]) {
+    provider.send({ id: "r", op, ...reply });
+    equal(brief(await provider.next()), "error r unknown-call");
+  }
+  caller.send({ id: "x", op: "cancel", call: number });
+  equal(brief(await caller.next()), "error x unknown-call");
+
+  const [first, second] = (await recorded(harness)).slice(-2);
+  equal(
+    [first, second].map((event) => {
+      const { kind, client } = event ?? {};
+      return [kind, client?.name];
+    }),
+    [
+      ["call", "player"],
+      ["call-ended", "mapper"],
+    ],
+  );
+  if (second?.kind !== "call-ended") throw new Error("missing end");
+  equal([second.call, second.text, second.data], [number, "3 steps", [3]]);
+
+  // Reading the history again calls nothing.
+  provider.send({ id: "s", op: "subscribe", after: 0, kinds: ["call"] });
+  equal(await provider.until("recording"), [
+    "subscribed",
+    `replay ${number} call`,
+    "live",
+    "recording",
+  ]);
+  equal(harness.upstream.sent, []);
+  for (const client of [provider, caller]) client.leave();
+});
+
+test("a call that cannot be made says why", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller, call } = await callers(harness);
+  const fails = async (fields: object, code: string) => {
+    caller.send({ id: "c", op: "call", to: 1, command: "route", ...fields });
+    equal(brief(await caller.next()), `error c ${code}`);
+  };
+  await fails({ to: 9 }, "unknown-client");
+  await fails({ to: 2 }, "unknown-command");
+  await fails({ command: "fly" }, "unknown-command");
+  const open = [];
+  for (let count = 0; count < 16; count++) open.push(await call());
+  await fails({}, "too-many-calls");
+  provider.send({
+    id: "r",
+    op: "reply",
+    call: open[0]?.number,
+    outcome: "failed",
+    text: "No such place.",
+  });
+  equal(brief(await provider.next()), "call-updated");
+  equal(brief(await caller.next()), "call-ended");
+  await call();
+  for (const client of [provider, caller]) client.leave();
+});
+
+test("a call ends when time runs out, on request, or when either end leaves", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller, call, deadlines } = await callers(harness);
+  const ended = async () => {
+    const message = await caller.next();
+    return message.type === "call-ended" ? message.outcome : brief(message);
+  };
+  const stopped = async () => {
+    const message = await provider.next();
+    return message.type === "call-stopped" ? message.reason : brief(message);
+  };
+  await call();
+  harness.clock.advance(29_999);
+  await settle();
+  harness.clock.advance(1);
+  equal([await ended(), await stopped()], ["timed-out", "timed-out"]);
+  // A task may take as long as it likes, unless the caller says otherwise.
+  const task = await call("explore");
+  harness.clock.advance(3_600_000);
+  caller.send({ id: "x", op: "cancel", call: task.number });
+  equal([await ended(), await stopped()], ["cancelled", "cancelled"]);
+  equal(brief(await caller.next()), "call-updated");
+  await call("explore", { timeoutMs: 5 });
+  harness.clock.advance(5);
+  equal([await ended(), await stopped()], ["timed-out", "timed-out"]);
+
+  await call("explore");
+  const other = await harness.client();
+  other.send({ id: "c", op: "call", to: 1, command: "explore" });
+  equal(brief(await other.next()), "called");
+  equal(brief(await provider.next()), "call");
+  other.leave();
+  equal(await stopped(), "cancelled");
+  provider.leave();
+  equal(await ended(), "provider-left");
+  await settle();
+  equal(
+    (await recorded(harness)).flatMap((event) =>
+      event.kind === "call-ended"
+        ? [[event.outcome, event.client?.number]]
+        : [],
+    ),
+    [
+      ["timed-out", undefined],
+      ["cancelled", 2],
+      ["timed-out", undefined],
+      ["cancelled", 3],
+      ["provider-left", 1],
+    ],
+  );
+  equal(deadlines(), 0);
+  caller.leave();
+});
+
+test("a slow caller gets only the latest progress, and the kernel stops cleanly", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller, call } = await callers(harness);
+  const { number } = await call("explore");
+  // The caller reads nothing while these arrive.
+  for (let step = 1; step <= 300; step++) {
+    provider.send({ id: "p", op: "progress", call: number, text: `${step}` });
+    equal(brief(await provider.next()), "call-updated");
+  }
+  const texts: string[] = [];
+  while (texts.at(-1) !== "300") {
+    const message = await caller.next();
+    if (message.type !== "call-progress") throw new Error(brief(message));
+    texts.push(message.text);
+  }
+  equal(texts.length <= 3, true);
+  // Open calls end in the history before it is closed.
+  harness.service.endClients();
+  equal(
+    (await recorded(harness)).some(({ kind }) => kind === "call-ended"),
+    true,
+  );
+  for (const client of [provider, caller]) client.leave();
+});
+
 await runSuite();

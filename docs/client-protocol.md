@@ -17,16 +17,16 @@ Try it from a shell:
 
 A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.
 
-| `op`               | Fields                                                      | Answer                                                    |
-| ------------------ | ----------------------------------------------------------- | --------------------------------------------------------- |
-| `status`           |                                                             | `status`                                                  |
-| `identify`         | `name`                                                      | `identified`, with `client`                               |
-| `sessions`         |                                                             | `sessions`: every saved session                           |
-| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, all optional | `subscribed`, then events                                 |
-| `unsubscribe`      |                                                             | `unsubscribed`. No events follow it                       |
-| `advertise-topics` | `topics`                                                    | `topics-advertised`, with the client number when assigned |
-| `get-event`        | `seq`                                                       | `event-result`, one history item                          |
-| `history`          | `before`, optional `limit`, `kinds`, `topics`               | `history`, one page of older events                       |
+| `op`               | Fields                                                                                 | Answer                                                    |
+| ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `status`           |                                                                                        | `status`                                                  |
+| `identify`         | `name`                                                                                 | `identified`, with `client`                               |
+| `sessions`         |                                                                                        | `sessions`: every saved session                           |
+| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, `inputDrafts`, `commands`, all optional | `subscribed`, then events                                 |
+| `unsubscribe`      |                                                                                        | `unsubscribed`. No events follow it                       |
+| `advertise-topics` | `topics`                                                                               | `topics-advertised`, with the client number when assigned |
+| `get-event`        | `seq`                                                                                  | `event-result`, one history item                          |
+| `history`          | `before`, optional `limit`, `kinds`, `topics`                                          | `history`, one page of older events                       |
 
 To identify or rename your connection, send `identify` with a name of 1 to 64 Unicode code points. Unicode control characters and unpaired surrogates are invalid. Names are display labels and may be shared by several clients. Repeating the current name returns `identified` without adding an event. The reply's `client` is the connection's number. See [Client numbers](#client-numbers).
 
@@ -131,12 +131,44 @@ On a subscription to the running session, set `inputDrafts` to `"watch"` to rece
 - **`suggest-input` request.** Send `to` (a connected editor's client number), `text`, and optionally `baseRevision`. `suggestion-forwarded` contains an opaque `suggestion` token for the queued delivery. The editor receives `input-suggestion` with the token, its sender's `client`, the proposed `text`, and any `baseRevision`. The editor decides whether to offer or accept it. Only a subsequent draft snapshot carrying the token reports that the editor applied it.
 - Draft and suggestion text accepts empty text and has a limit of 4094 UTF-8 bytes without control characters, unpaired surrogates or line separators. A stale draft revision returns `stale-draft`. An unsuitable editor returns `not-an-editor`, and a full suggestion queue returns `backlog`. While Telnet ECHO hides input, visible draft publication and suggestions return `input-hidden`. Neither operation sends to the game or requires a grant.
 
+### Offering and calling commands
+
+A client can offer commands for the other clients to call. A mapper could offer `route`, for example, and a player's client could list it and call it. The kernel passes calls on and gives the commands no meaning. Nothing here is sent to the game, and no request needs a grant.
+
+| `op`             | Fields                                                              | Answer                                            |
+| ---------------- | ------------------------------------------------------------------- | ------------------------------------------------- |
+| `offer-commands` | `commands`                                                          | `commands-offered`, with the client number if any |
+| `call`           | `to`, `command`, `arguments` and `timeoutMs`, the last two optional | `called`, with the number of the `call`           |
+| `cancel`         | `call`                                                              | `call-updated`                                    |
+| `progress`       | `call`, `text`                                                      | `call-updated`                                    |
+| `reply`          | `call`, `outcome`, `text`, optional `data`                          | `call-updated`                                    |
+
+```jsonl
+{"v":1,"id":"o","op":"offer-commands","commands":[{"name":"route","description":"Show the way to a place","parameters":[{"name":"place","type":"string","required":true,"rest":true}]}]}
+{"v":1,"id":"o","type":"commands-offered","client":4}
+```
+
+- **Offering.** Each list replaces the client's last one, and an empty list withdraws it, as does leaving. There can be 32 commands in 16 KiB. A command has:
+  - `name`: a lowercase letter and then up to 31 lowercase letters, digits and hyphens.
+  - `description`: one line of up to 200 characters.
+  - `parameters`, optional: up to 16, in the order in which a user types them. Each has a `name` like a command's and a `type`, which is `"string"`, `"number"`, `"boolean"` or a list of the only strings allowed. It can have a `description`, and be `required` or take the `rest` of a line, spaces included. Required ones come first, and only the last one, a string, can take the rest.
+  - `mode`, optional: `"quick"`, the default, or `"task"`, for something that goes on until it is finished or cancelled.
+- **Finding commands.** On a subscription to the running session, set `commands` to `true`. After `live`, and at every change, you get a `commands` message with all that is offered now. It has `clients`, a list of `client` and `commands`. `status.connected[].commands` has only the names.
+- **Calling.** Name the client and one of its commands. `arguments` is a JSON object by the names of the parameters, of up to 8 KiB. The kernel does not compare it with what was offered, so the provider has to. A client can have 16 calls open. A quick command is given 30 seconds and a task has no limit, unless `timeoutMs` says otherwise, up to 10 minutes.
+- **Being called.** The provider gets a `call` message with the number of the `call`, the `client` that called, the `command` and the `arguments`. It comes whether or not the provider has a subscription. Send `reply` once, with an `outcome` of `done` or `failed` and a `text` for people, which can have line breaks. `data` can have any JSON for programs. Both together can have 8 KiB. `progress` can come before it, any number of times. A slow caller may get only the latest.
+- **The end of a call.** The caller always gets one `call-ended`, with an `outcome`: `done` or `failed` from the provider, `cancelled`, `timed-out`, or `provider-left`. If the caller cancels or leaves, or time runs out, the provider gets `call-stopped` with a `reason` of `cancelled` or `timed-out`. A call is never repeated or given to another client.
+- **In the history.** Events of the kinds `call` and `call-ended` record both, with the client that caused each. The number of a call is the `seq` of its `call` event. Offers and progress are not recorded. **Act only on `call` messages, never on `call` events,** which are also read again in replays.
+
+[`examples/command-client.ts`](../examples/command-client.ts) can offer commands and call them.
+
 ### Errors
 
 | `code`                                 | Cause                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------ |
 | `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                                         |
 | `unknown-session`, `bad-position`      | No such session, or `after`, `before`, `replyTo` or `seq` is outside its range |
+| `unknown-command`, `unknown-call`      | The client offers no such command, or the call is not open or not yours        |
+| `too-many-calls`                       | You have 16 calls open                                                         |
 | `unknown-client`                       | The addressed client number is absent from the connected roster                |
 | `already-subscribed`, `not-subscribed` | See `subscribe`                                                                |
 | `history-busy`                         | A history page or exact lookup is already pending on this connection           |
@@ -171,7 +203,7 @@ On a subscription to the running session, set `inputDrafts` to `"watch"` to rece
 
 ### Client numbers
 
-A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics`, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics` or `offer-commands`, a `call` that can be made, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 
