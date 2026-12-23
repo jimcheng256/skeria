@@ -6,7 +6,7 @@ A session lasts as long as its connection to the game. When that ends, for whate
 
 ## Build
 
-You need macOS, Node.js, and [txiki.js](https://txikijs.org) 26.11.0 as `tjs`.
+You need macOS, Node.js 26, and [txiki.js](https://txikijs.org) 26.11.0 as `tjs`.
 
 ```sh
 npm install

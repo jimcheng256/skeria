@@ -221,7 +221,9 @@ for (const manner of ["whole", "one byte at a time"])
     const game = await connection();
     game.setNoDelay(true);
     const received: number[] = [];
-    game.on("data", (bytes) => received.push(...bytes));
+    game.on("data", (bytes) => {
+      if (typeof bytes !== "string") received.push(...bytes);
+    });
 
     const client = createConnection(join(root, "run/skeria/demo.sock"));
     t.after(() => client.destroy());
@@ -290,7 +292,9 @@ test("packets may end anywhere in an option", async (t) => {
   const game = await connection();
   game.setNoDelay(true);
   let received: number[] = [];
-  game.on("data", (bytes) => received.push(...bytes));
+  game.on("data", (bytes) => {
+    if (typeof bytes !== "string") received.push(...bytes);
+  });
   const bytes = Uint8Array.from(everyOption);
 
   // The first round agrees on a character set. The second is the one to match.

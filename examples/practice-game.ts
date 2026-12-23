@@ -48,7 +48,8 @@ export class Player {
     this.#socket = socket;
     socket.on("error", () => undefined);
     socket.on("data", (bytes) => {
-      this.#receive(bytes);
+      // It is text only after setEncoding().
+      if (typeof bytes !== "string") this.#receive(bytes);
     });
     this.#send("Welcome to the practice game.\r\n");
     this.command(WILL, END_OF_RECORD);

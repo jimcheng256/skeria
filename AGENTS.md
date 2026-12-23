@@ -17,7 +17,7 @@ These instructions apply throughout this repository.
 
 ## Implementation
 
-- Target txiki.js 26.11.0 on macOS, on this machine only; Linux and Windows come later. Use strict TypeScript, ESM, Web-standard APIs and `Uint8Array`; isolate runtime-specific code. Keep Linux and Windows in mind when abstracting it, but do not let them block current work. Node.js may be used for tooling and tests.
+- Target txiki.js 26.11.0 on macOS, on this machine only; Linux and Windows come later. Use strict TypeScript, ESM, Web-standard APIs and `Uint8Array`; isolate runtime-specific code. Keep Linux and Windows in mind when abstracting it, but do not let them block current work. Node.js 26 may be used for tooling and tests.
 - Do not add or upgrade npm packages, including dev dependencies, without the user's explicit approval.
 - Keep the kernel focused on transport, protocol processing, journal, IPC and command authority. Keep UI, game-specific interpretation, mapping and scripting out of the session kernel process.
 - Preserve ordering, bounded queues, cancellation, backpressure and explicit control transfer. Replay must never send upstream commands.

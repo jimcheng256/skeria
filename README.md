@@ -10,7 +10,7 @@ Skeria's program, `ske`, also provides a lightweight terminal client, so you can
 
 ## Try it
 
-You need macOS, Node.js and [txiki.js](https://txikijs.org) 26.11.0 as `tjs`.
+You need macOS, Node.js 26 and [txiki.js](https://txikijs.org) 26.11.0 as `tjs`.
 
 ```sh
 npm install
