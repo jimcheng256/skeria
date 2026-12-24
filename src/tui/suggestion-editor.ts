@@ -19,6 +19,8 @@ export class SuggestionEditor extends Editor {
     const suggestion = this.suggestion;
     if (suggestion === undefined) return lines;
     const draft = this.getText();
+    // Tab could wipe out a draft by mistake, so it works only without one.
+    const keys = draft === "" ? "Tab or Ctrl+Y" : "Ctrl+Y";
     const cursor = this.getCursor();
     if (
       cursor.line === 0 &&
@@ -40,14 +42,21 @@ export class SuggestionEditor extends Editor {
             dim(suffix.slice(first.segment.length)) +
             " ".repeat(padding);
           return [
-            truncateToWidth(dim("Ctrl+Y accepts suggestion"), width),
+            truncateToWidth(dim(`${keys} accepts suggestion`), width),
             ...lines,
           ];
         }
       }
     }
     return [
-      truncateToWidth(dim(`Ctrl+Y to replace: ${suggestion}`), width),
+      truncateToWidth(
+        dim(
+          draft === ""
+            ? `${keys} accepts: ${suggestion}`
+            : `${keys} to replace: ${suggestion}`,
+        ),
+        width,
+      ),
       ...lines,
     ];
   }

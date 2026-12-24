@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -175,6 +176,36 @@ test("the draft demo observes the TUI and suggests edits without submitting them
     assert.ok(waited < 5000, "submit did not reach the practice game");
     await sleep(10);
   }
+
+  // Tab takes over a suggestion as well, but only while nothing is typed. The
+  // demo suggests only changes to a draft, so this goes without it.
+  const suggest = connect(join(root, "run/skeria/demo.sock"));
+  t.after(() => suggest.destroy());
+  const offer = () =>
+    suggest.write(
+      `${JSON.stringify({ v: 1, id: "s", op: "suggest-input", to: Number(number), text: "north" })}\n`,
+    );
+  const looked = player.lines.length;
+  offer();
+  await tui.until("Tab or Ctrl+Y accepts suggestion");
+  tui.type("no");
+  offer();
+  await tui.until(/^Ctrl\+Y accepts suggestion/m);
+  tui.type("\t");
+  await sleep(200);
+  assert.ok(tui.has("Ctrl+Y accepts suggestion"), "Tab leaves the draft alone");
+  tui.press("ctrl+c");
+  await tui.until(() => !tui.has("Ctrl+Y"), "no suggestion");
+  offer();
+  await tui.until("Tab or Ctrl+Y accepts suggestion");
+  tui.type("\t");
+  await tui.until(
+    () => tui.has("north") && !tui.has("Ctrl+Y"),
+    "the suggestion as a draft",
+  );
+  await sleep(200);
+  assert.equal(player.lines.length, looked, "Tab does not send it");
+  tui.press("ctrl+c");
 
   await ok("stop", "demo");
   await observer.exits();

@@ -302,19 +302,20 @@ Your terminal must be able to tell Ctrl-Shift-F from Ctrl-F. Terminal.app cannot
 
 These work as in many shells. Alt is the Option key, which some terminals send only if you turn that on in their settings.
 
-| Key                                                                  | What it does                                                                                                             |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Left and Right, or Ctrl-B and Ctrl-F                                 | Move by one character                                                                                                    |
-| Alt-Left and Alt-Right, Ctrl-Left and Ctrl-Right, or Alt-B and Alt-F | Move by one word                                                                                                         |
-| Home and End, or Ctrl-A and Ctrl-E                                   | Go to the start or the end of the line                                                                                   |
-| Ctrl-] or Ctrl-Alt-], then a character                               | Goes to the next or the previous place with that character                                                               |
-| Backspace and Delete                                                 | Delete one character. Ctrl-D also deletes the next one, if you have typed something                                      |
-| Ctrl-W or Alt-Backspace                                              | Deletes the word before the cursor                                                                                       |
-| Alt-D or Alt-Delete                                                  | Deletes the word after the cursor                                                                                        |
-| Ctrl-U and Ctrl-K                                                    | Delete to the start or the end of the line                                                                               |
-| Ctrl-Y                                                               | Puts back what one of the keys for words and lines deleted. Alt-Y right after it goes on to what was deleted before that |
-| Ctrl-- (Ctrl and the minus key)                                      | Undoes the last change                                                                                                   |
-| Shift-Enter or Ctrl-J                                                | Starts another line. Enter then sends each line as a command                                                             |
+| Key                                                                  | What it does                                                                                                                 |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Left and Right, or Ctrl-B and Ctrl-F                                 | Move by one character                                                                                                        |
+| Alt-Left and Alt-Right, Ctrl-Left and Ctrl-Right, or Alt-B and Alt-F | Move by one word                                                                                                             |
+| Home and End, or Ctrl-A and Ctrl-E                                   | Go to the start or the end of the line                                                                                       |
+| Ctrl-] or Ctrl-Alt-], then a character                               | Goes to the next or the previous place with that character                                                                   |
+| Backspace and Delete                                                 | Delete one character. Ctrl-D also deletes the next one, if you have typed something                                          |
+| Ctrl-W or Alt-Backspace                                              | Deletes the word before the cursor                                                                                           |
+| Alt-D or Alt-Delete                                                  | Deletes the word after the cursor                                                                                            |
+| Ctrl-U and Ctrl-K                                                    | Delete to the start or the end of the line                                                                                   |
+| Ctrl-Y                                                               | Puts back what one of the keys for words and lines deleted. Alt-Y right after it goes on to what was deleted before that     |
+| Tab                                                                  | With an empty input, takes over a suggestion from another client, without sending it. In a list, fills in the selected entry |
+| Ctrl-- (Ctrl and the minus key)                                      | Undoes the last change                                                                                                       |
+| Shift-Enter or Ctrl-J                                                | Starts another line. Enter then sends each line as a command                                                                 |
 
 While the game hides what you type, only Backspace and Ctrl-U edit it. Ctrl-U clears all of it.
 
@@ -397,7 +398,7 @@ ske play demo
 
 Run these in separate terminals. Log in to the practice game and type `look` in the TUI without submitting it. The watcher shows the editor's client number and revision. Drafts are shared with other opted-in clients when one is already watching at attachment time. The watcher sees withdrawals on submit or clear and receives no text while the game hides input.
 
-1. In the watcher, type `suggest CLIENT look north`, replacing `CLIENT` with the TUI's number. The TUI shows the extra text in dim type. Press Ctrl+Y to apply it. The watcher prints the suggestion token and the applied revision.
+1. In the watcher, type `suggest CLIENT look north`, replacing `CLIENT` with the TUI's number. The TUI shows the extra text in dim type. Press Ctrl+Y to apply it. If your input is empty, Tab does the same. The watcher prints the suggestion token and the applied revision.
 2. Try `suggest CLIENT examine fountain` for a full replacement. The TUI keeps your draft visible and shows the replacement above it. Ctrl+Y applies the replacement. Without an eligible preview, Ctrl+Y keeps its editor yank behavior.
 3. Change the draft, then try `suggest-at CLIENT REVISION look` with an older revision. The new typing stays in place. Press Enter when you want to send the text actually in the input box.
 

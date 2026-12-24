@@ -1270,7 +1270,7 @@ class SessionScreen {
       else if (this.#isHidden) this.#secret.clear();
       else editor.setText("");
     } else if (matchesKey(key, "ctrl+d") && isEmpty) this.#screen.close();
-    else if (matchesKey(key, "ctrl+y")) {
+    else if (matchesKey(key, "ctrl+y") || (isEmpty && matchesKey(key, "tab"))) {
       if (!this.#acceptSuggestion()) return false;
     } else if (matchesKey(key, "ctrl+t")) this.#changeControl();
     else if (matchesKey(key, "ctrl+shift+o")) this.#history?.load();
