@@ -128,6 +128,17 @@ From the [workplan](archive/participant-numbers/workplan.md#decisions-in-this-pl
 2. **It does not use TCP keepalive.** txiki.js lets a program set only the first delay. After that, libuv sends a probe each second and gives up after ten, so a short loss of the network would end a quiet session. A NOP is ordinary data, which TCP goes on sending for longer.
 3. **A NOP is not recorded,** because it is neither input nor a change of state. None is sent while something else is waiting to be sent.
 
+## 2026-12-23: Client commands, activities and lent control
+
+Details are in the archived workplans for [client commands](archive/client-commands/workplan.md) and [activities](archive/activities/workplan.md).
+
+1. **The kernel only routes** commands and activities. It checks shapes, sizes and limits, and gives neither a meaning.
+2. **Calls, their results and activities are saved.** Offers, progress and completions are not. A provider gets calls as messages of their own and never from the history, so replay cannot run a command.
+3. **Every call and every activity ends once.** The kernel ends those of a client that leaves.
+4. **Stopping is a request** to the owner, which ends its activity itself. `/stop` in the TUI is for calls and activities.
+5. **Lines that begin with `/` never reach the game** from the TUI, unless they are written as `\/`.
+6. **Control is lent by the TUI, not by the kernel.** The TUI takes control back once a client that it called has released it. The first Ctrl-T asks that client to stop, and the second takes control at once.
+
 ## Future concerns
 
 Not to be addressed now.

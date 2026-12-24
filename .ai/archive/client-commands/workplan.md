@@ -1,6 +1,13 @@
 # Workplan for client commands and the slash menu
 
-Agreed 2026-12-23. Based on `ec3b7e6`, on the branch `feat/client-commands`.
+**Status:** Complete, 2026-12-23. The user approved it for merging. Based on `ec3b7e6`, and merged onto `main` by fast-forward.
+
+| Commit | Change |
+| --- | --- |
+| `cf18846` | Increment 1, offers and calls |
+| `fb3b8b3`, `f122569` | Increment 2, the menu |
+| `7f903e8` | Increment 3, completion of arguments |
+| `df32e75` | Tab accepts a suggestion while the input is empty |
 
 ## Goal
 

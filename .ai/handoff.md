@@ -4,7 +4,7 @@ Updated 2026-12-23
 
 ## Where things stand
 
-Twelve workplans are complete and archived:
+Fourteen workplans are complete and archived:
 
 - [The first release](archive/first-release/workplan.md), stages 0 to 9.
 - [Limits on saved history and logs](archive/history-limits/workplan.md): session sizes, `ske remove`, `ske prune`, a limit on logs, and tests on a disk that is really full.
@@ -18,8 +18,8 @@ Twelve workplans are complete and archived:
 - [Inspect saved sessions](archive/session-inspect/workplan.md). `ske inspect SESSION` summarizes saved history, storage, lines, protocol signals and workload. The usage guide shows how to follow report references into replay and use the findings to build external clients.
 - [Client messaging demo](archive/messaging-demo/workplan.md). A Node example posts broadcasts and direct replies. The walkthrough and packaged test exercise plain play, the TUI, and the Telnet bridge against the practice game.
 - [Annotations and input drafts](archive/annotations-and-input-drafts/workplan.md). Clients can annotate journal entries, fetch one event, filter by topic and advertise topics. The TUI shares its unsent input with clients that watch drafts, and Ctrl-Y accepts a suggestion into the input box. Three Node examples show these. Notifying publishers about subscriber demand is left for later.
-
-Under way on `feat/client-commands`: [commands that clients offer to each other](client-commands/workplan.md), and a slash menu for them in the TUI. The kernel's part and the menu are built. Completion of arguments is built, too. [Activities](activities/workplan.md) follow on the same branch: what a client is doing, shown in a pinned block. The kernel's part and the TUI are built. The first user of it, the position pane of skeria-lostsouls, comes next.
+- [Client commands](archive/client-commands/workplan.md). Clients offer commands that others call, and the TUI lists them in a slash menu, with completion of arguments.
+- [Activities](archive/activities/workplan.md). A client shows what it is doing in a block that the TUI pins below the output, and `/stop` asks it to stop. A client that was called can borrow control from the TUI and give it back. The position pane of skeria-lostsouls is the first to use all this.
 
 A [spike](../notebooks/pi-tui-txiki/.ai/workplan.md) is finished, too. It asked whether a full terminal client could use Pi TUI on txiki.js. Its [report](../notebooks/pi-tui-txiki/.ai/stage-5-report.md) says yes, and recommends a separate program with an exact version of Pi TUI. Its code and notes stay in `notebooks/pi-tui-txiki/` and are no part of `ske`. The built-in TUI took over the parts that were needed.
 
@@ -45,6 +45,8 @@ Smaller items and ideas left over from the first workplan:
 - Double, curly, dotted and dashed underlines in the TUI, which are drawn as single ones. Pi TUI does not understand their codes where it wraps a line, and can lose the color as well. `plainUnderlines` in `src/cli/render.ts` is the workaround. Wrapping the plain text ourselves and then styling each row would fix it. The user may not want this fixed
 - [Compressing saved history](history-compression.md), for which there is a draft design
 - Tools that turn a saved session into plain text, ANSI text or HTML for reading later
+- For client commands: general shared keys, `ske call` on the command line, an MCP adapter, and slash commands in plain play and the bridge
+- A chat client that sends without control, such as with a pledge about its commands that the kernel can check. See [activities](archive/activities/workplan.md)
 - Richer observers, mappers and script hosts, one at a time
 - Access from another computer, first by way of a remote terminal session
 - Encodings other than UTF-8 and US-ASCII, each with its own filter

@@ -1,6 +1,16 @@
 # Workplan for activities
 
-Agreed 2026-12-23. The look, the kernel's part and the TUI are built. It follows the [client commands](../client-commands/workplan.md), whose rules it reuses.
+**Status:** Complete, 2026-12-23. The user approved it for merging. It was merged onto `main` by fast-forward.
+
+| Commit | Change |
+| --- | --- |
+| `002db4d` | Increment 1, the look, in `notebooks/activity-look/` |
+| `265f64e` | Increment 2, the kernel |
+| `eb2ebda`, `5d1f06d` | Increment 3, the TUI, and what the colors mean |
+| `9867f23` in skeria-lostsouls | Increment 4, the position pane |
+| `e662093` | `causedBy` on `send`, and lending control |
+
+It follows the [client commands](../client-commands/workplan.md), whose rules it reuses.
 
 ## Goal
 
@@ -189,9 +199,9 @@ Each ends with all checks and the user's review before committing.
 1. **A look first.** Done on 2026-12-23, with a program that drew the block from made-up states over scrolling text. The user chose the bar over a frame and a gauge, and found three rows, the warning states, the single row on small screens and the shift of the output good. The program stays in `notebooks/activity-look/` for reference.
 2. **The kernel.** Built, in `src/service/activities.ts`: requests, events, limits, stopping, cleanup, `examples/`, `docs/client-protocol.md`.
 3. **The TUI.** Built, in `src/tui/activity-board.ts`: the pinned block, the line at the end, `/stop`, `docs/usage.md`.
-4. **The position pane:** the route as an activity.
+4. **The position pane:** the route as an activity. Built in skeria-lostsouls.
 
-## Open questions
+## Open questions at the time
 
 1. **Does every ended activity deserve a line?** Proposed: yes, unless the owner ends it with an empty `summary`. A route that was replaced after a second would be noise.
 2. **What does a restart of the pane look like?** With Ctrl-R its connection ends, so its activity would end as `client-left` and a new one would start: two entries for one route. Proposed: accept it at first.
