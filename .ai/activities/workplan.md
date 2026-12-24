@@ -173,6 +173,15 @@ These differ from the design above, or settle what it left open:
 - **The line at the end is missing** if the owner gave neither a summary nor a reason. If the owner left, there always is one.
 - **`/stop` takes a part of the title.** An activity stands for the call that caused it, so that one thing is not listed twice.
 
+### Lending control
+
+Built on 2026-12-23 for `/goto` of skeria-lostsouls, the first client that drives.
+
+- **`send` takes `causedBy`,** and the `input` event keeps it.
+- **`ske play` lends control** without a change to the protocol. If a client that it has called takes control, `ske play` waits, and takes control back once the recorded `control` event says that this client released it. Leaving releases it, too. A client that was not called keeps what it took.
+- **Ctrl-T asks first.** With its control gone, a client could not send what it takes to stop well, such as the game's own command for that. So the first Ctrl-T is a `stop-activity`, and only the second takes control.
+- `examples/drive-client.ts` shows how such a client behaves.
+
 ## Increments
 
 Each ends with all checks and the user's review before committing.
