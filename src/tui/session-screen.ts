@@ -28,6 +28,7 @@ import {
   trimScrollback,
 } from "./history-backfill.ts";
 import { findRunning, reconnect, type Running } from "../cli/reconnect.ts";
+import { ActivityBoard } from "./activity-board.ts";
 import { Secret } from "./secret.ts";
 import {
   escapeSlash,
@@ -37,11 +38,14 @@ import {
   type BuiltIn,
   type Complete,
   type SlashAction,
+  type Stoppable,
 } from "./slash-commands.ts";
 import { bold, dim } from "./styles.ts";
 import type { Entry } from "./virtual-list.ts";
 
 const draftInterval = 250;
+/** How long an activity may go on after it was asked to stop. */
+const stopPatience = 5_000;
 
 /** What a session shows, and the size the game is told, which it does not. */
 const shownKinds = [...readableKinds, "window"] as const;
@@ -207,6 +211,9 @@ class SessionScreen {
    */
   readonly #calls = new Map<string, { text: string; call?: number }>();
   #callCount = 0;
+  readonly #board: ActivityBoard;
+  /** For the activities that were asked to stop here. */
+  readonly #stopTimers = new Set<ReturnType<typeof setTimeout>>();
   /** Whether the client in control may lend its size, so this one does. */
   #follows = false;
   /** The width the game was told last, as far as this screen knows. */
@@ -223,6 +230,9 @@ class SessionScreen {
       plainUnderlines: true,
     });
     this.#screen = options.screen;
+    this.#board = new ActivityBoard(options.color);
+    this.#slash.running = () => this.#stoppable();
+    this.#screen.pinned = (width, rows) => this.#board.draw(width, rows);
     this.#commands = this.#newCommands();
     if (historyBackfillMode === HistoryBackfillMode.AtTop)
       this.#screen.list.onViewportSettled = () => {
@@ -355,6 +365,7 @@ class SessionScreen {
       kinds: shownKinds,
       inputDrafts: "edit",
       commands: true,
+      activities: true,
     });
     // Lent first, so that gaining control applies it at once.
     await this.#lend();
@@ -370,6 +381,7 @@ class SessionScreen {
   /** Stop what goes on in the background, and close the session shown. */
   dispose(): void {
     this.#resetDrafts();
+    this.#stopWaiting();
     this.#history?.close();
     const { name } = this.#state;
     if (name === "reconnecting" || name === "rejoining")
@@ -655,6 +667,7 @@ class SessionScreen {
       kinds: shownKinds,
       inputDrafts: "edit",
       commands: true,
+      activities: true,
     });
     this.#history?.rejoined();
     await this.#lend();
@@ -719,6 +732,13 @@ class SessionScreen {
         )
           this.#showSuggestion(message);
         return;
+      case "activities":
+        this.#changeBoard(() => {
+          this.#board.reset(message.activities);
+        });
+        return;
+      case "activity-updated":
+        return;
       case "commands":
         this.#slash.offers = message.clients;
         return;
@@ -759,6 +779,10 @@ class SessionScreen {
       }
       case "event": {
         const { event, replay } = message;
+        if (event.kind.startsWith("activity"))
+          this.#changeBoard(() => {
+            this.#board.observe(event);
+          });
         // A finished line takes the place of the unfinished one.
         if (event.kind === "line") {
           this.#tailText = "";
@@ -847,6 +871,8 @@ class SessionScreen {
     this.#calls.clear();
     for (const answer of [...this.#questions.values()]) answer([]);
     this.#slash.offers = [];
+    this.#stopWaiting();
+    this.#board.reset();
   }
 
   /** Every question ends: the kernel answers each, even if nobody else does. */
@@ -891,6 +917,7 @@ class SessionScreen {
     scroll.scrollToEnd();
     this.#say("");
     if (action.type === "call") this.#call(text, action);
+    else if (action.type === "stop") this.#stop(action.what);
     else this.#runBuiltIn(action.name);
   }
 
@@ -905,7 +932,62 @@ class SessionScreen {
     void this.#current.request("call", fields).catch(() => undefined);
   }
 
-  #runBuiltIn(name: BuiltIn): void {
+  /** Rows that come or go move the output, which ends a selection in it. */
+  #changeBoard(change: () => void): void {
+    const { columns, rows } = this.#screen.tui.terminal;
+    const height = () => this.#board.draw(columns, rows).length;
+    const before = height();
+    change();
+    if (height() !== before) this.#screen.tui.resetTextSelection();
+  }
+
+  /** An activity stands for the call that it came from. */
+  #stoppable(): Stoppable[] {
+    const { running } = this.#board;
+    const causes = new Set(running.map(({ causedBy }) => causedBy));
+    return [
+      ...[...this.#calls.values()].flatMap(({ text, call }) =>
+        call === undefined || causes.has(call)
+          ? []
+          : [{ kind: "call" as const, number: call, title: text }],
+      ),
+      ...running.map(({ activity, status }) => ({
+        kind: "activity" as const,
+        number: activity,
+        title: status.title,
+      })),
+    ];
+  }
+
+  #stop({ kind, number, title }: Stoppable): void {
+    // The reader handles a failed socket.
+    const ask = (op: string, fields: object) => {
+      void this.#current.request(op, fields).catch(() => undefined);
+    };
+    if (kind === "call") {
+      ask("cancel", { call: number });
+      return;
+    }
+    ask("stop-activity", { activity: number });
+    // Its client decides how it stops, or may be stuck.
+    const timer = setTimeout(() => {
+      this.#stopTimers.delete(timer);
+      if (!this.#board.running.some(({ activity }) => activity === number))
+        return;
+      const advice = this.#commands.hasControl
+        ? "but only you can send"
+        : "ctrl+t keeps it from sending";
+      this.#say(`${title} has not stopped yet, ${advice}`);
+    }, stopPatience);
+    this.#stopTimers.add(timer);
+  }
+
+  #stopWaiting(): void {
+    for (const timer of this.#stopTimers) clearTimeout(timer);
+    this.#stopTimers.clear();
+  }
+
+  #runBuiltIn(name: Exclude<BuiltIn, "stop">): void {
     switch (name) {
       case "help": {
         const all = this.#slash.list().map(({ name, hint, description }) => ({
@@ -923,13 +1005,6 @@ class SessionScreen {
         if (this.#hasEnded) this.#say("there is no session to control");
         else this.#changeControl();
         break;
-      case "cancel": {
-        const { call } = [...this.#calls.values()].at(-1) ?? {};
-        if (call === undefined) this.#say("no command is running");
-        else
-          void this.#current.request("cancel", { call }).catch(() => undefined);
-        break;
-      }
       case "reconnect":
         if (["ended", "failed", "lost"].includes(this.#state.name))
           this.#again(false);
@@ -952,7 +1027,7 @@ class SessionScreen {
     } else if (error.id?.startsWith("complete-") === true) {
       // Its client has just left, or this was given up.
       this.#questions.get(error.id)?.([]);
-    } else if (error.id === "cancel") {
+    } else if (error.id === "cancel" || error.id === "stop-activity") {
       // It has just ended.
     } else if (error.id !== undefined && this.#calls.has(error.id)) {
       const { text } = this.#calls.get(error.id) ?? {};

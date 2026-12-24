@@ -352,7 +352,7 @@ test("the TUI lists the commands of other clients and calls them", async (t) => 
   await screen.until("watching");
   screen.type("/count 1000\r");
   await screen.until(/\/count 1000: \d+ of 1000/);
-  screen.type("/cancel\r");
+  screen.type("/stop\r");
   await screen.until("-- /count 1000: cancelled");
 
   screen.type("/count 1000\r");
@@ -371,5 +371,70 @@ test("the TUI lists the commands of other clients and calls them", async (t) => 
   assert.equal((await screen.left()).code, 0);
   const history = await ok("replay", session, "--json");
   assert.doesNotMatch(history, /"kind":"input"/);
+  await ok("stop", "demo");
+});
+
+test("the TUI pins what clients do and can ask them to stop", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, env, start, ok } = await world(t);
+  await start("demo", `${game.port}`);
+  // One that runs already, and says nothing in the output yet.
+  const first = example(t, root, "activity-client.ts", "work", "900");
+  await first.until(/Started #\d+/);
+  const screen = new PretendTerminal(t, root, env, [ske, "play", "demo"]);
+  await screen.ready("in control");
+  await screen.until(/^▌ Counting pebbles .* counter$/);
+  await screen.until(/^▌ \d+ of 900 pebbles · Where the beach$/);
+  assert.ok((screen.row("▌ Next:") ?? 0) < (screen.row("in control") ?? 0));
+  // What is typed stays while it changes.
+  screen.type("look aro");
+  await screen.until("look aro");
+  const [, before = ""] = /▌ (\d+) of 900/.exec(screen.show()) ?? [];
+  await screen.until(() => {
+    const [, now = ""] = /▌ (\d+) of 900/.exec(screen.show()) ?? [];
+    return Number(now) > Number(before) + 2;
+  }, "progress");
+  assert.ok(screen.has("look aro"));
+  screen.press("ctrl+c");
+
+  // A small screen has one row for it.
+  screen.resize(14, 60);
+  await screen.until(/^▪ Counting pebbles · \d+ of 900 pebbles$/);
+  screen.resize(30, 100);
+  await screen.until("▌ Counting pebbles");
+
+  // With two, it matters which.
+  const second = example(t, root, "activity-client.ts", "work", "2");
+  await screen.until("▪ Counting pebbles");
+  await screen.until("-- Counting pebbles: counted 2 pebbles");
+  second.child.stdin.end();
+  await second.exits();
+  await screen.until(() => !screen.has("▪ "), "one activity");
+  screen.type("/stop\r");
+  await screen.until(
+    /^-- Counting pebbles: stopped: ske play asked, with \d+ left$/,
+  );
+  await screen.until(() => !screen.has("▌"), "no block");
+  screen.type("/stop\r");
+  await screen.until("nothing is running");
+
+  const last = example(t, root, "activity-client.ts", "work", "900");
+  await screen.until("▌ Counting pebbles");
+  // One that is stuck does not answer.
+  last.child.kill("SIGSTOP");
+  screen.type("/stop\r");
+  await screen.until("▌ Counting pebbles");
+  await screen.until(/stopping · counter$/);
+  await screen.until(
+    "Counting pebbles has not stopped yet, but only you can send",
+    "",
+    8_000,
+  );
+  last.child.kill("SIGKILL");
+  await screen.until("-- Counting pebbles: ended, because its client has left");
+  await screen.until(() => !screen.has("▌"), "no block");
+  screen.press("ctrl+c");
+  assert.equal((await screen.left()).code, 0);
   await ok("stop", "demo");
 });

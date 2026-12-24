@@ -2834,13 +2834,14 @@ test("who joins gets what is running once, and then each event once", async () =
     progress: { ...walking.progress, done },
   });
   await ask(owner, "update-activity", { activity, status: at(4) });
-  const kinds = ["activity", "activity-updated", "activity-ended"];
-  other.send({ id: "s", op: "subscribe", kinds, activities: true });
+  // Whatever kinds are asked for, and without crowding out the last of them.
+  const kinds = ["client"];
+  other.send({ id: "s", op: "subscribe", kinds, last: 1, activities: true });
   const first = async () => {
     for (;;) {
       const message = await other.next();
       if (message.type === "activities") return message.activities;
-      if (message.type === "event") throw new Error(brief(message));
+      if (message.type === "event") equal(message.event.kind, "client");
     }
   };
   equal(

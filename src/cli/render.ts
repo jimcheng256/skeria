@@ -18,9 +18,25 @@ export const readableKinds = eventKinds.filter(
     kind !== "call-ended" &&
     kind !== "activity" &&
     kind !== "activity-updated" &&
-    kind !== "activity-stop" &&
-    kind !== "activity-ended",
+    kind !== "activity-stop",
 );
+
+/** One line of what an activity came to, or none if it says nothing. */
+function describeEnd({
+  title,
+  outcome,
+  summary,
+  reason,
+}: Extract<SessionEvent, { kind: "activity-ended" }>): string | undefined {
+  const what = {
+    done: summary,
+    failed: summary === undefined ? "failed" : `failed: ${summary}`,
+    stopped: summary ?? (reason === undefined ? undefined : "stopped"),
+    "client-left": "ended, because its client has left",
+  }[outcome];
+  const said = [what, reason].filter((part) => part !== undefined);
+  return said.length === 0 ? undefined : `-- ${title}: ${said.join(": ")}`;
+}
 
 export function takeoverNotice(by: ClientOrigin | undefined): string {
   const name =
@@ -98,6 +114,8 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     }
     case "diagnostic":
       return `-- ${event.message}`;
+    case "activity-ended":
+      return describeEnd(event);
     case "control":
     case "option":
     case "charset":
@@ -109,7 +127,6 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "activity":
     case "activity-updated":
     case "activity-stop":
-    case "activity-ended":
     case "client":
       return undefined;
   }

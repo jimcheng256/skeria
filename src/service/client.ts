@@ -144,8 +144,11 @@ interface Subscription {
   /** Whether to tell the client again what is offered. */
   offersAreNew: boolean;
   readonly watchesCommands: boolean;
-  /** Whether to tell the client which activities are running. */
-  activitiesAreNew: boolean;
+  /**
+   * Which activities are running is sent once, and after it what happens to
+   * them, whatever kinds of events were asked for.
+   */
+  activities?: "new" | "sent";
   done: Promise<void>;
 }
 
@@ -1074,7 +1077,7 @@ export class Client implements CallParty, ActivityOwner {
       suggestions: [],
       offersAreNew: commands === true,
       watchesCommands: commands === true,
-      activitiesAreNew: activities === true,
+      ...(activities === true && { activities: "new" }),
     };
     this.#subscription = subscription;
     if (inputDrafts !== undefined)
@@ -1144,7 +1147,11 @@ export class Client implements CallParty, ActivityOwner {
         for await (const item of session.replay(next)) {
           const replay = !isLive;
           if (item.type === "gap") batch += encodeMessage(item);
-          else if (this.#follows(item.event, request))
+          else if (
+            this.#follows(item.event, request) ||
+            (subscription.activities === "sent" &&
+              item.event.kind.startsWith("activity"))
+          )
             batch += encodeMessage({ ...item, replay });
           next = item.type === "gap" ? item.to : item.event.seq;
           goLive();
@@ -1187,9 +1194,8 @@ export class Client implements CallParty, ActivityOwner {
         const clients = this.#options.offers();
         batch += encodeMessage({ type: "commands", clients });
       }
-      if (isCurrent && subscription.activitiesAreNew) {
-        // Once is enough, since all that follows comes as events.
-        subscription.activitiesAreNew = false;
+      if (isCurrent && subscription.activities === "new") {
+        subscription.activities = "sent";
         const activities = this.#options.activities.list();
         batch += encodeMessage({ type: "activities", activities });
       }

@@ -223,13 +223,13 @@ Press Ctrl-Shift-O once for each page of older history. While you are scrolled b
 
 A line that begins with `/` is a command for `ske play` or for another client of the session, never for the game. Type `/` to list them, and go on typing to narrow the list. Up and Down select, Tab completes the name, Enter runs it, and Escape closes the list.
 
-| Command      | What it does                                                         |
-| ------------ | -------------------------------------------------------------------- |
-| `/help`      | Lists all the commands                                               |
-| `/control`   | Takes control from another client, or gives it back, like Ctrl-T     |
-| `/cancel`    | Stops the last command of another client that is still running       |
-| `/reconnect` | Connects again after the session has ended or been lost, like Ctrl-R |
-| `/quit`      | Leaves. The session goes on                                          |
+| Command      | What it does                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `/help`      | Lists all the commands                                                                                                         |
+| `/control`   | Takes control from another client, or gives it back, like Ctrl-T                                                               |
+| `/stop`      | Stops a command or an [activity](#what-clients-are-doing) that is still running. If there are several, add a part of the title |
+| `/reconnect` | Connects again after the session has ended or been lost, like Ctrl-R                                                           |
+| `/quit`      | Leaves. The session goes on                                                                                                    |
 
 For some commands, a second list shows how an argument can go on while you type it. Enter runs the command with the selected one, and Tab only fills it in. Press Escape first to run it with exactly what you typed.
 
@@ -238,6 +238,20 @@ Other clients can [offer more](client-protocol.md#offering-and-calling-commands)
 If two clients offer the same name, or one uses a name from the table, add the client's number, such as `/route@7`. The list shows it.
 
 To send the game a line that begins with a slash, type a backslash before it: `\/who` sends `/who`. Several lines at once always go to the game as they are, and so does what you type while the game hides it.
+
+#### What clients are doing
+
+While another client does something that takes time, such as guiding you along a route, up to four rows above the line about the session show it:
+
+```text
+▌ Route to the market                                 mapper
+▌ 23 of 37 steps · From the harbor
+▌ Next: go north
+```
+
+The color of the bar shows how it goes, and so does a mark before the title: none while it runs, `?` if it waits for something, `‖` if it is paused and `!` if something is wrong. If several run, the one that changed last is shown in full. A window of fewer than 16 rows has one row for all of them.
+
+`/stop` asks the client to stop, which it does in its own way. If it has not after 5 seconds, the line about the session says so. Taking control keeps it from sending anything to the game. When it ends, a line such as `-- Route to the market: arrived` can stay in the output. [Clients](client-protocol.md) decide what they show.
 
 #### When the session ends
 

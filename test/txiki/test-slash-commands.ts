@@ -51,7 +51,9 @@ test("arguments are read by what the command takes", () => {
       ? [action.to, action.command, action.arguments]
       : action.type === "problem"
         ? [action.notice, action.text]
-        : action.name;
+        : action.type === "stop"
+          ? ["stop", action.what.kind, action.what.number]
+          : action.name;
   };
   equal(read("/route  Market  Square "), [
     7,
@@ -91,7 +93,7 @@ test("a name that several clients or this program use needs a number", () => {
       "/route@9",
       "/help",
       "/control",
-      "/cancel",
+      "/stop",
       "/reconnect",
       "/quit",
     ],
@@ -201,6 +203,44 @@ test("arguments are completed by their client or from their choices", async () =
   commands.offers = [offer(7, "a", completing), offer(9, "b", completing)];
   equal(await menu("/route m"), null);
   equal((await menu("/route@9 m"))?.items.length, 1);
+});
+
+test("what is running can be stopped by its title", async () => {
+  const commands = slash();
+  const read = (text: string) => {
+    const action = commands.read(text);
+    return action.type === "stop"
+      ? action.what.number
+      : action.type === "problem"
+        ? [action.notice, action.text]
+        : action.type;
+  };
+  equal(read("/stop"), ["nothing is running", ""]);
+  const count = { kind: "call", number: 3, title: "/count 9" } as const;
+  const route = { kind: "activity", number: 5, title: "Route" } as const;
+  commands.running = () => [count];
+  equal([read("/stop"), read("/stop COUNT")], [3, 3]);
+  equal(read("/stop x"), ["nothing like that is running", "/stop x"]);
+  commands.running = () => [count, route];
+  equal(read("/stop"), ["say which to stop: /count 9, Route", "/stop "]);
+  equal(read("/stop route"), 5);
+  // The same title twice needs the number.
+  commands.running = () => [route, { ...route, number: 7 }];
+  equal(read("/stop route"), [
+    "say which to stop: Route #5, Route #7",
+    "/stop route",
+  ]);
+  equal(read("/stop Route #7"), 7);
+  const { signal } = new AbortController();
+  const line = "/stop #7";
+  const menu = await commands.getSuggestions([line], 0, line.length, {
+    signal,
+  });
+  equal(
+    menu?.items.map(({ value }) => value),
+    ["Route #7"],
+  );
+  equal(commands.choiceFor(line), "run");
 });
 
 await runSuite();

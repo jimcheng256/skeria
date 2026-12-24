@@ -31,6 +31,8 @@ export interface Screen {
   readonly closed: Promise<void>;
   /** Gives the line above the composer. */
   status: () => string;
+  /** Gives the rows between the output and that line, which can be none. */
+  pinned: (width: number, screenRows: number) => string[];
   /** Called each time the terminal changes size. */
   resized: () => void;
   /** Show the output, with the composer or something else below it. */
@@ -119,6 +121,10 @@ export function openScreen(): Screen {
     render: (width) => [truncateToWidth(dim(screen.status()), width)],
     invalidate: () => undefined,
   };
+  const pinned: Component = {
+    render: (width) => screen.pinned(width, terminal.rows),
+    invalidate: () => undefined,
+  };
   const outputSpacer: Component = {
     render: () => [],
     invalidate: () => undefined,
@@ -138,6 +144,7 @@ export function openScreen(): Screen {
       new VStack([
         { component: outputSpacer, basis: 0, grow: 1 },
         { component: scroll, basis: "auto", shrink: 1 },
+        { component: pinned, shrink: 0 },
         { component: line, shrink: 0 },
         { component, shrink: 0 },
       ]),
@@ -155,6 +162,7 @@ export function openScreen(): Screen {
     closing: teardown.signal,
     closed: closing.promise,
     status: () => "",
+    pinned: () => [],
     resized: () => undefined,
     compose,
     fill,

@@ -21,7 +21,7 @@ export type Offers = Extract<Message, { type: "commands" }>["clients"];
 const builtIns = {
   help: "List the commands",
   control: "Take control, or give it back",
-  cancel: "Stop the last command that is still running",
+  stop: "Stop a command or an activity that is still running",
   reconnect: "Connect again after the session has ended or been lost",
   quit: "Leave. The session goes on",
 } as const;
@@ -32,7 +32,11 @@ const isBuiltIn = (name: string): name is BuiltIn =>
   Object.hasOwn(builtIns, name);
 
 export type SlashAction =
-  | { readonly type: "built-in"; readonly name: BuiltIn }
+  | {
+      readonly type: "built-in";
+      readonly name: Exclude<BuiltIn, "stop">;
+    }
+  | { readonly type: "stop"; readonly what: Stoppable }
   | {
       readonly type: "call";
       readonly to: number;
@@ -45,6 +49,13 @@ export type SlashAction =
       readonly notice: string;
       readonly text: string;
     };
+
+/** A call of this program or an activity of any client, by its number. */
+export interface Stoppable {
+  readonly kind: "call" | "activity";
+  readonly number: number;
+  readonly title: string;
+}
 
 interface Listed {
   /** With the slash, and the client's number if the name alone is not enough. */
@@ -133,6 +144,8 @@ export type Complete = (
 export class SlashCommands implements AutocompleteProvider {
   /** What the other clients offer now. */
   offers: Offers = [];
+  /** What `/stop` can stop now, the newest last. */
+  running: () => readonly Stoppable[] = () => [];
   readonly #complete: Complete;
   /** The line that the menu was last made for. */
   #menuFor: string | undefined;
@@ -161,6 +174,17 @@ export class SlashCommands implements AutocompleteProvider {
     );
   }
 
+  /** What can be stopped, with a number after a title that is not unique. */
+  #named(): { readonly name: string; readonly what: Stoppable }[] {
+    const running = this.running();
+    return running.map((what) => {
+      const { title, number } = what;
+      const isUnique =
+        running.filter((one) => one.title === title).length === 1;
+      return { name: isUnique ? title : `${title} #${number}`, what };
+    });
+  }
+
   /** Those of other clients first, because the others are always the same. */
   list(): readonly Listed[] {
     const count = new Map<string, number>();
@@ -181,7 +205,7 @@ export class SlashCommands implements AutocompleteProvider {
     );
     const own = Object.entries(builtIns).map(([name, description]) => ({
       name: `/${name}`,
-      hint: "",
+      hint: name === "stop" ? "[WHAT]" : "",
       description,
     }));
     return [...offered, ...own];
@@ -196,7 +220,24 @@ export class SlashCommands implements AutocompleteProvider {
     });
     const [, name = "", number, line = ""] =
       /^\/([^\s@]*)(?:@(\d+))?(?:\s+(.*))?$/.exec(text) ?? [];
-    if (number === undefined && isBuiltIn(name))
+    if (number === undefined && name === "stop") {
+      const named = this.#named();
+      const wanted = line.trim().toLowerCase();
+      const exact = named.filter((one) => one.name.toLowerCase() === wanted);
+      const found =
+        exact.length > 0
+          ? exact
+          : named.filter((one) => one.name.toLowerCase().includes(wanted));
+      const [first] = found;
+      if (named.length === 0) return problem("nothing is running", "");
+      if (first === undefined) return problem("nothing like that is running");
+      if (found.length === 1) return { type: "stop", what: first.what };
+      return problem(
+        `say which to stop: ${found.map(({ name }) => name).join(", ")}`,
+        wanted === "" ? "/stop " : text,
+      );
+    }
+    if (number === undefined && isBuiltIn(name) && name !== "stop")
       return line === ""
         ? { type: "built-in", name }
         : problem(`/${name} takes nothing after it`);
@@ -263,6 +304,16 @@ export class SlashCommands implements AutocompleteProvider {
   ): Promise<AutocompleteSuggestions | null> {
     const [, name = "", number, rest = ""] =
       /^\/([^\s@]+)(?:@(\d+))?\s+(.*)$/.exec(line) ?? [];
+    if (number === undefined && name === "stop") {
+      const wanted = rest.toLowerCase();
+      const items = this.#named()
+        .filter(({ name }) => name.toLowerCase().includes(wanted))
+        .map(({ name }) => ({ value: name, label: name }));
+      if (items.length === 0) return null;
+      this.#menuFor = line;
+      this.#hasMore = false;
+      return { items, prefix: rest };
+    }
     if (number === undefined && isBuiltIn(name)) return null;
     const [first, ...others] = this.#find(name, number);
     if (first === undefined || others.length > 0) return null;
