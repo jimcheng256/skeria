@@ -1,6 +1,6 @@
-# Draft workplan for activities
+# Workplan for activities
 
-**Draft of 2026-12-23, for the user to review. Nothing of it is built.** It would follow the [client commands](../client-commands/workplan.md), whose rules it reuses.
+Agreed 2026-12-23. The look and the kernel's part are built. It follows the [client commands](../client-commands/workplan.md), whose rules it reuses.
 
 ## Goal
 
@@ -158,12 +158,22 @@ lostsouls · in control
 
 The pane keeps showing the route itself. With an older kernel it works as now. Then the answer to `/route` could be shorter, since the block says the rest.
 
+## As built
+
+These differ from the design above, or settle what it left open:
+
+- **`type` and not `kind`** says what sort of activity it is, because events have a `kind` already.
+- **What can change is in one object, `status`,** in requests, events and the list of what is running. So an update clearly replaces all of it.
+- **The last event has the `title`,** so that a line for the transcript needs nothing else, also in old history.
+- **A stop request is recorded and passed on once.** Repeating it does no harm. What is running says `stopping` from then on.
+- **A client that joins gets one list,** at a point where all earlier events have been sent. So it never sees an update twice or misses one.
+
 ## Increments
 
 Each ends with all checks and the user's review before committing.
 
 1. **A look first.** Done on 2026-12-23, with a program that drew the block from made-up states over scrolling text. The user chose the bar over a frame and a gauge, and found three rows, the warning states, the single row on small screens and the shift of the output good. The program stays in `notebooks/activity-look/` for reference.
-2. **The kernel:** requests, events, limits, stopping, cleanup, `examples/`, `docs/client-protocol.md`.
+2. **The kernel.** Built, in `src/service/activities.ts`: requests, events, limits, stopping, cleanup, `examples/`, `docs/client-protocol.md`.
 3. **The TUI:** the pinned block, the line at the end, `/stop`, `docs/usage.md`.
 4. **The position pane:** the route as an activity.
 
