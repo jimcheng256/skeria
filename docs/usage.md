@@ -249,7 +249,16 @@ While another client does something that takes time, such as guiding you along a
 ▌ Next: go north
 ```
 
-The color of the bar shows how it goes, and so does a mark before the title: none while it runs, `?` if it waits for something, `‖` if it is paused and `!` if something is wrong. If several run, the one that changed last is shown in full. A window of fewer than 16 rows has one row for all of them.
+The color of the bar shows how it goes. So does a mark before the title, for terminals without color:
+
+| Bar    | Mark | State       | Meaning                                                     |
+| ------ | ---- | ----------- | ----------------------------------------------------------- |
+| Cyan   | none | `running`   | It goes on by itself, or as you play                        |
+| Yellow | `?`  | `waiting`   | It waits for the game, or for something that you have to do |
+| Gray   | `‖`  | `paused`    | It goes on only when you say so                             |
+| Red    | `!`  | `attention` | Something is wrong. The last row says what                  |
+
+These are colors of your terminal's own palette, so its theme decides how they look. If several activities run, the one whose state changed last is shown in full. A window of fewer than 16 rows has one row for all of them.
 
 `/stop` asks the client to stop, which it does in its own way. If it has not after 5 seconds, the line about the session says so. Taking control keeps it from sending anything to the game. When it ends, a line such as `-- Route to the market: arrived` can stay in the output. [Clients](client-protocol.md) decide what they show.
 

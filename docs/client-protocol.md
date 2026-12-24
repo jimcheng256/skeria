@@ -181,7 +181,7 @@ A client that does something over time can show it to the others as an activity.
 - **The `type`** says what sort of thing it is, in the form of a command's name.
 - **The `status`** says what people should know. It has meaning and no layout: whoever shows it decides how. It can have 4 KiB, and each text in it is one line of up to 200 characters.
   - `title`: the only part that is required.
-  - `state`: `running`, the default. `waiting` is for the game, or for something that the player has to do. `paused` means that it goes on only when the player says so. `attention` means that something is wrong.
+  - `state`: `running`, the default. `waiting` is for the game, or for something that the player has to do. `paused` means that it goes on only when the player says so. `attention` means that something is wrong. `ske play` has [a color for each](usage.md#what-clients-are-doing).
   - `progress`: `done`, with an optional `total` and `unit`.
   - `fields`: up to 6, each with a `label` and a `value`, the most important first.
   - `text`: what happens now.
