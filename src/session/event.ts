@@ -71,12 +71,71 @@ export type CallEvent =
       readonly data?: JsonValue;
     };
 
+/** What a client says about something that it does over time. */
+export interface ActivityStatus {
+  readonly title: string;
+  /**
+   * It waits for the game or for something that the player has to do, is paused
+   * until the player lets it go on, or has a problem.
+   */
+  readonly state: "running" | "waiting" | "paused" | "attention";
+  readonly progress?: {
+    readonly done: number;
+    readonly total?: number;
+    readonly unit?: string;
+  };
+  /** The most important first. */
+  readonly fields?: readonly {
+    readonly label: string;
+    readonly value: string;
+  }[];
+  /** What happens now. */
+  readonly text?: string;
+}
+
+/** How an activity ended. Only the last one is not from its owner. */
+export type ActivityOutcome = "done" | "failed" | "stopped" | "client-left";
+
+/** The number of an activity is that of the event that started it. */
+export type ActivityEvent = { readonly client: ClientOrigin } & (
+  | {
+      readonly kind: "activity";
+      /** What sort of thing it is, such as "route". */
+      readonly type: string;
+      /** The event that led directly to it, as the client says. */
+      readonly causedBy?: number;
+      readonly status: ActivityStatus;
+    }
+  | {
+      readonly kind: "activity-updated";
+      readonly activity: number;
+      /** All of it, and not only what is new. */
+      readonly status: ActivityStatus;
+    }
+  /** A client asked the owner to stop, which has yet to do so. */
+  | {
+      readonly kind: "activity-stop";
+      readonly activity: number;
+      readonly reason?: string;
+    }
+  | {
+      readonly kind: "activity-ended";
+      readonly activity: number;
+      /** The last one, so that this event can be read alone. */
+      readonly title: string;
+      readonly outcome: ActivityOutcome;
+      readonly summary?: string;
+      readonly reason?: string;
+    }
+);
+
 /** What happened, and which client caused it if known. */
 export type EventBody = { readonly client?: ClientOrigin } & (
   | ClientLifecycle
   | ClientMessage
   | Annotation
   | CallEvent
+  | ActivityEvent
   /** A connection opened. */
   | {
       readonly kind: "connection";

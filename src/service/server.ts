@@ -1,3 +1,4 @@
+import { Activities } from "./activities.ts";
 import { Calls } from "./calls.ts";
 import { Completions } from "./completions.ts";
 import { Client, type ServedSession } from "./client.ts";
@@ -29,6 +30,7 @@ export interface ServiceOptions {
 export class Service {
   readonly #options: ServiceOptions;
   readonly #clients = new Map<Client, Promise<void>>();
+  readonly #activities: Activities;
   readonly #calls: Calls;
   readonly #completions: Completions;
   #stopping = false;
@@ -37,6 +39,9 @@ export class Service {
 
   constructor(options: ServiceOptions) {
     this.#options = options;
+    this.#activities = new Activities(options.clock, (event) =>
+      options.session.recordActivity(event),
+    );
     this.#completions = new Completions(options.clock);
     this.#calls = new Calls(options.clock, (event) =>
       options.session.recordCall(event),
@@ -97,6 +102,7 @@ export class Service {
           );
         return suggestion;
       },
+      activities: this.#activities,
       calls: this.#calls,
       completions: this.#completions,
       find: (number) => this.#find(number),

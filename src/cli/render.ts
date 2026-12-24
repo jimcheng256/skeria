@@ -15,7 +15,11 @@ export const readableKinds = eventKinds.filter(
     kind !== "client" &&
     kind !== "annotation" &&
     kind !== "call" &&
-    kind !== "call-ended",
+    kind !== "call-ended" &&
+    kind !== "activity" &&
+    kind !== "activity-updated" &&
+    kind !== "activity-stop" &&
+    kind !== "activity-ended",
 );
 
 export function takeoverNotice(by: ClientOrigin | undefined): string {
@@ -102,6 +106,10 @@ function describe(event: Exclude<SessionEvent, { kind: "line" }>) {
     case "annotation":
     case "call":
     case "call-ended":
+    case "activity":
+    case "activity-updated":
+    case "activity-stop":
+    case "activity-ended":
     case "client":
       return undefined;
   }

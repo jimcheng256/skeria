@@ -2645,4 +2645,301 @@ test("completions are asked of the provider, and only the latest is open", async
   caller.leave();
 });
 
+const walking = {
+  title: "Route to the mill",
+  state: "running",
+  progress: { done: 3, total: 37, unit: "steps" },
+  fields: [{ label: "From", value: "the plains" }],
+  text: "Next: go north",
+};
+
+/** A client that has activities, and one that asks about them. */
+async function workers(harness: Harness) {
+  const owner = await harness.client();
+  const other = await harness.client();
+  await identify(owner, "mapper", 1);
+  await identify(other, "player", 2);
+  const ask = async (client: TestClient, op: string, fields: object) => {
+    client.send({ id: "a", op, ...fields });
+    const answer = await client.next();
+    return answer.type === "activity-started" ||
+      answer.type === "activity-updated"
+      ? `${answer.type} ${answer.activity}`
+      : brief(answer);
+  };
+  const start = async (fields: object = {}) => {
+    const content = { type: "route", status: walking, ...fields };
+    const answer = await ask(owner, "start-activity", content);
+    const [, number] = /^activity-started (\d+)$/.exec(answer) ?? [];
+    if (number === undefined) throw new Error(answer);
+    return Number(number);
+  };
+  return { owner, other, ask, start };
+}
+
+const activityEvents = async (harness: Harness) =>
+  (await recorded(harness)).filter(({ kind }) => kind.startsWith("activity"));
+
+test("an activity is recorded from its start to its end", async () => {
+  const harness = await new Harness().connect();
+  const { owner, other, ask, start } = await workers(harness);
+  const others = harness.clock.pending;
+  const activity = await start({ causedBy: 1 });
+  const lost = { title: "Route to the mill", state: "attention" };
+  equal(
+    await ask(owner, "update-activity", { activity, status: lost }),
+    `activity-updated ${activity}`,
+  );
+  const said = { summary: "arrived", reason: "all 37 steps" };
+  const end = { activity, outcome: "done", ...said };
+  equal(await ask(owner, "end-activity", end), `activity-updated ${activity}`);
+  // It ends only once, and nothing follows.
+  for (const [op, fields] of [
+    ["end-activity", end],
+    ["update-activity", { activity, status: lost }],
+    ["stop-activity", { activity }],
+  ] as const)
+    equal(await ask(owner, op, fields), "error a unknown-activity");
+  equal(harness.clock.pending, others);
+  const client = { number: 1, name: "mapper" };
+  const isWhole = true;
+  equal(
+    (await activityEvents(harness)).map(
+      ({ v, session, seq, time, generation, ...body }) => {
+        return {
+          ...body,
+          isWhole: [v, session, seq, time, generation].every(Boolean),
+        };
+      },
+    ),
+    [
+      {
+        kind: "activity",
+        client,
+        type: "route",
+        causedBy: 1,
+        status: walking,
+        isWhole,
+      },
+      { kind: "activity-updated", client, activity, status: lost, isWhole },
+      {
+        kind: "activity-ended",
+        client,
+        activity,
+        title: "Route to the mill",
+        outcome: "done",
+        ...said,
+        isWhole,
+      },
+    ],
+  );
+  owner.leave();
+  other.leave();
+});
+
+test("only the owner changes an activity, and it ends when the owner leaves", async () => {
+  const harness = await new Harness().connect();
+  const { owner, other, ask, start } = await workers(harness);
+  const activity = await start();
+  equal(
+    await ask(other, "update-activity", { activity, status: walking }),
+    "error a unknown-activity",
+  );
+  equal(
+    await ask(other, "end-activity", { activity, outcome: "done" }),
+    "error a unknown-activity",
+  );
+  other.send({
+    id: "s",
+    op: "subscribe",
+    kinds: ["activity-ended", "client"],
+  });
+  await other.until("recording");
+  owner.leave();
+  const ended = await other.next();
+  if (ended.type !== "event" || ended.event.kind !== "activity-ended")
+    throw new Error(brief(ended));
+  equal(
+    [ended.event.activity, ended.event.outcome, ended.event.client.name],
+    [activity, "client-left", "mapper"],
+  );
+  // It ends before its owner is recorded as gone.
+  const left = await other.next();
+  equal(left.type === "event" && left.event.kind, "client");
+  equal(
+    await ask(other, "stop-activity", { activity }),
+    "error a unknown-activity",
+  );
+  other.leave();
+});
+
+test("anyone can ask for a stop, which is up to the owner", async () => {
+  const harness = await new Harness().connect();
+  const { owner, other, ask, start } = await workers(harness);
+  const activity = await start();
+  const reason = "enough";
+  const stop = { activity, reason };
+  equal(
+    await ask(other, "stop-activity", stop),
+    `activity-updated ${activity}`,
+  );
+  equal(await owner.next(), {
+    v: 1,
+    type: "activity-stop",
+    client: { number: 2, name: "player" },
+    ...stop,
+  });
+  // The owner knows, so it hears of it once. It can still go on for a while.
+  equal(
+    await ask(other, "stop-activity", stop),
+    `activity-updated ${activity}`,
+  );
+  equal(
+    await ask(owner, "update-activity", { activity, status: walking }),
+    `activity-updated ${activity}`,
+  );
+  other.send({ id: "s", op: "subscribe", activities: true });
+  await other.until("live");
+  let running = await other.next();
+  while (running.type !== "activities") running = await other.next();
+  equal(running.activities, [
+    {
+      activity,
+      client: { number: 1, name: "mapper" },
+      type: "route",
+      status: walking,
+      stopping: true,
+    },
+  ]);
+  equal(
+    await ask(owner, "end-activity", { activity, outcome: "stopped" }),
+    `activity-updated ${activity}`,
+  );
+  equal(
+    (await activityEvents(harness)).map(({ kind }) => kind),
+    ["activity", "activity-stop", "activity-updated", "activity-ended"],
+  );
+  owner.leave();
+  other.leave();
+});
+
+test("who joins gets what is running once, and then each event once", async () => {
+  const harness = await new Harness().connect();
+  const { owner, other, ask, start } = await workers(harness);
+  const ended = await start();
+  await ask(owner, "end-activity", { activity: ended, outcome: "done" });
+  const activity = await start();
+  const at = (done: number) => ({
+    ...walking,
+    progress: { ...walking.progress, done },
+  });
+  await ask(owner, "update-activity", { activity, status: at(4) });
+  const kinds = ["activity", "activity-updated", "activity-ended"];
+  other.send({ id: "s", op: "subscribe", kinds, activities: true });
+  const first = async () => {
+    for (;;) {
+      const message = await other.next();
+      if (message.type === "activities") return message.activities;
+      if (message.type === "event") throw new Error(brief(message));
+    }
+  };
+  equal(
+    (await first()).map(({ activity, status }) => [
+      activity,
+      status.progress?.done,
+    ]),
+    [[activity, 4]],
+  );
+  await ask(owner, "update-activity", { activity, status: at(5) });
+  await ask(owner, "update-activity", { activity, status: at(6) });
+  await ask(owner, "end-activity", { activity, outcome: "failed" });
+  const seen = [];
+  for (let i = 0; i < 3; i++) {
+    const message = await other.next();
+    if (message.type !== "event") throw new Error(brief(message));
+    const { event } = message;
+    seen.push(
+      event.kind === "activity-updated"
+        ? event.status.progress?.done
+        : event.kind,
+    );
+  }
+  equal(seen, [5, 6, "activity-ended"]);
+  owner.leave();
+  other.leave();
+});
+
+test("activities are limited in number, rate and form", async () => {
+  const harness = await new Harness().connect();
+  const { owner, other, ask, start } = await workers(harness);
+  const activity = await start();
+  for (let i = 0; i < 3; i++) await start();
+  const content = { type: "route", status: walking };
+  equal(
+    await ask(owner, "start-activity", content),
+    "error a too-many-activities",
+  );
+  // The others have a limit of their own.
+  equal(
+    /^activity-started/.test(await ask(other, "start-activity", content)),
+    true,
+  );
+  const update = (status: unknown = walking) =>
+    ask(owner, "update-activity", { activity, status });
+  for (let i = 0; i < 10; i++)
+    equal(await update(), `activity-updated ${activity}`);
+  equal(await update(), "error a too-many-updates");
+  harness.clock.advance(1_000);
+  equal(await update(), `activity-updated ${activity}`);
+
+  const title = "a";
+  for (const status of [
+    null,
+    [],
+    {},
+    { title: "" },
+    { title: "a\nb" },
+    { title: "a\u001b[1m" },
+    { title: "a".repeat(201) },
+    { title, state: "asleep" },
+    { title, text: 1 },
+    { title, progress: 3 },
+    { title, progress: { done: -1 } },
+    { title, progress: { done: 0.5 } },
+    { title, progress: { done: 3, total: 2 } },
+    { title, progress: { done: 1, unit: "" } },
+    { title, fields: {} },
+    { title, fields: [{ label: "a" }] },
+    { title, fields: Array(7).fill({ label: "a", value: "b" }) },
+    // Each part is short enough, but not all of them together.
+    {
+      title,
+      fields: Array(6).fill({ label: "a", value: "\u{1f600}".repeat(200) }),
+    },
+  ])
+    equal(await update(status), "error a bad-request", JSON.stringify(status));
+  for (const [op, fields] of [
+    ["start-activity", { ...content, type: "A route" }],
+    ["start-activity", { ...content, causedBy: 0 }],
+    ["update-activity", { status: walking }],
+    ["end-activity", { activity, outcome: "client-left" }],
+    ["end-activity", { activity, outcome: "done", summary: "a\nb" }],
+    ["stop-activity", { activity, reason: "" }],
+  ] as const)
+    equal(await ask(owner, op, fields), "error a bad-request");
+  equal(
+    await ask(other, "start-activity", { ...content, causedBy: 1_000_000 }),
+    "error a bad-position",
+  );
+  // What nobody knows is left out, and what can be missing may be.
+  equal(await update({ title, color: "red" }), `activity-updated ${activity}`);
+  const last = (await activityEvents(harness)).at(-1);
+  equal(last?.kind === "activity-updated" && last.status, {
+    title,
+    state: "running",
+  });
+  owner.leave();
+  other.leave();
+});
+
 await runSuite();

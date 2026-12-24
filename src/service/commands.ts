@@ -35,17 +35,18 @@ export interface OfferedCommand {
   readonly mode?: "quick" | "task";
 }
 
-const isName = (value: unknown): value is string =>
+export const isName = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 
-const isShortLine = (value: unknown): value is string =>
+/** One line of 1 to 200 characters, none of them a control. */
+export const isShortLine = (value: unknown): value is string =>
   typeof value === "string" &&
   /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,200}$/u.test(value);
 
 const isFlag = (value: unknown): boolean =>
   value === undefined || typeof value === "boolean";
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const hasDuplicates = (names: readonly string[]) =>

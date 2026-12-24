@@ -1,5 +1,7 @@
 import type { LossReason } from "../session/control.ts";
 import type {
+  ActivityOutcome,
+  ActivityStatus,
   AnnotationContent,
   CallOutcome,
   ClientOrigin,
@@ -14,8 +16,14 @@ import type { Gap, HistoryItem, StoredSession } from "../storage/store.ts";
 import { Utf8Filter } from "../telnet/utf8.ts";
 import type { UpstreamState, WriteOutcome } from "../transport/upstream.ts";
 import {
+  isActivityType,
+  parseStatus,
+  type RunningActivity,
+} from "./activities.ts";
+import {
   isArguments,
   isCallText,
+  isShortLine,
   isTyped,
   jsonBytes,
   maximumCallBytes,
@@ -61,6 +69,10 @@ export const eventKinds = [
   "annotation",
   "call",
   "call-ended",
+  "activity",
+  "activity-updated",
+  "activity-stop",
+  "activity-ended",
 ] as const satisfies readonly SessionEvent["kind"][];
 
 export type EventKind = (typeof eventKinds)[number];
@@ -119,6 +131,8 @@ export type Request = { readonly id: string } & (
       readonly inputDrafts?: DraftMode;
       /** Also be told what commands the clients offer. */
       readonly commands?: true;
+      /** Also be told which activities are running. */
+      readonly activities?: true;
       readonly after?: number;
       /** Begin this many events back, counting only the kinds asked for. */
       readonly last?: number;
@@ -163,6 +177,29 @@ export type Request = { readonly id: string } & (
       readonly completion: number;
       readonly items: readonly CompletionItem[];
     }
+  | {
+      readonly op: "start-activity";
+      readonly type: string;
+      readonly causedBy?: number;
+      readonly status: ActivityStatus;
+    }
+  | {
+      readonly op: "update-activity";
+      readonly activity: number;
+      readonly status: ActivityStatus;
+    }
+  | {
+      readonly op: "end-activity";
+      readonly activity: number;
+      readonly outcome: Exclude<ActivityOutcome, "client-left">;
+      readonly summary?: string;
+      readonly reason?: string;
+    }
+  | {
+      readonly op: "stop-activity";
+      readonly activity: number;
+      readonly reason?: string;
+    }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
   | { readonly op: "send"; readonly grant: number; readonly text: string }
@@ -204,6 +241,10 @@ export type ErrorCode =
   /** It came too late, or belongs to another client. */
   | "unknown-completion"
   | "too-many-calls"
+  /** It is not running, or belongs to another client. */
+  | "unknown-activity"
+  | "too-many-activities"
+  | "too-many-updates"
   | "input-hidden"
   | "not-an-editor"
   | "stale-draft"
@@ -400,6 +441,23 @@ export type Message =
       readonly type: "completions";
       readonly id: string;
       readonly items: readonly CompletionItem[];
+    }
+  | {
+      readonly type: "activity-started" | "activity-updated";
+      readonly id: string;
+      readonly activity: number;
+    }
+  /** For the owner: a client asks it to stop. */
+  | {
+      readonly type: "activity-stop";
+      readonly activity: number;
+      readonly client: ClientOrigin;
+      readonly reason?: string;
+    }
+  /** All that are running after the events that came before this. */
+  | {
+      readonly type: "activities";
+      readonly activities: readonly RunningActivity[];
     }
   | {
       readonly type: "call-progress";
@@ -660,6 +718,49 @@ export function parseRequest(bytes: Uint8Array): Request {
       const completion = positiveIn(object, "completion", id);
       return { op, id, completion, items };
     }
+    case "start-activity": {
+      const { type, causedBy } = object;
+      if (!isActivityType(type))
+        throw new RequestError(
+          "bad-request",
+          '"type" must be a lowercase word of up to 32 letters, digits and hyphens',
+          id,
+        );
+      return {
+        op,
+        id,
+        type,
+        ...(causedBy !== undefined && {
+          causedBy: positiveIn(object, "causedBy", id),
+        }),
+        status: statusIn(object, id),
+      };
+    }
+    case "update-activity": {
+      const activity = positiveIn(object, "activity", id);
+      return { op, id, activity, status: statusIn(object, id) };
+    }
+    case "end-activity": {
+      const { outcome } = object;
+      if (outcome !== "done" && outcome !== "failed" && outcome !== "stopped")
+        throw new RequestError(
+          "bad-request",
+          '"outcome" must be "done", "failed" or "stopped"',
+          id,
+        );
+      return {
+        op,
+        id,
+        activity: positiveIn(object, "activity", id),
+        outcome,
+        ...shortLineIn(object, "summary", id),
+        ...shortLineIn(object, "reason", id),
+      };
+    }
+    case "stop-activity": {
+      const activity = positiveIn(object, "activity", id);
+      return { op, id, activity, ...shortLineIn(object, "reason", id) };
+    }
     case "input-draft": {
       const { text, appliedSuggestion } = object;
       if (text !== null && !isDraftText(text))
@@ -798,6 +899,30 @@ function topicIn(object: Record<string, unknown>, id: string): string {
   return topic;
 }
 
+function statusIn(object: Record<string, unknown>, id: string): ActivityStatus {
+  const status = parseStatus(object["status"]);
+  if (typeof status === "string")
+    throw new RequestError("bad-request", status, id);
+  return status;
+}
+
+/** An optional line, as an object to spread. */
+function shortLineIn<Name extends string>(
+  object: Record<string, unknown>,
+  name: Name,
+  id: string,
+): { readonly [name in Name]?: string } {
+  const value = object[name];
+  if (value === undefined) return {};
+  if (!isShortLine(value))
+    throw new RequestError(
+      "bad-request",
+      `"${name}" must be one line of up to 200 characters`,
+      id,
+    );
+  return { [name]: value } as { readonly [name in Name]: string };
+}
+
 function positiveIn(
   object: Record<string, unknown>,
   name: string,
@@ -891,7 +1016,7 @@ function parseTopicHints(value: unknown, id: string): TopicHints {
 }
 
 function parseSubscribe(object: Record<string, unknown>, id: string): Request {
-  const { session, inputDrafts, commands } = object;
+  const { session, inputDrafts, commands, activities } = object;
   const after =
     object["after"] === undefined ? undefined : countIn(object, "after", id);
   const last =
@@ -908,6 +1033,8 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     throw refuse('"inputDrafts" must be "watch" or "edit"');
   if (commands !== undefined && typeof commands !== "boolean")
     throw refuse('"commands" must be true or false');
+  if (activities !== undefined && typeof activities !== "boolean")
+    throw refuse('"activities" must be true or false');
   if (after !== undefined && last !== undefined)
     throw refuse(`use "after" or "last", not both`);
   return {
@@ -916,6 +1043,7 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     ...(session !== undefined && { session }),
     ...(inputDrafts !== undefined && { inputDrafts }),
     ...(commands === true && { commands }),
+    ...(activities === true && { activities }),
     ...(after !== undefined && { after }),
     ...(last !== undefined && { last }),
     ...parseFilter(object, id),

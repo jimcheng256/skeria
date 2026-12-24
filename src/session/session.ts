@@ -21,6 +21,7 @@ import { Control, type Grant } from "./control.ts";
 import {
   recordVersion,
   type Annotation,
+  type ActivityEvent,
   type CallEvent,
   type ClientLifecycle,
   type ClientMessage,
@@ -187,6 +188,10 @@ export class Session {
   }
 
   recordAnnotation(event: Annotation): number {
+    return this.#record(this.generation, event);
+  }
+
+  recordActivity(event: ActivityEvent): number {
     return this.#record(this.generation, event);
   }
 

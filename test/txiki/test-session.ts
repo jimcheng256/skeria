@@ -161,6 +161,13 @@ function brief(event: SessionEvent): string[] {
       return ["call", event.command];
     case "call-ended":
       return ["call-ended", String(event.call), event.outcome];
+    case "activity":
+      return ["activity", event.type];
+    case "activity-updated":
+    case "activity-stop":
+      return [event.kind, String(event.activity)];
+    case "activity-ended":
+      return ["activity-ended", String(event.activity), event.outcome];
     case "message":
       return ["message", event.topic, event.text];
     case "diagnostic":

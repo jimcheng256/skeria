@@ -2,6 +2,7 @@ import type { Control, Grant, Holder } from "../session/control.ts";
 import type { Window } from "../session/window.ts";
 import type {
   Annotation,
+  ActivityEvent,
   CallEvent,
   ClientLifecycle,
   ClientMessage,
@@ -16,6 +17,12 @@ import type {
   HistoryStore,
   SessionInfo,
 } from "../storage/store.ts";
+import {
+  maximumActivities,
+  maximumUpdates,
+  type Activities,
+  type ActivityOwner,
+} from "./activities.ts";
 import type { CallParty, Calls, NamedParty } from "./calls.ts";
 import type { Completions } from "./completions.ts";
 import type { OfferedCommand } from "./commands.ts";
@@ -65,6 +72,7 @@ export interface ServedSession {
   disconnect(generation: number, client: ClientOrigin): boolean;
   recordAnnotation(event: Annotation): number;
   recordMessage(event: ClientMessage): number;
+  recordActivity(event: ActivityEvent): number;
   recordCall(event: CallEvent): number;
   recordClient(event: ClientLifecycle): void;
 }
@@ -86,6 +94,7 @@ export interface ClientOptions {
     request: SuggestRequest,
     client: ClientOrigin,
   ) => string;
+  readonly activities: Activities;
   readonly calls: Calls;
   readonly completions: Completions;
   /** The client with this number, if it is connected and takes part. */
@@ -135,6 +144,8 @@ interface Subscription {
   /** Whether to tell the client again what is offered. */
   offersAreNew: boolean;
   readonly watchesCommands: boolean;
+  /** Whether to tell the client which activities are running. */
+  activitiesAreNew: boolean;
   done: Promise<void>;
 }
 
@@ -160,7 +171,7 @@ const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * it moves on when the client has taken what came before. So a slow client
  * costs one batch of memory, misses nothing, and delays no one else.
  */
-export class Client implements CallParty {
+export class Client implements CallParty, ActivityOwner {
   readonly #options: ClientOptions;
   readonly #writer: WritableStreamDefaultWriter<Uint8Array>;
   readonly #encoder = new TextEncoder();
@@ -346,6 +357,7 @@ export class Client implements CallParty {
     this.#withdrawDraft();
     const { session, calls, offersChanged } = this.#options;
     calls.leave(this);
+    this.#options.activities.leave(this);
     this.#options.completions.leave(this);
     if (this.#commands.length > 0) offersChanged();
     session.control.release(this.#holder);
@@ -599,6 +611,34 @@ export class Client implements CallParty {
         await this.#send({ type: "call-updated", id, call });
         break;
       }
+      case "start-activity": {
+        const { type, causedBy, status } = request;
+        const { session, activities } = this.#options;
+        if (causedBy !== undefined && causedBy > session.latest)
+          throw new RequestError(
+            "bad-position",
+            '"causedBy" is past the newest event',
+            id,
+          );
+        const activity = activities.start(this, this.#takePart(), {
+          type,
+          ...(causedBy !== undefined && { causedBy }),
+          status,
+        });
+        if (activity === undefined)
+          throw new RequestError(
+            "too-many-activities",
+            `at most ${maximumActivities} can be running`,
+            id,
+          );
+        await this.#send({ type: "activity-started", id, activity });
+        break;
+      }
+      case "update-activity":
+      case "end-activity":
+      case "stop-activity":
+        await this.#changeActivity(request);
+        break;
       case "annotate": {
         const { session } = this.#options;
         const { target, topic, data } = request;
@@ -708,6 +748,43 @@ export class Client implements CallParty {
         await this.#send({ type: "disconnecting", id });
         break;
     }
+  }
+
+  async #changeActivity(
+    request: Extract<
+      Request,
+      { op: "update-activity" | "end-activity" | "stop-activity" }
+    >,
+  ): Promise<void> {
+    const { id, activity } = request;
+    const { activities } = this.#options;
+    let isKnown: boolean;
+    if (request.op === "update-activity") {
+      const result = activities.update(this, activity, request.status);
+      if (result === "too-many")
+        throw new RequestError(
+          "too-many-updates",
+          `at most ${maximumUpdates} in a second for each activity`,
+          id,
+        );
+      isKnown = result === "updated";
+    } else if (request.op === "end-activity") {
+      const { outcome, summary, reason } = request;
+      isKnown = activities.end(this, activity, outcome, {
+        ...(summary !== undefined && { summary }),
+        ...(reason !== undefined && { reason }),
+      });
+    } else
+      isKnown =
+        activities.list().some((one) => one.activity === activity) &&
+        activities.requestStop(this.#takePart(), activity, request.reason);
+    if (!isKnown)
+      throw new RequestError(
+        "unknown-activity",
+        `activity ${activity} is not running, or not this client's`,
+        id,
+      );
+    await this.#send({ type: "activity-updated", id, activity });
   }
 
   /** The client that is addressed, and its command. */
@@ -940,7 +1017,8 @@ export class Client implements CallParty {
   }
 
   async #subscribe(request: Subscribe): Promise<void> {
-    const { id, session: wanted, after, last, inputDrafts, commands } = request;
+    const { id, session: wanted, after, last, inputDrafts } = request;
+    const { commands, activities } = request;
     const { session } = this.#options;
     if (this.#subscription !== undefined)
       throw new RequestError(
@@ -968,6 +1046,12 @@ export class Client implements CallParty {
         '"commands" is only for the running session',
         id,
       );
+    if (!isLive && activities === true)
+      throw new RequestError(
+        "bad-request",
+        '"activities" is only for the running session',
+        id,
+      );
     if (!isLive && last !== undefined)
       throw new RequestError(
         "bad-request",
@@ -990,6 +1074,7 @@ export class Client implements CallParty {
       suggestions: [],
       offersAreNew: commands === true,
       watchesCommands: commands === true,
+      activitiesAreNew: activities === true,
     };
     this.#subscription = subscription;
     if (inputDrafts !== undefined)
@@ -1101,6 +1186,12 @@ export class Client implements CallParty {
         subscription.offersAreNew = false;
         const clients = this.#options.offers();
         batch += encodeMessage({ type: "commands", clients });
+      }
+      if (isCurrent && subscription.activitiesAreNew) {
+        // Once is enough, since all that follows comes as events.
+        subscription.activitiesAreNew = false;
+        const activities = this.#options.activities.list();
+        batch += encodeMessage({ type: "activities", activities });
       }
       if (batch !== "") await this.#write(batch);
       if (isCancelled()) return;

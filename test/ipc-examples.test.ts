@@ -226,6 +226,41 @@ test("the topic demo discovers hints and follows matching declared and undeclare
   await watcher.exits();
 });
 
+test("the activity demo shows what a client does until it is stopped", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, start, ok } = await world(t);
+  const { session } = await start("demo", `${game.port}`);
+  const watcher = example(t, root, "activity-client.ts", "watch");
+  await watcher.until(/Nothing is running\./);
+  const short = example(t, root, "activity-client.ts", "work", "2");
+  await watcher.until(/#\d+: Counting pebbles, running, 1 of 2\./);
+  await watcher.until(/#\d+ done: counted 2 pebbles/);
+  short.child.stdin.end();
+  await short.exits();
+  const long = example(t, root, "activity-client.ts", "work", "1000");
+  const [, activity] = await watcher.until(/#(\d+): [^\n]* of 1000\./);
+  const late = example(t, root, "activity-client.ts", "watch");
+  await late.until(/#\d+ is running: Counting pebbles/);
+  watcher.child.stdin.write(`stop ${activity}\n`);
+  await watcher.until(/#\d+ was asked to stop/);
+  await late.until(/#\d+ stopped: +watcher asked, with \d+ left/);
+  long.child.stdin.end();
+  await long.exits();
+  // One that leaves in the middle ends, too.
+  const leaving = example(t, root, "activity-client.ts", "work", "500");
+  await watcher.until(/ of 500\./);
+  leaving.child.stdin.end();
+  await watcher.until(/#\d+ client-left/);
+  await ok("stop", "demo");
+  await watcher.exits();
+  await late.exits();
+  const history = await ok("replay", session, "--json");
+  assert.match(history, /"kind":"activity-updated",/);
+  assert.match(history, /"kind":"activity-stop",/);
+  assert.doesNotMatch(history, /"kind":"input"/);
+});
+
 test("the command demo offers commands that another client lists and calls", async (t) => {
   const game = await startGame(0);
   t.after(game.close);

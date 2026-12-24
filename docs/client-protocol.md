@@ -17,16 +17,16 @@ Try it from a shell:
 
 A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.
 
-| `op`               | Fields                                                                                 | Answer                                                    |
-| ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `status`           |                                                                                        | `status`                                                  |
-| `identify`         | `name`                                                                                 | `identified`, with `client`                               |
-| `sessions`         |                                                                                        | `sessions`: every saved session                           |
-| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, `inputDrafts`, `commands`, all optional | `subscribed`, then events                                 |
-| `unsubscribe`      |                                                                                        | `unsubscribed`. No events follow it                       |
-| `advertise-topics` | `topics`                                                                               | `topics-advertised`, with the client number when assigned |
-| `get-event`        | `seq`                                                                                  | `event-result`, one history item                          |
-| `history`          | `before`, optional `limit`, `kinds`, `topics`                                          | `history`, one page of older events                       |
+| `op`               | Fields                                                                                               | Answer                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `status`           |                                                                                                      | `status`                                                  |
+| `identify`         | `name`                                                                                               | `identified`, with `client`                               |
+| `sessions`         |                                                                                                      | `sessions`: every saved session                           |
+| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, `inputDrafts`, `commands`, `activities`, all optional | `subscribed`, then events                                 |
+| `unsubscribe`      |                                                                                                      | `unsubscribed`. No events follow it                       |
+| `advertise-topics` | `topics`                                                                                             | `topics-advertised`, with the client number when assigned |
+| `get-event`        | `seq`                                                                                                | `event-result`, one history item                          |
+| `history`          | `before`, optional `limit`, `kinds`, `topics`                                                        | `history`, one page of older events                       |
 
 To identify or rename your connection, send `identify` with a name of 1 to 64 Unicode code points. Unicode control characters and unpaired surrogates are invalid. Names are display labels and may be shared by several clients. Repeating the current name returns `identified` without adding an event. The reply's `client` is the connection's number. See [Client numbers](#client-numbers).
 
@@ -162,25 +162,60 @@ A client can offer commands for the other clients to call. A mapper could offer 
 
 [`examples/command-client.ts`](../examples/command-client.ts) can offer commands and call them.
 
+### Showing what you do
+
+A client that does something over time can show it to the others as an activity. A mapper could show how far the player is on a route, for example, and a script what it is doing and why it stopped. The kernel gives activities no meaning, sends nothing to the game for them, and asks for no grant.
+
+| `op`              | Fields                                                 | Answer                                                |
+| ----------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| `start-activity`  | `type`, `status`, optional `causedBy`                  | `activity-started`, with the number of the `activity` |
+| `update-activity` | `activity`, `status`                                   | `activity-updated`                                    |
+| `end-activity`    | `activity`, `outcome`, optional `summary` and `reason` | `activity-updated`                                    |
+| `stop-activity`   | `activity`, optional `reason`                          | `activity-updated`                                    |
+
+```jsonl
+{"v":1,"id":"a","op":"start-activity","type":"route","status":{"title":"Route to the mill","state":"running","progress":{"done":0,"total":37,"unit":"steps"},"fields":[{"label":"From","value":"the plains"}],"text":"Next: go north"}}
+{"v":1,"id":"a","type":"activity-started","activity":4711}
+```
+
+- **The `type`** says what sort of thing it is, in the form of a command's name.
+- **The `status`** says what people should know. It has meaning and no layout: whoever shows it decides how. It can have 4 KiB, and each text in it is one line of up to 200 characters.
+  - `title`: the only part that is required.
+  - `state`: `running`, the default. `waiting` is for the game, or for something that the player has to do. `paused` means that it goes on only when the player says so. `attention` means that something is wrong.
+  - `progress`: `done`, with an optional `total` and `unit`.
+  - `fields`: up to 6, each with a `label` and a `value`, the most important first.
+  - `text`: what happens now.
+- **An update** replaces the whole `status`. Each is recorded, so send one when something has changed that people would want to know, and gather what changes quickly. More than 10 in a second for one activity get the error `too-many-updates`. Then send the latest a little later.
+- **The end** comes once, with an `outcome` of `done`, `failed` or `stopped`. The `summary` is what is left to say of it, such as `arrived after 37 steps`, and the `reason` explains it. Each is one line. If the owner leaves, the kernel ends its activities with the outcome `client-left`.
+- **Stopping** is a request that any client can make. The owner gets `activity-stop` with the `client` that asked and its `reason`, whether or not it has a subscription. It hears only of the first request. It stops in its own way, can go on until it is safe to stop, and ends the activity itself. So a request is no guarantee. To keep a client from sending commands, take control.
+- **`causedBy`** is the `seq` of the event that led directly to the activity, such as a `call`. The kernel only checks that it is not in the future.
+- **Watching.** On a subscription to the running session, set `activities` to `true`. After `live` you get one `activities` message with all that are running then: their `activity`, `client`, `type`, `status`, `causedBy` if there is one, and `stopping` if someone has asked for that. What follows comes as events, so ask for their `kinds`, too, if you choose them.
+- **In the history.** The kinds are `activity`, `activity-updated`, `activity-stop` and `activity-ended`. The number of an activity is the `seq` of its first event and unique in the session. The last event has the `title`, so that it can be read alone. **Act only on `activity-stop` messages, never on the events,** which are also read again in replays.
+- **Limits.** A client can have 4 running at once.
+
+[`examples/activity-client.ts`](../examples/activity-client.ts) can show an activity, watch those of others and ask them to stop.
+
 ### Errors
 
-| `code`                                 | Cause                                                                          |
-| -------------------------------------- | ------------------------------------------------------------------------------ |
-| `bad-request`, `unsupported-version`   | The request is wrong. Do not repeat it                                         |
-| `unknown-session`, `bad-position`      | No such session, or `after`, `before`, `replyTo` or `seq` is outside its range |
-| `unknown-command`, `unknown-call`      | The client offers no such command, or the call is not open or not yours        |
-| `unknown-completion`                   | The answer to `complete` came too late, or was not yours to give               |
-| `too-many-calls`                       | You have 16 calls open                                                         |
-| `unknown-client`                       | The addressed client number is absent from the connected roster                |
-| `already-subscribed`, `not-subscribed` | See `subscribe`                                                                |
-| `history-busy`                         | A history page or exact lookup is already pending on this connection           |
-| `control-held`, `not-in-control`       | Another client has control, or your `grant` has ended                          |
-| `not-connected`                        | There is no connection to the game                                             |
-| `backlog`                              | The game has stopped reading, and too many commands are waiting                |
-| `gmcp-off`                             | The game has not turned on GMCP                                                |
-| `stale-tail`                           | The unfinished line has changed                                                |
-| `storage-failed`                       | The history could not be read                                                  |
-| `too-many-clients`                     | 32 clients are connected already                                               |
+| `code`                                    | Cause                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------ |
+| `bad-request`, `unsupported-version`      | The request is wrong. Do not repeat it                                         |
+| `unknown-session`, `bad-position`         | No such session, or `after`, `before`, `replyTo` or `seq` is outside its range |
+| `unknown-command`, `unknown-call`         | The client offers no such command, or the call is not open or not yours        |
+| `unknown-completion`                      | The answer to `complete` came too late, or was not yours to give               |
+| `too-many-calls`                          | You have 16 calls open                                                         |
+| `unknown-activity`                        | The activity is not running, or not yours to change                            |
+| `too-many-activities`, `too-many-updates` | You have 4 activities running, or have updated one 10 times in a second        |
+| `unknown-client`                          | The addressed client number is absent from the connected roster                |
+| `already-subscribed`, `not-subscribed`    | See `subscribe`                                                                |
+| `history-busy`                            | A history page or exact lookup is already pending on this connection           |
+| `control-held`, `not-in-control`          | Another client has control, or your `grant` has ended                          |
+| `not-connected`                           | There is no connection to the game                                             |
+| `backlog`                                 | The game has stopped reading, and too many commands are waiting                |
+| `gmcp-off`                                | The game has not turned on GMCP                                                |
+| `stale-tail`                              | The unfinished line has changed                                                |
+| `storage-failed`                          | The history could not be read                                                  |
+| `too-many-clients`                        | 32 clients are connected already                                               |
 
 ## Messages
 
@@ -205,7 +240,7 @@ A client can offer commands for the other clients to call. A mapper could offer 
 
 ### Client numbers
 
-A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics` or `offer-commands`, a `call` that can be made, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics` or `offer-commands`, a `call` that can be made, a `start-activity` or `stop-activity` that succeeds, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 
