@@ -1,6 +1,6 @@
 # Workplan for activities
 
-Agreed 2026-12-23. The look and the kernel's part are built. It follows the [client commands](../client-commands/workplan.md), whose rules it reuses.
+Agreed 2026-12-23. The look, the kernel's part and the TUI are built. It follows the [client commands](../client-commands/workplan.md), whose rules it reuses.
 
 ## Goal
 
@@ -168,13 +168,18 @@ These differ from the design above, or settle what it left open:
 - **A stop request is recorded and passed on once.** Repeating it does no harm. What is running says `stopping` from then on.
 - **A client that joins gets one list,** at a point where all earlier events have been sent. So it never sees an update twice or misses one.
 
+- **With `activities: true`, later events of activities come whatever `kinds` were chosen.** The TUI does not ask for their `kinds`, because `last` would count every update and so show less of the output.
+- **At most one other activity has a row of its own** beside the open one. More are counted, which keeps to 4 rows.
+- **The line at the end is missing** if the owner gave neither a summary nor a reason. If the owner left, there always is one.
+- **`/stop` takes a part of the title.** An activity stands for the call that caused it, so that one thing is not listed twice.
+
 ## Increments
 
 Each ends with all checks and the user's review before committing.
 
 1. **A look first.** Done on 2026-12-23, with a program that drew the block from made-up states over scrolling text. The user chose the bar over a frame and a gauge, and found three rows, the warning states, the single row on small screens and the shift of the output good. The program stays in `notebooks/activity-look/` for reference.
 2. **The kernel.** Built, in `src/service/activities.ts`: requests, events, limits, stopping, cleanup, `examples/`, `docs/client-protocol.md`.
-3. **The TUI:** the pinned block, the line at the end, `/stop`, `docs/usage.md`.
+3. **The TUI.** Built, in `src/tui/activity-board.ts`: the pinned block, the line at the end, `/stop`, `docs/usage.md`.
 4. **The position pane:** the route as an activity.
 
 ## Open questions
