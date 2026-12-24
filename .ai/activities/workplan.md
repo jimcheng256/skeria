@@ -108,7 +108,10 @@ call /go Togrek          60098
 - **It looks again before it goes on.** The player may have moved, so what it knew is outdated.
 - **It stops, too, when the place is unsure,** a step fails, or the game says something that it does not expect.
 - **Control has one holder, and that is fine for now** (decided by the user on 2026-12-23). While a client drives, the player's own TUI cannot send, and Ctrl-T to type anything pauses the walk.
-- **A chat pane will raise it again.** The user wants to move chats into a client of their own. Reading them needs nothing new, but sending one needs control like any command, so it would interrupt whoever has it. Then it has to be settled how clients can send without taking control away, for example through the one that has it.
+- **A chat pane will raise it again.** The user wants to move chats into a client of their own. Reading them needs nothing new, but sending one needs control like any command, so it would interrupt whoever has it. Ways to settle it, for a design of its own:
+  - **Borrowing:** the holder lends control for one command and gets it back. Whoever drives has to hear of each command that others send. The recorded `input` events tell it already, but only afterwards.
+  - **A pledge** by a client that its commands do not change the state of the game. Nobody can check it, and a mistake would hurt whoever drives.
+  - **A pledge that the kernel can check (proposed):** the player lets a client send lines with certain beginnings, such as `chat `, without control. The kernel refuses anything else, never while input is hidden, and only whole lines between those of the holder. It stays free of any game's meaning, because the player names the beginnings. The holder keeps control throughout. What the game itself does with such a line, such as an alias on the server, stays the player's responsibility.
 
 ### Room for nested steps
 
@@ -125,15 +128,16 @@ There is one level now. These rules keep the way open:
 ```text
 You fly northward.
 A plain near a river  [n, ne, e, s, w]
-╭ Route to Togrek                              mapper
-│ 23 of 37 steps · From the plains · In Cimbra
-╰ Next: go 9ne, ned, ei
+▌ Route to Togrek                              mapper
+▌ 23 of 37 steps · From the plains · In Cimbra
+▌ Next: go 9ne, ned, ei
 lostsouls · in control
 > _
 ```
 
 - **Pinned between the output and the status line.** Output of a game never pauses, so within the output it would scroll away at once.
-- **At most 4 rows, or a quarter of the screen** if that is less. With several, the one that changed state last is open and the others take one row each. What does not fit is counted: `2 more`.
+- **Three rows** with a colored bar at the left, which shows the state: cyan for `running`, yellow for `waiting`, gray for `paused` and red for `attention`. The last three have a mark, too, so that nothing depends on color alone.
+- **Never more than 4 rows, or a quarter of the screen** if that is less. Rows are scarce in a multiplexer and on a phone. With several activities, the one that changed state last is open and the others take one row each. What does not fit is counted: `2 more running`.
 - **On a small screen,** below 16 rows, each takes one row: `Route to Togrek · 23 of 37 steps`.
 - **Its height changes rarely.** Rows that come and go move the output, which is hard to read. So it grows when it has to, and shrinks only when an activity ends. The place that is read in scrolled output does not move.
 - **Drawn with the next frame,** whatever the number of updates.
@@ -158,7 +162,7 @@ The pane keeps showing the route itself. With an older kernel it works as now. T
 
 Each ends with all checks and the user's review before committing.
 
-1. **A look first.** Only the block, drawn by a program in `notebooks/` or an example from made-up states, over scrolling text. It settles the form before the protocol is fixed. Thrown away afterwards.
+1. **A look first.** Done on 2026-12-23, with a program that drew the block from made-up states over scrolling text. The user chose the bar over a frame and a gauge, and found three rows, the warning states, the single row on small screens and the shift of the output good. The program stays in `notebooks/activity-look/` for reference.
 2. **The kernel:** requests, events, limits, stopping, cleanup, `examples/`, `docs/client-protocol.md`.
 3. **The TUI:** the pinned block, the line at the end, `/stop`, `docs/usage.md`.
 4. **The position pane:** the route as an activity.
