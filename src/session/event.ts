@@ -206,6 +206,8 @@ export interface InputSource {
   readonly grant?: number;
   /** The client's own name for its request, to recognize it by later. */
   readonly request?: string;
+  /** The event that led the client to send it, if it said so. */
+  readonly causedBy?: number;
 }
 
 /** Every event keeps its `session` and `seq` for good. Together they name it. */

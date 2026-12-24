@@ -202,7 +202,12 @@ export type Request = { readonly id: string } & (
     }
   | { readonly op: "acquire"; readonly takeover: boolean }
   | { readonly op: "release"; readonly grant: number }
-  | { readonly op: "send"; readonly grant: number; readonly text: string }
+  | {
+      readonly op: "send";
+      readonly grant: number;
+      readonly text: string;
+      readonly causedBy?: number;
+    }
   | ({ readonly op: "message" } & MessageContent)
   | ({ readonly op: "annotate" } & AnnotationContent)
   | ({ readonly op: "input-draft" } & DraftContent)
@@ -577,7 +582,15 @@ export function parseRequest(bytes: Uint8Array): Request {
       const { text } = object;
       if (typeof text !== "string")
         throw new RequestError("bad-request", `"text" must be a string`, id);
-      return { op, id, grant: countIn(object, "grant", id), text };
+      return {
+        op,
+        id,
+        grant: countIn(object, "grant", id),
+        text,
+        ...(object["causedBy"] !== undefined && {
+          causedBy: positiveIn(object, "causedBy", id),
+        }),
+      };
     }
     case "message": {
       const { to, text, replyTo } = object;

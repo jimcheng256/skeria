@@ -1917,6 +1917,8 @@ test("only the holder can send, and only under its own grant", async () => {
     [{ grant, text: "a\nb" }, "bad-request"],
     [{ grant, text: "x".repeat(5_000) }, "bad-request"],
     [{ grant, text: 1 }, "bad-request"],
+    [{ grant, text: "x", causedBy: "1" }, "bad-request"],
+    [{ grant, text: "x", causedBy: 999 }, "bad-position"],
   ];
   for (const [fields, code] of bad) {
     client.send({ id: "a", op: "send", ...fields });

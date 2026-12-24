@@ -509,8 +509,14 @@ export class Client implements CallParty, ActivityOwner {
         await this.#send({ type: "released", id });
         break;
       case "send":
+        this.#requirePast(id, request.causedBy);
         await this.#submit(id, request.grant, (sender) =>
-          this.#options.session.send(request.text, sender),
+          this.#options.session.send(request.text, {
+            ...sender,
+            ...(request.causedBy !== undefined && {
+              causedBy: request.causedBy,
+            }),
+          }),
         );
         break;
       case "message": {
@@ -616,13 +622,8 @@ export class Client implements CallParty, ActivityOwner {
       }
       case "start-activity": {
         const { type, causedBy, status } = request;
-        const { session, activities } = this.#options;
-        if (causedBy !== undefined && causedBy > session.latest)
-          throw new RequestError(
-            "bad-position",
-            '"causedBy" is past the newest event',
-            id,
-          );
+        const { activities } = this.#options;
+        this.#requirePast(id, causedBy);
         const activity = activities.start(this, this.#takePart(), {
           type,
           ...(causedBy !== undefined && { causedBy }),
@@ -991,6 +992,15 @@ export class Client implements CallParty, ActivityOwner {
         id,
       );
     return grant;
+  }
+
+  #requirePast(id: string, causedBy: number | undefined): void {
+    if (causedBy !== undefined && causedBy > this.#options.session.latest)
+      throw new RequestError(
+        "bad-position",
+        '"causedBy" is past the newest event',
+        id,
+      );
   }
 
   async #submit(

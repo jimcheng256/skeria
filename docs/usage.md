@@ -260,7 +260,11 @@ The color of the bar shows how it goes. So does a mark before the title, for ter
 
 These are colors of your terminal's own palette, so its theme decides how they look. If several activities run, the one whose state changed last is shown in full. A window of fewer than 16 rows has one row for all of them.
 
-`/stop` asks the client to stop, which it does in its own way. If it has not after 5 seconds, the line about the session says so. Taking control keeps it from sending anything to the game. When it ends, a line such as `-- Route to the market: arrived` can stay in the output. [Clients](client-protocol.md) decide what they show.
+`/stop` asks the client to stop, which it does in its own way. If it has not after 5 seconds, the line about the session says so. Taking control keeps it from sending anything to the game.
+
+Some commands of other clients send to the game by themselves, and borrow control from you for that. The line about the session then says `mapper has control for now, ctrl+t stops it`. You get control back as soon as the client is done. The first Ctrl-T asks it to stop, which gives it time to do that well. The line then says `mapper is stopping, ctrl+t takes control now`, and a second Ctrl-T does. The first applies only if the client shows its work above that line.
+
+When an activity ends, a line such as `-- Route to the market: arrived` can stay in the output. [Clients](client-protocol.md) decide what they show.
 
 #### When the session ends
 

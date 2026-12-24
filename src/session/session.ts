@@ -93,6 +93,7 @@ export type SendResult =
 export interface Sender {
   readonly grant: Grant;
   readonly request: string;
+  readonly causedBy?: number;
 }
 
 /** What belongs to one connection and is replaced with it. */
@@ -270,6 +271,7 @@ export class Session {
       ...(client && { client }),
       ...body,
       ...(sender && { grant: sender.grant.number, request: sender.request }),
+      ...(sender?.causedBy !== undefined && { causedBy: sender.causedBy }),
     });
     const isAllowed = () => sender?.grant.isTaken !== true;
     const write = this.#upstream.write(generation, bytes, isAllowed);

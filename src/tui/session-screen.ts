@@ -13,6 +13,7 @@ import {
 import { hasCode, messageOf } from "../runtime/errors.ts";
 import { Cancelled } from "../runtime/launch.ts";
 import type { CompletionItem } from "../service/commands.ts";
+import type { ClientOrigin } from "../session/event.ts";
 import {
   isDraftText,
   lentFloor,
@@ -47,8 +48,11 @@ const draftInterval = 250;
 /** How long an activity may go on after it was asked to stop. */
 const stopPatience = 5_000;
 
-/** What a session shows, and the size the game is told, which it does not. */
-const shownKinds = [...readableKinds, "window"] as const;
+/**
+ * What a session shows, and two that it does not: the size the game is told,
+ * and who has control.
+ */
+const shownKinds = [...readableKinds, "window", "control"] as const;
 
 /** How to reach sessions by name. */
 export interface SessionLinks {
@@ -140,6 +144,8 @@ type State =
   | { readonly name: "reconnecting"; readonly stopping: AbortController }
   | { readonly name: "failed"; readonly reason: string };
 
+const nameOf = ({ name, number }: ClientOrigin) => name ?? `client ${number}`;
+
 /** Groups of three digits, because txiki.js has no Intl. */
 const grouped = (count: number) =>
   String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -209,7 +215,17 @@ class SessionScreen {
    * Slash commands of other clients that have not ended, as they were typed,
    * by the ID of the request.
    */
-  readonly #calls = new Map<string, { text: string; call?: number }>();
+  readonly #calls = new Map<
+    string,
+    { text: string; to: number; call?: number }
+  >();
+  /** The numbers of all calls from here in this session. */
+  readonly #ownCalls = new Set<number>();
+  /**
+   * The client that was called and took control to do its work. Once it gives
+   * control up, this takes it back.
+   */
+  #borrower: ClientOrigin | undefined;
   #callCount = 0;
   readonly #board: ActivityBoard;
   /** For the activities that were asked to stop here. */
@@ -463,7 +479,9 @@ class SessionScreen {
             ? "in control"
             : isAcquiring
               ? "asking for control"
-              : "watching, ctrl+t takes control",
+              : this.#borrower !== undefined
+                ? this.#describeLoan(this.#borrower)
+                : "watching, ctrl+t takes control",
           ...this.#mismatch(),
           ...scrolled,
           ...notice,
@@ -708,13 +726,20 @@ class SessionScreen {
     switch (message.type) {
       case "acquired":
         this.#commands.acquired(message.grant);
+        this.#borrower = undefined;
         this.#say("");
         return;
       case "revoked":
-        if (this.#commands.revoked(message.grant))
+        if (this.#commands.revoked(message.grant)) {
+          const { reason, by } = message;
+          if (by !== undefined && this.#wasCalled(by.number))
+            this.#borrower = by;
           this.#say(
-            message.reason === "takeover" ? takeoverNotice(message.by) : "",
+            reason === "takeover" && this.#borrower === undefined
+              ? takeoverNotice(by)
+              : "",
           );
+        }
         return;
       case "settled":
         this.#commands.settled(message.id);
@@ -745,6 +770,7 @@ class SessionScreen {
       case "called": {
         const open = this.#calls.get(message.id);
         if (open !== undefined) open.call = message.call;
+        this.#ownCalls.add(message.call);
         return;
       }
       case "call-updated":
@@ -793,6 +819,16 @@ class SessionScreen {
         if (this.#catchingUp !== undefined) this.#commands.observe(event);
         if (event.kind === "connection" && event.state === "open" && !replay)
           await this.#commands.acquire(false);
+        if (
+          event.kind === "control" &&
+          event.state === "released" &&
+          !replay &&
+          event.client?.number === this.#borrower?.number &&
+          this.#borrower !== undefined
+        ) {
+          this.#borrower = undefined;
+          await this.#commands.acquire(false);
+        }
         if (event.kind === "window") this.#gameColumns = event.columns;
         break;
       }
@@ -869,6 +905,8 @@ class SessionScreen {
     for (const { text } of this.#calls.values())
       this.#tell(`${text}: no answer before the session was gone`);
     this.#calls.clear();
+    this.#ownCalls.clear();
+    this.#borrower = undefined;
     for (const answer of [...this.#questions.values()]) answer([]);
     this.#slash.offers = [];
     this.#stopWaiting();
@@ -926,7 +964,7 @@ class SessionScreen {
     { to, command, arguments: values }: Extract<SlashAction, { type: "call" }>,
   ): void {
     const id = `call-${++this.#callCount}`;
-    this.#calls.set(id, { text });
+    this.#calls.set(id, { text, to });
     const fields = { id, to, command, arguments: values };
     // The reader handles a failed socket.
     void this.#current.request("call", fields).catch(() => undefined);
@@ -939,6 +977,32 @@ class SessionScreen {
     const before = height();
     change();
     if (height() !== before) this.#screen.tui.resetTextSelection();
+  }
+
+  /** What a client does for a call from here. */
+  #workOf(client: number) {
+    return this.#board.running.find(
+      (one) =>
+        one.client.number === client &&
+        one.causedBy !== undefined &&
+        this.#ownCalls.has(one.causedBy),
+    );
+  }
+
+  #describeLoan(borrower: ClientOrigin): string {
+    const name = nameOf(borrower);
+    const work = this.#workOf(borrower.number);
+    if (work?.stopping === true)
+      return `${name} is stopping, ctrl+t takes control now`;
+    const effect = work === undefined ? "takes control" : "stops it";
+    return `${name} has control for now, ctrl+t ${effect}`;
+  }
+
+  #wasCalled(client: number): boolean {
+    return (
+      [...this.#calls.values()].some(({ to }) => to === client) ||
+      this.#workOf(client) !== undefined
+    );
   }
 
   /** An activity stands for the call that it came from. */
@@ -1224,7 +1288,9 @@ class SessionScreen {
       // Keep what was typed.
       this.#say(
         name === "playing"
-          ? "nothing was sent: ctrl+t takes control first"
+          ? this.#borrower === undefined
+            ? "nothing was sent: ctrl+t takes control first"
+            : "nothing was sent"
           : name === "reconnecting" || name === "rejoining"
             ? "nothing was sent"
             : name === "lost"
@@ -1253,6 +1319,14 @@ class SessionScreen {
   #changeControl(): void {
     const { hasControl, isAcquiring } = this.#commands;
     if (this.#hasEnded || isAcquiring) return;
+    const work = this.#borrower && this.#workOf(this.#borrower.number);
+    // It may have to clean up, for which it needs control. Asking again does
+    // not wait for that.
+    if (work !== undefined && work.stopping !== true) {
+      const { activity: number, status } = work;
+      this.#stop({ kind: "activity", number, title: status.title });
+      return;
+    }
     const change = hasControl
       ? this.#commands.release()
       : this.#commands.acquire(true);

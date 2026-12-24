@@ -19,7 +19,8 @@ function example(
     join(root, "run/skeria/demo.sock"),
     ...args,
   ]);
-  t.after(() => child.kill());
+  // One that is stopped would not end otherwise.
+  t.after(() => child.kill("SIGKILL"));
   let output = "";
   let errors = "";
   child.stdout.setEncoding("utf8").on("data", (text: string) => {
@@ -436,5 +437,87 @@ test("the TUI pins what clients do and can ask them to stop", async (t) => {
   await screen.until(() => !screen.has("▌"), "no block");
   screen.press("ctrl+c");
   assert.equal((await screen.left()).code, 0);
+  await ok("stop", "demo");
+});
+
+test("a client borrows control for a call and gives it back", async (t) => {
+  const game = await startGame(0);
+  t.after(game.close);
+  const { root, env, start, ok } = await world(t);
+  const { session } = await start("demo", `${game.port}`);
+  const screen = new PretendTerminal(t, root, env, [ske, "play", "demo"]);
+  await screen.ready("in control");
+  // The game asks for a name and a password first.
+  screen.type("Ann\r");
+  await screen.until("hidden:");
+  screen.type("secret\r");
+  await screen.until(() => !screen.has("hidden:"), "the composer");
+  const walker = example(t, root, "drive-client.ts", "300");
+  await walker.until(/Offered/);
+  const lent = "walker has control for now, ctrl+t stops it";
+  const inputs = async () =>
+    (await ok("replay", session, "--json"))
+      .split("\n")
+      .filter((line) => line.includes('"kind":"input"'))
+      .map((line) => {
+        const { event } = JSON.parse(line) as {
+          event: { text: string; causedBy?: number };
+        };
+        return [event.text, event.causedBy !== undefined];
+      });
+
+  screen.type("/walk north, south\r");
+  await screen.until(lent);
+  await screen.until("▌ Walk");
+  await screen.until("-- Walk: all sent");
+  await screen.until("in control");
+  screen.type("look\r");
+  await screen.until("> look");
+  assert.deepEqual((await inputs()).slice(2), [
+    ["north", true],
+    ["south", true],
+    ["look", false],
+  ]);
+
+  // The first Ctrl-T asks, and control comes back when it has stopped.
+  screen.type(`/walk ${"look, ".repeat(100)}\r`);
+  await screen.until(lent);
+  await screen.until("▌ Walk");
+  // Nothing goes out in between.
+  screen.type("dance");
+  screen.press("enter");
+  await screen.until("nothing was sent");
+  assert.ok(screen.has("dance"));
+  screen.press("ctrl+c");
+  screen.press("ctrl+t");
+  await screen.until("-- Walk: stopped on request");
+  await screen.until("in control");
+
+  // It is stuck, so the second one does not wait.
+  screen.type(`/walk ${"look, ".repeat(100)}\r`);
+  await screen.until("▌ Walk");
+  walker.child.kill("SIGSTOP");
+  screen.press("ctrl+t");
+  await screen.until("walker is stopping, ctrl+t takes control now");
+  screen.press("ctrl+t");
+  await screen.until("in control");
+  walker.child.kill("SIGCONT");
+  await screen.until(/-- Walk: (stopped on request|control was taken)/);
+  assert.ok(screen.has("in control"));
+
+  // It leaves in the middle.
+  screen.type(`/walk ${"look, ".repeat(100)}\r`);
+  await screen.until("▌ Walk");
+  await screen.until(lent);
+  walker.child.kill("SIGKILL");
+  await screen.until("-- Walk: ended, because its client has left");
+  await screen.until("in control");
+
+  // Whoever takes control without a call keeps it.
+  await ok("send", "--take", "demo", "look");
+  await screen.until("took control");
+  await screen.until("watching, ctrl+t takes control");
+  screen.press("ctrl+c");
+  await screen.left();
   await ok("stop", "demo");
 });
