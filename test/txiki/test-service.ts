@@ -2945,4 +2945,125 @@ test("activities are limited in number, rate and form", async () => {
   other.leave();
 });
 
+test("an unknown delivery option cannot keep a v1 message out of history", async () => {
+  const harness = await new Harness().connect();
+  const sender = await harness.client();
+  const recipient = await harness.client();
+  await identify(recipient, "viewer", 1);
+  const before = harness.session.latest;
+  const request = {
+    op: "message",
+    to: 1,
+    topic: "view",
+    futureTransient: true,
+  };
+  sender.send({ ...request, id: "data", data: { value: 1 } });
+  equal(brief(await sender.next()), "error data bad-request");
+  equal(harness.session.latest, before);
+  sender.send({ ...request, id: "text", text: "snapshot" });
+  const ack = await sender.next();
+  if (ack.type !== "posted") throw new Error(brief(ack));
+  equal(ack.seq, before + 1);
+  recipient.send({
+    id: "read",
+    op: "subscribe",
+    after: before,
+    kinds: ["message"],
+  });
+  equal(await recipient.until("live"), [
+    "subscribed",
+    `replay ${ack.seq} message`,
+    "live",
+  ]);
+  const event = (await recorded(harness)).at(-1);
+  equal(event?.kind === "message" && [event.seq, event.text, event.to], [
+    ack.seq,
+    "snapshot",
+    1,
+  ]);
+  sender.leave();
+  recipient.leave();
+});
+
+test("a v1 status check cannot reserve control for a later takeover", async () => {
+  const harness = await new Harness().connect();
+  const first = await controller(harness);
+  const borrower = await harness.client();
+  borrower.send({ id: "check", op: "status" });
+  const checked = await borrower.next();
+  if (checked.type !== "status") throw new Error(brief(checked));
+  equal(checked.status.connected.find((c) => c.controlling)?.number, 1);
+
+  const second = await controller(harness, true);
+  equal(brief(await first.client.next()), "revoked");
+  borrower.send({ id: "safe", op: "acquire" });
+  equal(brief(await borrower.next()), "error safe control-held");
+  // An unsupported precondition is silently ignored by the old parser.
+  borrower.send({
+    id: "unsafe",
+    op: "acquire",
+    takeover: true,
+    futureHolder: 1,
+  });
+  equal(brief(await borrower.next()), "acquired");
+  const revoked = await second.client.next();
+  equal(revoked.type === "revoked" && [revoked.grant, revoked.reason], [
+    second.grant,
+    "takeover",
+  ]);
+  equal(harness.upstream.sent, []);
+  first.client.leave();
+  second.client.leave();
+  borrower.leave();
+});
+
+test("replaying its own calls and stops gives a provider evidence only", async () => {
+  const harness = await new Harness().connect();
+  const { provider, caller, call } = await callers(harness);
+  const { number } = await call();
+  provider.send({
+    id: "start",
+    op: "start-activity",
+    type: "route",
+    status: walking,
+    causedBy: number,
+  });
+  const begun = await provider.next();
+  if (begun.type !== "activity-started") throw new Error(brief(begun));
+  const { activity } = begun;
+  provider.send({
+    id: "reply",
+    op: "reply",
+    call: number,
+    outcome: "done",
+    text: "Started",
+  });
+  equal(brief(await provider.next()), "call-updated");
+  equal(brief(await caller.next()), "call-ended");
+  caller.send({ id: "stop", op: "stop-activity", activity });
+  equal(brief(await caller.next()), "activity-updated");
+  equal(brief(await provider.next()), "activity-stop");
+  const through = harness.session.latest;
+  provider.send({
+    id: "read",
+    op: "subscribe",
+    after: 0,
+    kinds: ["call", "activity-stop"],
+  });
+  equal(await provider.until("recording"), [
+    "subscribed",
+    `replay ${number} call`,
+    `replay ${through} activity-stop`,
+    "live",
+    "recording",
+  ]);
+  // A fresh request is a barrier for any extra notifications.
+  provider.send({ id: "barrier", op: "status" });
+  equal(brief(await provider.next()), "status");
+  equal(harness.session.latest, through);
+  equal(harness.upstream.sent, []);
+  provider.leave();
+  caller.leave();
+});
+
 await runSuite();
