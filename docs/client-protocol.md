@@ -2,7 +2,7 @@
 
 How a program follows and controls a running session. Version 1.
 
-Connect to the Unix socket `NAME.sock`; [Files](usage.md#files) says where it is. Both sides send one JSON object per line, in UTF-8. Every object has `"v":1`. Ignore fields and message types that you do not know.
+Connect to the Unix socket `NAME.sock`; [Files](usage.md#files) says where it is. Both sides send one JSON object per line, in UTF-8. Every object has `"v":1`. Ignore fields and message types that you do not know. A kernel can also ignore unfamiliar request fields. A successful answer alone does not establish support for an extra option. For example, an unrecognized delivery option on an otherwise valid `message` still leaves the text in history.
 
 Try it from a shell:
 
@@ -115,7 +115,7 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 - **Message fields.** `topic` has 1–64 Unicode code points and `text` has 1–4096. Both are single-line strings without control characters or unpaired surrogates. A reply can supply the earlier message's `seq` as `replyTo`, scoped to the current session. The kernel checks that the sequence is in range. The client chooses the recipient and the message it is replying to.
 - **Reading past messages.** Direct messages and broadcasts are recorded in session order. Explicit `history` requests and replay of saved sessions can read them regardless of the original recipients.
 - **What caused it.** `causedBy` is the `seq` of the event that led directly to this command, such as your `activity` or an update of it. The `input` event keeps it, so that others can see why a command was sent. The kernel only checks that it is not in the future.
-- **Borrowing control.** A client that sends by itself because someone called its command can take control from that caller with `takeover`, and `release` it when it is done. `ske play` takes control back then, if the client was still busy with its call, or with an activity that names the call in `causedBy`. So start the activity before you `reply`, and release control before you end it. Look at `status.connected` first, and do not take control from anybody else. If you get `revoked`, stop, and do not take it again unless you are asked to. [`examples/drive-client.ts`](../examples/drive-client.ts) does all this.
+- **Borrowing control.** A client that sends by itself because someone called its command can take control from that caller with `takeover`, and `release` it when it is done. `ske play` takes control back then, if the client was still busy with its call, or with an activity that names the call in `causedBy`. So start the activity before you `reply`, and release control before you end it. Look at `status.connected` first. This check cannot reserve control. If another client takes control before `acquire`, `takeover: true` can displace that client too. If displacing another holder is unacceptable, omit `takeover` and handle `control-held`. If you get `revoked`, stop, and do not take it again unless you are asked to. [`examples/drive-client.ts`](../examples/drive-client.ts) does all this.
 - **Sending GMCP.** `package` is a name such as `Core.Supports.Set`, and `data` is a string that usually holds JSON. They are sent as they are. The rules are those of `send`, and `settled` means the same. It fails with `gmcp-off` if the game has not turned on GMCP.
 - **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
@@ -159,7 +159,7 @@ A client can offer commands for the other clients to call. A mapper could offer 
 - **Calling.** Name the client and one of its commands. `arguments` is a JSON object by the names of the parameters, of up to 8 KiB. The kernel does not compare it with what was offered, so the provider has to. A client can have 16 calls open. A quick command is given 30 seconds and a task has no limit, unless `timeoutMs` says otherwise, up to 10 minutes.
 - **Being called.** The provider gets a `call` message with the number of the `call`, the `client` that called, the `command` and the `arguments`. It comes whether or not the provider has a subscription. Send `reply` once, with an `outcome` of `done` or `failed` and a `text` for people, which can have line breaks. `data` can have any JSON for programs. Both together can have 8 KiB. `progress` can come before it, any number of times. A slow caller may get only the latest.
 - **The end of a call.** The caller always gets one `call-ended`, with an `outcome`: `done` or `failed` from the provider, `cancelled`, `timed-out`, or `provider-left`. If the caller cancels or leaves, or time runs out, the provider gets `call-stopped` with a `reason` of `cancelled` or `timed-out`. A call is never repeated or given to another client.
-- **Completing arguments.** While someone types an argument for a parameter that `completes`, a client can send `complete` with `to`, `command`, `parameter` and the `text` so far. The provider gets a `complete` message with these and the number of the `completion`. It sends `offer-completions` with that number and `items`, a list of up to 20, each with a `value`, the whole argument, and an optional `description`. The one who asked gets `completions` with the `items`. The list is empty if there was no answer within 300 milliseconds, the provider left, or the same client asked again, since each has only its latest question open. An answer that comes later gets the error `unknown-completion`, which does no harm. Nothing of this is recorded.
+- **Completing arguments.** While someone types an argument for a parameter that `completes`, a client can send `complete` with `to`, `command`, `parameter` and the `text` so far. The provider gets a `complete` message with these and the number of the `completion`. It sends `offer-completions` with that number and `items`, a list of up to 20, each with a `value`, the whole argument, and an optional `description`. The one who asked gets `completions` with the `items`. A successful offer returns `completions-offered` to the provider. The list is empty if there was no answer within 300 milliseconds, the provider left, or the same client asked again, since each has only its latest question open. An answer that comes later gets the error `unknown-completion`, which does no harm. Nothing of this is recorded.
 - **In the history.** Events of the kinds `call` and `call-ended` record both, with the client that caused each. The number of a call is the `seq` of its `call` event. Offers and progress are not recorded. **Act only on `call` messages, never on `call` events,** which are also read again in replays.
 
 [`examples/command-client.ts`](../examples/command-client.ts) can offer commands and call them.
@@ -199,25 +199,29 @@ A client that does something over time can show it to the others as an activity.
 
 ### Errors
 
-| `code`                                    | Cause                                                                          |
-| ----------------------------------------- | ------------------------------------------------------------------------------ |
-| `bad-request`, `unsupported-version`      | The request is wrong. Do not repeat it                                         |
-| `unknown-session`, `bad-position`         | No such session, or `after`, `before`, `replyTo` or `seq` is outside its range |
-| `unknown-command`, `unknown-call`         | The client offers no such command, or the call is not open or not yours        |
-| `unknown-completion`                      | The answer to `complete` came too late, or was not yours to give               |
-| `too-many-calls`                          | You have 16 calls open                                                         |
-| `unknown-activity`                        | The activity is not running, or not yours to change                            |
-| `too-many-activities`, `too-many-updates` | You have 4 activities running, or have updated one 10 times in a second        |
-| `unknown-client`                          | The addressed client number is absent from the connected roster                |
-| `already-subscribed`, `not-subscribed`    | See `subscribe`                                                                |
-| `history-busy`                            | A history page or exact lookup is already pending on this connection           |
-| `control-held`, `not-in-control`          | Another client has control, or your `grant` has ended                          |
-| `not-connected`                           | There is no connection to the game                                             |
-| `backlog`                                 | The game has stopped reading, and too many commands are waiting                |
-| `gmcp-off`                                | The game has not turned on GMCP                                                |
-| `stale-tail`                              | The unfinished line has changed                                                |
-| `storage-failed`                          | The history could not be read                                                  |
-| `too-many-clients`                        | 32 clients are connected already                                               |
+| `code`                                    | Cause                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `bad-request`, `unsupported-version`      | The request is wrong. Do not repeat it                                                     |
+| `unknown-session`, `bad-position`         | No such session, or `after`, `before`, `replyTo`, `seq` or `causedBy` is outside its range |
+| `unknown-target`                          | The event to annotate is unavailable or in a gap                                           |
+| `input-hidden`                            | The game has hidden input, so visible drafts and suggestions are unavailable               |
+| `not-an-editor`                           | Publishing a draft or receiving a suggestion requires an editor subscription               |
+| `stale-draft`                             | The draft revision did not advance                                                         |
+| `unknown-command`, `unknown-call`         | The client offers no such command, or the call is not open or not yours                    |
+| `unknown-completion`                      | The answer to `complete` came too late, or was not yours to give                           |
+| `too-many-calls`                          | You have 16 calls open                                                                     |
+| `unknown-activity`                        | The activity is not running, or not yours to change                                        |
+| `too-many-activities`, `too-many-updates` | You have 4 activities running, or have updated one 10 times in a second                    |
+| `unknown-client`                          | The addressed client number is absent from the connected roster                            |
+| `already-subscribed`, `not-subscribed`    | See `subscribe`                                                                            |
+| `history-busy`                            | A history page or exact lookup is already pending on this connection                       |
+| `control-held`, `not-in-control`          | Another client has control, or your `grant` has ended                                      |
+| `not-connected`                           | There is no connection to the game                                                         |
+| `backlog`                                 | Too many commands await the game or too many suggestions await the editor                  |
+| `gmcp-off`                                | The game has not turned on GMCP                                                            |
+| `stale-tail`                              | The unfinished line has changed                                                            |
+| `storage-failed`                          | The history could not be read                                                              |
+| `too-many-clients`                        | 32 clients are connected already                                                           |
 
 ## Messages
 
