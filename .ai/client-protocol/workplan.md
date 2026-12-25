@@ -29,6 +29,8 @@ Read arrows in each example as logical dependencies. Different sockets and journ
 
 ## Draft decisions for phase 3
 
+See the [Phase 3 sub-plan](phase-3.md) for the proposed increments, affected files, tests and review gates.
+
 These are example exchanges for review, not implemented wire fields. Settle them before modifying the parser. Keep phase 2½ independent.
 
 1. **Discovery and opt-in.** New kernel → old client sends the existing hello fields plus optional capabilities. The client can ignore additions. Old kernel → new client omits capabilities. Disable conditional borrowing and ephemeral publishing on that connection, even if the CLI on disk is new. Do not retry a refused feature with weaker semantics. A new receiver should explicitly opt in to live data on a running subscription, reuse address and topic filters, and never see it during replay or after unsubscribe. Test all four old/new pairings. Reject ambiguous text plus data, unknown recipients and conflicting reply references explicitly.
