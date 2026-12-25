@@ -98,6 +98,8 @@ The receiver must first reach live. The acknowledgement and delivery have no ord
 
 ### Revised 3E increments
 
+[Snapshot conventions and review evidence](phase-3e.md)
+
 1. Define independent full snapshots with publisher instance, view, request and monotonic revision. Test duplicates, gaps, empty values and obsolete replies.
 2. Discover publishers and refresh periodically with bounded retry, including idle and restarted publishers.
 3. Compare stateless invalidation and directed fetch with registrations for independent 40 and 50 cell views, including resizing and detachment.
