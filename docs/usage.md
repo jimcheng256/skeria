@@ -74,6 +74,33 @@ ske start demo           # start it in the background
 
 Skeria reads the file only when it starts a session, including when Ctrl-R connects again. A running session keeps the settings it started with.
 
+### Preview a developer workspace
+
+From a Skeria checkout with dependencies installed, use Node 26 to try a layout on paper. The [workspace example](../examples/workspace-plan.ts) prints a JSON plan. It never runs the listed programs, contacts a session or opens a terminal. Ordinary `ske` commands ignore this file.
+
+Put `workspaces.toml` beside `config.toml` in `~/.config/skeria` (or `$XDG_CONFIG_HOME/skeria`). Here `demo` refers to an existing game in `config.toml`. Replace the illustrative launcher and viewer paths with your own.
+
+```toml
+[profiles.dev]
+game = "demo"
+launcher = ["/Users/me/Development Tools/layout", "--tab", "Demo"]
+
+[profiles.dev.clients]
+observer = ["node", "/Users/me/tools/observe.ts"]
+viewer = ["node", "/Users/me/tools/view.ts"]
+```
+
+```sh
+node examples/workspace-plan.ts dev
+node examples/workspace-plan.ts dev --running --reuse observer
+```
+
+The first preview assumes a fresh start. The second assumes the game and observer are still running and only the viewer needs to attach alongside the TUI. Repeat `--reuse` for other surviving clients. These are assumptions supplied by the caller. Both plans use `ske play demo`, which can start the game if it is absent. There is no separate start command.
+
+Each array contains an executable on PATH or an absolute executable path, followed by literal arguments. The planner appends the game name as one argument. There is no shell expansion. Keep secrets out of the file because the plan prints every argument. Client names are unique within a profile. The roles `launcher` and `tui` are reserved.
+
+A missing executable appears under `missing` in the plan and sets exit status 1. The preview skips executable checks for reused clients. It checks neither arguments such as script paths nor whether a running process belongs to the session. Invalid settings produce a diagnostic instead of a plan.
+
 ## Try it without a game
 
 The practice game runs on your own computer. Any name and password will do.
