@@ -702,7 +702,14 @@ test("status and sessions are answered", async () => {
   equal(await client.next(), {
     v: 1,
     type: "hello",
-    capabilities: { maximumRequestBytes: 65536 },
+    capabilities: {
+      maximumRequestBytes: 65536,
+      directedEphemeral: {
+        maximumDataBytes: 32768,
+        maximumPendingBytes: 131072,
+        maximumTotalPendingBytes: 2097152,
+      },
+    },
     session: id,
     name: "fixture",
     latest: 1,
@@ -1601,6 +1608,8 @@ test("an earlier session can be read to its end", async () => {
       },
     ]);
   const client = await harness.client();
+  client.send({ ...watchViews, session: earlier });
+  equal(brief(await client.next()), "error watch bad-request");
   client.send({ id: "a", op: "subscribe", session: earlier, after: 1 });
   equal(await client.until("end"), [
     "subscribed",
@@ -3074,6 +3083,167 @@ test("replaying its own calls and stops gives a provider evidence only", async (
   equal(harness.upstream.sent, []);
   provider.leave();
   caller.leave();
+});
+
+const watchViews = {
+  op: "subscribe",
+  id: "watch",
+  ephemeral: true,
+  kinds: ["message"],
+  topics: ["view"],
+};
+const view = {
+  op: "message",
+  id: "f",
+  to: 1,
+  topic: "view.grid",
+  ephemeral: true,
+  data: null,
+};
+
+test("ephemeral delivery is explicit, directed and live only", async () => {
+  const h = await new Harness().connect();
+  const a = await h.client(),
+    b = await h.client(),
+    sender = await h.client();
+  const post = async (fields: object = {}) => {
+    sender.send({ ...view, ...fields });
+    return brief(await sender.next());
+  };
+  equal(await post(), "error f unknown-client");
+  a.send(watchViews);
+  equal(brief(await a.next()), "subscribed");
+  equal(await post(), "error f not-ready");
+  equal(await a.until("recording"), ["live", "recording"]);
+  b.send({ op: "subscribe", id: "legacy" });
+  await b.until("recording");
+  equal(await post({ to: 2 }), "error f not-ready");
+  equal(await post({ topic: "viewer" }), "error f not-ready");
+  const before = await recorded(h);
+  for (const data of [null, false, 0, {}, [], "", "é".repeat(16383)]) {
+    equal(await post({ data }), "queued");
+    equal(await a.next(), {
+      v: 1,
+      type: "ephemeral",
+      client: { number: 3 },
+      to: 1,
+      topic: "view.grid",
+      data,
+    });
+  }
+  for (const fields of [
+    { data: undefined },
+    { data: "a".repeat(32767) },
+    { to: "broadcast" },
+    { text: "oops" },
+    { replyTo: 1 },
+    { ephemeral: false },
+    { ephemeral: 0 },
+    { ephemeral: undefined, text: "oops" },
+  ])
+    equal(await post(fields), "error f bad-request");
+  equal(await recorded(h), before);
+  equal(h.upstream.sent, []);
+  sender.send({ op: "get-event", id: "one", seq: 2 });
+  equal(brief(await sender.next()), "error one bad-position");
+  sender.send({
+    op: "message",
+    id: "m",
+    to: "broadcast",
+    topic: "view",
+    text: "kept",
+  });
+  equal(await sender.next(), { v: 1, type: "posted", id: "m", seq: 2 });
+  for (const peer of [a, b]) equal(brief(await peer.next()), "2 message");
+  sender.send({ op: "history", id: "h", before: 3, kinds: ["message"] });
+  equal(
+    (await historyPage(sender)).items.map((item) =>
+      item.type === "event" ? item.event.seq : item.type,
+    ),
+    [2],
+  );
+  for (const kinds of [["line"], ["message"]]) {
+    a.send({ op: "unsubscribe", id: "end" });
+    equal(brief(await a.next()), "unsubscribed");
+    equal(await post(), "error f not-ready");
+    a.send({ ...watchViews, kinds, after: 1 });
+    equal(await a.until("recording"), [
+      "subscribed",
+      ...(kinds[0] === "message" ? ["replay 2 message"] : []),
+      "live",
+      "recording",
+    ]);
+    await settle();
+    equal(
+      await post(),
+      kinds[0] === "message" ? "queued" : "error f not-ready",
+    );
+  }
+  equal(brief(await a.next()), "ephemeral");
+  a.leave();
+  await settle();
+  const replacement = await h.client();
+  replacement.send(watchViews);
+  await replacement.until("recording");
+  equal(await post(), "error f unknown-client");
+});
+
+test("ephemeral bytes count through write completion, failure and disconnect", async () => {
+  const h = await new Harness().connect();
+  const sender = await h.client();
+  const peers: TestClient[] = [];
+  for (let i = 0; i < 22; i++) {
+    const peer = await h.client();
+    peers.push(peer);
+    peer.send(watchViews);
+    await peer.until("recording");
+  }
+  const post = async (to: number) => {
+    sender.send({ ...view, to, data: "x".repeat(32766) });
+    return brief(await sender.next());
+  };
+  // Three full payloads plus envelopes fit each peer. 63 fit globally.
+  for (let to = 1; to <= 21; to++) {
+    for (let i = 0; i < 3; i++) equal(await post(to), "queued");
+    if (to === 1) equal(await post(to), "error f backlog");
+  }
+  equal(await post(22), "error f backlog");
+  const first = peers[0],
+    second = peers[1];
+  if (!first || !second) throw new Error("missing peers");
+  equal(brief(await first.next()), "ephemeral");
+  await settle();
+  equal(await post(22), "queued");
+  equal(await post(22), "error f backlog");
+  second.leave();
+  await settle();
+  equal(await post(2), "error f unknown-client");
+  equal(await post(22), "queued");
+  equal(await post(22), "queued");
+  equal(h.session.latest, 1);
+  for (const peer of peers) peer.leave();
+  await settle();
+});
+
+test("saturating disposable writes leaves revocation available", async () => {
+  const h = await new Harness().connect();
+  const peer = await h.client(),
+    sender = await h.client();
+  peer.send(watchViews);
+  await peer.until("recording");
+  peer.send({ op: "acquire", id: "control" });
+  equal(brief(await peer.next()), "acquired");
+  for (let i = 0; i < 257; i++) {
+    sender.send(view);
+    equal(brief(await sender.next()), i === 256 ? "error f backlog" : "queued");
+  }
+  sender.send({ op: "acquire", id: "take", takeover: true });
+  equal(brief(await sender.next()), "acquired");
+  for (let i = 0; i < 256; i++) equal(brief(await peer.next()), "ephemeral");
+  equal(brief(await peer.next()), "revoked");
+  sender.send(view);
+  equal(brief(await sender.next()), "queued");
+  equal(brief(await peer.next()), "ephemeral");
 });
 
 await runSuite();

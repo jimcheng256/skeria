@@ -17,16 +17,16 @@ Try it from a shell:
 
 A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.
 
-| `op`               | Fields                                                                                               | Answer                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `status`           |                                                                                                      | `status`                                                  |
-| `identify`         | `name`                                                                                               | `identified`, with `client`                               |
-| `sessions`         |                                                                                                      | `sessions`: every saved session                           |
-| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, `inputDrafts`, `commands`, `activities`, all optional | `subscribed`, then events                                 |
-| `unsubscribe`      |                                                                                                      | `unsubscribed`. No events follow it                       |
-| `advertise-topics` | `topics`                                                                                             | `topics-advertised`, with the client number when assigned |
-| `get-event`        | `seq`                                                                                                | `event-result`, one history item                          |
-| `history`          | `before`, optional `limit`, `kinds`, `topics`                                                        | `history`, one page of older events                       |
+| `op`               | Fields                                                                                                            | Answer                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `status`           |                                                                                                                   | `status`                                                  |
+| `identify`         | `name`                                                                                                            | `identified`, with `client`                               |
+| `sessions`         |                                                                                                                   | `sessions`: every saved session                           |
+| `subscribe`        | `after`, `last`, `session`, `kinds`, `topics`, `ephemeral`, `inputDrafts`, `commands`, `activities`, all optional | `subscribed`, then events                                 |
+| `unsubscribe`      |                                                                                                                   | `unsubscribed`. No events follow it                       |
+| `advertise-topics` | `topics`                                                                                                          | `topics-advertised`, with the client number when assigned |
+| `get-event`        | `seq`                                                                                                             | `event-result`, one history item                          |
+| `history`          | `before`, optional `limit`, `kinds`, `topics`                                                                     | `history`, one page of older events                       |
 
 To identify or rename your connection, send `identify` with a name of 1 to 64 Unicode code points. Unicode control characters and unpaired surrogates are invalid. Names are display labels and may be shared by several clients. Repeating the current name returns `identified` without adding an event. The reply's `client` is the connection's number. See [Client numbers](#client-numbers).
 
@@ -95,16 +95,17 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 
 ### Sending commands
 
-| `op`         | Fields                                    | Answer                                                                             |
-| ------------ | ----------------------------------------- | ---------------------------------------------------------------------------------- |
-| `acquire`    | `takeover`, optional                      | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
-| `release`    | `grant`                                   | `released`                                                                         |
-| `send`       | `grant`, `text`, optional `causedBy`      | `accepted`, then `settled`                                                         |
-| `message`    | `to`, `topic`, `text`, optional `replyTo` | `posted`, with the message's `seq`                                                 |
-| `gmcp`       | `grant`, `package`, `data`, optional      | `accepted`, then `settled`                                                         |
-| `commit`     | `generation`, `revision`                  | `committed`, with the `seq` of the line                                            |
-| `disconnect` | `generation`                              | `disconnecting`                                                                    |
-| `resize`     | `columns` and `rows`, or neither          | `resized`, with `applied`                                                          |
+| `op`         | Fields                                            | Answer                                                                             |
+| ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `acquire`    | `takeover`, optional                              | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
+| `release`    | `grant`                                           | `released`                                                                         |
+| `send`       | `grant`, `text`, optional `causedBy`              | `accepted`, then `settled`                                                         |
+| `message`    | `to` (number), `topic`, `ephemeral: true`, `data` | `queued` without a sequence number                                                 |
+| `message`    | `to`, `topic`, `text`, optional `replyTo`         | `posted`, with the message's `seq`                                                 |
+| `gmcp`       | `grant`, `package`, `data`, optional              | `accepted`, then `settled`                                                         |
+| `commit`     | `generation`, `revision`                          | `committed`, with the `seq` of the line                                            |
+| `disconnect` | `generation`                                      | `disconnecting`                                                                    |
+| `resize`     | `columns` and `rows`, or neither                  | `resized`, with `applied`                                                          |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
@@ -120,6 +121,25 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 - **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
 - **Lending your window size.** If the session follows the client in control (`status.window.follow`), `resize` with `columns` and `rows` asks for the game to be told your size, and `resize` without them withdraws it. Each is a whole number from 1 to 65535, and a size smaller than 40 columns or 10 rows is raised to that. Any client may send it, at any time, without a grant: the kernel keeps your latest, and uses it while you have control. A change is sent once the size has been still for 300 ms. If you gain control with a size lent, it is sent at once. When you lose control, withdraw your size or disconnect, the session's preset size applies again. `applied` is true if your size is in effect or about to be, and false if the session's size is fixed or another client has control. A client that does not show the game's lines as they arrive, such as a script, should not lend a size.
+
+### Sending a disposable view
+
+Use this for a replaceable snapshot. Losing it must never change a decision, issue a command or discard the only copy of a state change. Keep authoritative state at the publisher. Refresh after reconnect or a missed update. Use recorded messages for information that must survive.
+
+Check `hello.capabilities.directedEphemeral` on both connections first. Require valid positive integer limits. If absent or malformed, disable this path. Never probe with recorded text. The recipient subscribes to the running session with `ephemeral: true`, waits for `live` and can then tell the publisher it is ready. The subscription also receives ordinary events. Its kinds must include messages if specified. The usual topic prefix rules apply.
+
+```jsonl
+{"v":1,"id":"watch","op":"subscribe","kinds":["message"],"topics":["view"],"ephemeral":true}
+{"v":1,"id":"f1","op":"message","to":3,"topic":"view.grid","ephemeral":true,"data":{"revision":7}}
+{"v":1,"id":"f1","type":"queued"}
+{"v":1,"type":"ephemeral","client":{"number":7},"to":3,"topic":"view.grid","data":{"revision":7}}
+```
+
+Here #3 subscribes and #7 sends. Supply a connected client number and any JSON value up to `maximumDataBytes` (32768 serialized UTF-8 bytes). Omit `text` and `replyTo`. Broadcast is unavailable. Omit the flag entirely for normal operations. Structured `data` on a recorded message is invalid. No sequence number, journal event, history item or replay results from a disposable update.
+
+`queued` means the kernel accepted the write. The two sockets may see their messages in either order. Delivery can fail after acceptance. A subscription ends with unsubscribe or disconnect. Pending writes precede the unsubscribe acknowledgement. Reconnecting gives a new participant number.
+
+Encoded notifications including LF count through write completion against `maximumPendingBytes` (131072 per recipient) and `maximumTotalPendingBytes` (2097152 across the kernel). Each recipient can have at most 256 pending disposable writes. On `backlog`, slow down and retry only the latest view. On `not-ready`, check the subscription and wait for readiness. On `unknown-client`, rediscover the recipient.
 
 ### Annotating the journal
 
@@ -212,12 +232,13 @@ A client that does something over time can show it to the others as an activity.
 | `too-many-calls`                          | You have 16 calls open                                                                     |
 | `unknown-activity`                        | The activity is not running, or not yours to change                                        |
 | `too-many-activities`, `too-many-updates` | You have 4 activities running, or have updated one 10 times in a second                    |
+| `not-ready`                               | Recipient lacks a matching live subscription for disposable messages                       |
 | `unknown-client`                          | The addressed client number is absent from the connected roster                            |
 | `already-subscribed`, `not-subscribed`    | See `subscribe`                                                                            |
 | `history-busy`                            | A history page or exact lookup is already pending on this connection                       |
 | `control-held`, `not-in-control`          | Another client has control, or your `grant` has ended                                      |
 | `not-connected`                           | There is no connection to the game                                                         |
-| `backlog`                                 | Too many commands await the game or too many suggestions await the editor                  |
+| `backlog`                                 | A command, suggestion or disposable output queue is full                                   |
 | `gmcp-off`                                | The game has not turned on GMCP                                                            |
 | `stale-tail`                              | The unfinished line has changed                                                            |
 | `storage-failed`                          | The history could not be read                                                              |
@@ -228,6 +249,7 @@ A client that does something over time can show it to the others as an activity.
 | `type`      | Meaning                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | Sent first, with the `session` ID, its `name` and the number of its `latest` event                                                    |
+| `ephemeral` | Disposable directed data, only on opted-in live subscriptions                                                                         |
 | `event`     | One `event`. `replay` is true if it happened before you subscribed                                                                    |
 | `gap`       | Events `from` to `to` cannot be returned. `reason` is `not-recorded`, `damaged` or `truncated`                                        |
 | `live`      | The replay is complete. What follows is new                                                                                           |
@@ -250,7 +272,7 @@ The first message on each socket may include `capabilities`. These examples show
 
 ```jsonl
 {"v":1,"type":"hello","session":"example","name":"demo","latest":1}
-{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536}}
+{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536,"directedEphemeral":{"maximumDataBytes":32768,"maximumPendingBytes":131072,"maximumTotalPendingBytes":2097152}}}
 ```
 
 `maximumRequestBytes` is a positive integer counting UTF-8 bytes in the entire JSON request, excluding the final LF. Individual operations may have lower limits. Older v1 kernels omit the object and accept up to 64 KiB per request.

@@ -6,7 +6,7 @@ import { hasCode } from "../runtime/errors.ts";
 import type { ByteStreams } from "../transport/upstream.ts";
 import type { Clock } from "../clock.ts";
 import type { LiveSession } from "../kernel/live-session.ts";
-import { encodeMessage, RequestError } from "./messages.ts";
+import { directedEphemeral, encodeMessage, RequestError } from "./messages.ts";
 
 export const maximumClients = 32;
 
@@ -29,6 +29,7 @@ export interface ServiceOptions {
 /** Serves every connected client. */
 export class Service {
   readonly #options: ServiceOptions;
+  #pendingBytes = 0;
   readonly #clients = new Map<Client, Promise<void>>();
   readonly #activities: Activities;
   readonly #calls: Calls;
@@ -58,6 +59,18 @@ export class Service {
       return;
     }
     const client = new Client({
+      nextNumber: () => this.#lastClient + 1,
+      reserveBytes: (bytes) => {
+        if (
+          this.#pendingBytes + bytes >
+          directedEphemeral.maximumTotalPendingBytes
+        )
+          return undefined;
+        this.#pendingBytes += bytes;
+        return () => {
+          this.#pendingBytes -= bytes;
+        };
+      },
       takeNumber: () => ++this.#lastClient,
       streams: connection,
       close: () => {

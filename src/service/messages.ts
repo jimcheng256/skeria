@@ -45,6 +45,12 @@ export const serviceVersion = 1;
 /** The longest request, in bytes and without its newline. */
 export const maximumRequestBytes = 64 * 1024;
 
+export const directedEphemeral = {
+  maximumDataBytes: 32 * 1024,
+  maximumPendingBytes: 128 * 1024,
+  maximumTotalPendingBytes: 2 * 1024 * 1024,
+} as const;
+
 const maximumIdLength = 128;
 
 /** The largest size of window that a game can be told, in each direction. */
@@ -127,6 +133,7 @@ export type Request = { readonly id: string } & (
   | { readonly op: "sessions" }
   | (EventFilter & {
       readonly op: "subscribe";
+      readonly ephemeral?: true;
       readonly session?: string;
       readonly inputDrafts?: DraftMode;
       /** Also be told what commands the clients offer. */
@@ -208,6 +215,13 @@ export type Request = { readonly id: string } & (
       readonly text: string;
       readonly causedBy?: number;
     }
+  | {
+      readonly op: "message";
+      readonly ephemeral: true;
+      readonly to: number;
+      readonly topic: string;
+      readonly data: JsonValue;
+    }
   | ({ readonly op: "message" } & MessageContent)
   | ({ readonly op: "annotate" } & AnnotationContent)
   | ({ readonly op: "input-draft" } & DraftContent)
@@ -237,6 +251,7 @@ export type ErrorCode =
   | "bad-request"
   | "unsupported-version"
   | "unknown-session"
+  | "not-ready"
   | "unknown-client"
   | "unknown-target"
   /** That client does not offer such a command. */
@@ -316,6 +331,7 @@ export type Message =
       readonly type: "hello";
       readonly capabilities?: {
         readonly maximumRequestBytes: number;
+        readonly directedEphemeral?: typeof directedEphemeral;
       };
       readonly session: string;
       readonly name: string;
@@ -479,6 +495,14 @@ export type Message =
       readonly text?: string;
       readonly data?: JsonValue;
     }
+  | { readonly type: "queued"; readonly id: string }
+  | {
+      readonly type: "ephemeral";
+      readonly client: ClientOrigin;
+      readonly to: number;
+      readonly topic: string;
+      readonly data: JsonValue;
+    }
   | { readonly type: "posted"; readonly id: string; readonly seq: number }
   | { readonly type: "committed"; readonly id: string; readonly seq: number }
   | { readonly type: "disconnecting"; readonly id: string }
@@ -554,6 +578,15 @@ export function parseRequest(bytes: Uint8Array): Request {
       `"v" must be ${serviceVersion}`,
       id,
     );
+  if (
+    "ephemeral" in object &&
+    (object["ephemeral"] !== true || (op !== "subscribe" && op !== "message"))
+  )
+    throw new RequestError(
+      "bad-request",
+      "ephemeral must be true on subscribe or message",
+      id,
+    );
   switch (op) {
     case "status":
     case "sessions":
@@ -599,6 +632,34 @@ export function parseRequest(bytes: Uint8Array): Request {
       const { to, text, replyTo } = object;
       const recipient = to === "broadcast" ? to : positiveIn(object, "to", id);
       const topic = topicIn(object, id);
+      if (object["ephemeral"] === true) {
+        const data = object["data"];
+        if (
+          recipient === "broadcast" ||
+          text !== undefined ||
+          replyTo !== undefined ||
+          (jsonBytes(data) ?? Infinity) > directedEphemeral.maximumDataBytes
+        )
+          throw new RequestError(
+            "bad-request",
+            "ephemeral requires a client number and up to 32768 bytes of JSON data without text or replyTo",
+            id,
+          );
+        return {
+          op,
+          id,
+          ephemeral: true,
+          to: recipient,
+          topic,
+          data: data as JsonValue,
+        };
+      }
+      if ("data" in object)
+        throw new RequestError(
+          "bad-request",
+          "message data requires ephemeral delivery",
+          id,
+        );
       if (
         typeof text !== "string" ||
         !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,4096}$/u.test(text)
@@ -1055,6 +1116,7 @@ function parseSubscribe(object: Record<string, unknown>, id: string): Request {
     throw refuse(`use "after" or "last", not both`);
   return {
     op: "subscribe",
+    ...(object["ephemeral"] === true && { ephemeral: true }),
     id,
     ...(session !== undefined && { session }),
     ...(inputDrafts !== undefined && { inputDrafts }),

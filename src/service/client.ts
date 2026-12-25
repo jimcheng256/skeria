@@ -30,6 +30,7 @@ import type { Sender, SendResult } from "../session/session.ts";
 import type { ByteStreams, UpstreamState } from "../transport/upstream.ts";
 import {
   encodeMessage,
+  directedEphemeral,
   maximumRequestBytes,
   parseRequest,
   RequestError,
@@ -82,6 +83,8 @@ export interface ClientOptions {
    * The next client number. Called once, when the connection first takes
    * part in the session.
    */
+  readonly nextNumber: () => number;
+  readonly reserveBytes: (bytes: number) => (() => void) | undefined;
   readonly takeNumber: () => number;
   readonly streams: ByteStreams;
   /** Drop the connection, releasing blocked reads and writes. */
@@ -132,6 +135,7 @@ type HistoryRead = HistoryRequest | Extract<Request, { op: "get-event" }>;
 type HistoryPage = Extract<Message, { type: "history" }>;
 
 interface Subscription {
+  ephemeral?: EventFilter;
   cancelled: boolean;
   /** Wakes a subscription that is waiting for something new. */
   wake: PromiseWithResolvers<undefined>;
@@ -152,18 +156,19 @@ interface Subscription {
   done: Promise<void>;
 }
 
-function matchesFilter(
-  event: SessionEvent,
-  { kinds, topics }: EventFilter,
-): boolean {
-  if (kinds !== undefined && !kinds.has(event.kind)) return false;
+function matchesTopic(topic: string, { topics }: EventFilter): boolean {
   return (
     topics === undefined ||
+    topics.some((prefix) => topic === prefix || topic.startsWith(prefix + "."))
+  );
+}
+
+function matchesFilter(event: SessionEvent, filter: EventFilter): boolean {
+  const { kinds } = filter;
+  if (kinds !== undefined && !kinds.has(event.kind)) return false;
+  return (
     (event.kind !== "message" && event.kind !== "annotation") ||
-    topics.some(
-      (prefix) =>
-        event.topic === prefix || event.topic.startsWith(prefix + "."),
-    )
+    matchesTopic(event.topic, filter)
   );
 }
 
@@ -185,6 +190,9 @@ export class Client implements CallParty, ActivityOwner {
   #topics: TopicHints | undefined;
   #commands: readonly OfferedCommand[] = [];
   #notices = 0;
+  #pendingBytes = 0;
+  #pendingViews = 0;
+  #ephemeralBurst = 0;
   /** The latest progress of each call that has not been sent yet. */
   readonly #progress = new Map<number, string>();
   #draft: DraftSnapshot | undefined;
@@ -383,7 +391,7 @@ export class Client implements CallParty, ActivityOwner {
     try {
       await this.#send({
         type: "hello",
-        capabilities: { maximumRequestBytes },
+        capabilities: { maximumRequestBytes, directedEphemeral },
         session: info.id,
         name: info.name,
         latest,
@@ -432,9 +440,58 @@ export class Client implements CallParty, ActivityOwner {
 
   /** Writes go out one at a time, in the order of the calls. */
   #write(text: string): Promise<void> {
-    const bytes = this.#encoder.encode(text);
+    return this.#writeBytes(this.#encoder.encode(text));
+  }
+
+  #writeBytes(bytes: Uint8Array): Promise<void> {
     this.#written = this.#written.then(() => this.#writer.write(bytes));
     return this.#written;
+  }
+
+  #queueEphemeral(
+    request: Extract<Request, { op: "message"; ephemeral: true }>,
+  ): void {
+    const { id, to, topic, data } = request;
+    const peer = this.#options.find(to);
+    if (!peer)
+      throw new RequestError("unknown-client", "no connected recipient", id);
+    const sub = peer.#subscription;
+    const filter = sub?.ephemeral;
+    if (!sub || sub.cancelled || !filter || !matchesTopic(topic, filter))
+      throw new RequestError(
+        "not-ready",
+        "recipient has no matching live ephemeral subscription",
+        id,
+      );
+    // Prepare the exact envelope before assigning a first participant number.
+    // No other request can take the number during this synchronous reservation.
+    const client = this.origin ?? { number: this.#options.nextNumber() };
+    const bytes = this.#encoder.encode(
+      encodeMessage({ type: "ephemeral", client, to, topic, data }),
+    );
+    const release =
+      peer.#pendingViews < maximumNotices &&
+      peer.#pendingBytes + bytes.length <= directedEphemeral.maximumPendingBytes
+        ? this.#options.reserveBytes(bytes.length)
+        : undefined;
+    if (!release)
+      throw new RequestError(
+        "backlog",
+        "ephemeral output budget exhausted",
+        id,
+      );
+    this.#takePart();
+    peer.#pendingViews++;
+    peer.#pendingBytes += bytes.length;
+    const finish = () => {
+      peer.#pendingViews--;
+      peer.#pendingBytes -= bytes.length;
+      release();
+    };
+    void peer.#writeBytes(bytes).then(finish, () => {
+      finish();
+      peer.close();
+    });
   }
 
   #send(message: Message): Promise<void> {
@@ -521,6 +578,16 @@ export class Client implements CallParty, ActivityOwner {
         );
         break;
       case "message": {
+        if ("ephemeral" in request) {
+          if (++this.#ephemeralBurst === 32) {
+            this.#ephemeralBurst = 0;
+            await nextTurn();
+            if (this.#left) return;
+          }
+          this.#queueEphemeral(request);
+          await this.#send({ type: "queued", id });
+          break;
+        }
         const { to, topic, text, replyTo } = request;
         const { session, status } = this.#options;
         if (
@@ -1048,6 +1115,12 @@ export class Client implements CallParty, ActivityOwner {
       }))
     )
       throw new RequestError("unknown-session", `no session ${wanted}`, id);
+    if (!isLive && request.ephemeral)
+      throw new RequestError(
+        "bad-request",
+        "ephemeral is only for the running session",
+        id,
+      );
     if (!isLive && inputDrafts !== undefined)
       throw new RequestError(
         "bad-request",
@@ -1143,6 +1216,15 @@ export class Client implements CallParty, ActivityOwner {
         : await this.#before(subscription, last, request, through);
     if (isCancelled()) return;
     let isLive = false;
+    const flush = async (text: string) => {
+      await this.#write(text);
+      if (
+        isLive &&
+        request.ephemeral &&
+        (kinds === undefined || kinds.has("message"))
+      )
+        subscription.ephemeral = request;
+    };
     let revision = 0;
     let recording: RecordingHealth | undefined;
     for (;;) {
@@ -1168,7 +1250,7 @@ export class Client implements CallParty, ActivityOwner {
           goLive();
           if (batch.length < batchLength && ++seen < batchEvents) continue;
           if (batch === "") await nextTurn();
-          else await this.#write(batch);
+          else await flush(batch);
           batch = "";
           seen = 0;
           if (isCancelled()) return;
@@ -1210,7 +1292,7 @@ export class Client implements CallParty, ActivityOwner {
         const activities = this.#options.activities.list();
         batch += encodeMessage({ type: "activities", activities });
       }
-      if (batch !== "") await this.#write(batch);
+      if (batch !== "") await flush(batch);
       if (isCancelled()) return;
       if (!isCurrent) continue;
       if (this.#stopping) return;
