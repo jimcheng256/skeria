@@ -811,6 +811,15 @@ test("requests may be divided or joined in any way", async () => {
   }
 });
 
+test("a status request may fill the frame before LF", async () => {
+  const harness = await new Harness().connect();
+  const client = await harness.client();
+  const json = JSON.stringify({ v: 1, id: "full", op: "status" });
+  client.raw(encoder.encode(json.padEnd(maximumRequestBytes)));
+  client.raw(encoder.encode("\n"));
+  equal(brief(await client.next()), "status");
+});
+
 test("an endless request ends the connection", async () => {
   const harness = await new Harness().connect();
   const client = await harness.client();
