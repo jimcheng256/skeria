@@ -96,6 +96,20 @@ The receiver must first reach live. The acknowledgement and delivery have no ord
 
 **Exit.** Select the simpler proven client pattern, document ownership and recovery, and capture the expected consumer behavior for phases 4–5. The kernel remains unaware of application view IDs and revisions.
 
+### Revised 3E increments
+
+1. Define independent full snapshots with publisher instance, view, request and monotonic revision. Test duplicates, gaps, empty values and obsolete replies.
+2. Discover publishers and refresh periodically with bounded retry, including idle and restarted publishers.
+3. Compare stateless invalidation and directed fetch with registrations for independent 40 and 50 cell views, including resizing and detachment.
+4. Coalesce rendering, track freshness and simulate missed final updates with controlled clocks. Supplement with a real debugger-style integration test. As an early transport check, stop only a disposable Node reader with SIGSTOP, confirm it stopped, saturate its queue with directed and broadcast traffic, verify directed backlog and broadcast skips while a healthy reader advances, then SIGCONT. Verify that a consumer refresh restores the last skipped revision without another broadcast. Bound the test and clean up even on failure. Never signal a user process. Reuse the example reader here once available.
+5. Document runnable examples, evidence and compatibility. Keep all application semantics outside the kernel.
+
+### Early 3E.4 evidence — real process suspension
+
+Run `npm run build && node --test test/suspended-view.test.ts` with Node 26 on macOS. The [test](../../test/suspended-view.test.ts) starts a private local fixture and a [dummy receiver](../../test/stoppable-reader.ts) and checks the child state with ps. Each case fills the same recipient queue using one delivery mode. The test waits for eight consecutive capacity refusals, verifies a directed backlog and a partially accepted broadcast, then resumes the child on its original socket.
+
+With 16000 bytes of padding, sample runs accepted eight writes before saturation. The healthy reader received revision 18. The resumed reader reported revision 8 in a directed refresh request after 250 ms of silence. A full-sized response brought it to 18 with no later broadcast. Queue depth depends on socket buffering and scheduling. Assert the observed loss and convergence instead of a particular revision number. This only proves the fixture recovery path. Periodic revalidation, lost refresh handling, publisher replacement and rendering tests remain in the increments above.
+
 ## 3F — Make borrowing conditional at the point of transfer
 
 **Objective.** Prevent automation from displacing an intervening controller while preserving explicit unconditional player takeover.
