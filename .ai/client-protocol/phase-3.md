@@ -74,6 +74,8 @@ The receiver must first reach live. The acknowledgement and delivery have no ord
 
 ## 3D — Decide whether transient broadcast earns its cost
 
+[Broadcast policy and measurements](phase-3d.md)
+
 **Objective.** Allow one producer to publish shared values to interested peers where this simplifies clients. Retain directed delivery for individual views.
 
 - Compare producer-side directed fan-out against `to:"broadcast"`. If demand is weak, defer broadcast explicitly and keep the directed contract complete. Otherwise add a discoverable broadcast capability and reuse 3C subscriptions and sender exclusion.

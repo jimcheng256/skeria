@@ -95,17 +95,17 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 
 ### Sending commands
 
-| `op`         | Fields                                            | Answer                                                                             |
-| ------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `acquire`    | `takeover`, optional                              | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
-| `release`    | `grant`                                           | `released`                                                                         |
-| `send`       | `grant`, `text`, optional `causedBy`              | `accepted`, then `settled`                                                         |
-| `message`    | `to` (number), `topic`, `ephemeral: true`, `data` | `queued` without a sequence number                                                 |
-| `message`    | `to`, `topic`, `text`, optional `replyTo`         | `posted`, with the message's `seq`                                                 |
-| `gmcp`       | `grant`, `package`, `data`, optional              | `accepted`, then `settled`                                                         |
-| `commit`     | `generation`, `revision`                          | `committed`, with the `seq` of the line                                            |
-| `disconnect` | `generation`                                      | `disconnecting`                                                                    |
-| `resize`     | `columns` and `rows`, or neither                  | `resized`, with `applied`                                                          |
+| `op`         | Fields                                    | Answer                                                                             |
+| ------------ | ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| `acquire`    | `takeover`, optional                      | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
+| `release`    | `grant`                                   | `released`                                                                         |
+| `send`       | `grant`, `text`, optional `causedBy`      | `accepted`, then `settled`                                                         |
+| `message`    | `to`, `topic`, `ephemeral: true`, `data`  | `queued` without a sequence number                                                 |
+| `message`    | `to`, `topic`, `text`, optional `replyTo` | `posted`, with the message's `seq`                                                 |
+| `gmcp`       | `grant`, `package`, `data`, optional      | `accepted`, then `settled`                                                         |
+| `commit`     | `generation`, `revision`                  | `committed`, with the `seq` of the line                                            |
+| `disconnect` | `generation`                              | `disconnecting`                                                                    |
+| `resize`     | `columns` and `rows`, or neither          | `resized`, with `applied`                                                          |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
@@ -135,11 +135,23 @@ Check `hello.capabilities.directedEphemeral` on both connections first. Require 
 {"v":1,"type":"ephemeral","client":{"number":7},"to":3,"topic":"view.grid","data":{"revision":7}}
 ```
 
-Here #3 subscribes and #7 sends. Supply a connected client number and any JSON value up to `maximumDataBytes` (32768 serialized UTF-8 bytes). Omit `text` and `replyTo`. Broadcast is unavailable. Omit the flag entirely for normal operations. Structured `data` on a recorded message is invalid. No sequence number, journal event, history item or replay results from a disposable update.
+Here #3 subscribes and #7 sends. Supply a connected client number and any JSON value up to `maximumDataBytes` (32768 serialized UTF-8 bytes). Omit `text` and `replyTo`. Omit the flag entirely for normal operations. Structured `data` on a recorded message is invalid. No sequence number, journal event, history item or replay results from a disposable update.
 
 `queued` means the kernel accepted the write. The two sockets may see their messages in either order. Delivery can fail after acceptance. A subscription ends with unsubscribe or disconnect. Pending writes precede the unsubscribe acknowledgement. Reconnecting gives a new participant number.
 
 Encoded notifications including LF count through write completion against `maximumPendingBytes` (131072 per recipient) and `maximumTotalPendingBytes` (2097152 across the kernel). Each recipient can have at most 256 pending disposable writes. On `backlog`, slow down and retry only the latest view. On `not-ready`, check the subscription and wait for readiness. On `unknown-client`, rediscover the recipient.
+
+#### Broadcasting a disposable view
+
+For shared snapshots, also require `hello.capabilities.ephemeralBroadcast === true`. Use the same subscription and limits. Send one request with `to: "broadcast"`. The kernel excludes the sender and checks the topic and kind filters of each live, opted-in subscriber. A subscriber still catching up does not participate. The kernel treats payloads as opaque JSON. The application defines topics, data fields, revisions and recovery.
+
+```jsonl
+{"v":1,"id":"b1","op":"message","to":"broadcast","topic":"view.summary","ephemeral":true,"data":{"revision":8}}
+{"v":1,"id":"b1","type":"queued","accepted":2,"skipped":1}
+{"v":1,"type":"ephemeral","client":{"number":7},"to":"broadcast","topic":"view.summary","data":{"revision":8}}
+```
+
+Only broadcast replies include counts. `accepted` counts matching recipients whose writes were admitted. `skipped` counts matching recipients whose writes exceeded a budget. Both are zero when nobody matches. Each accepted copy is charged in full. A slow subscriber can miss a snapshot while other readers receive it. The kernel rotates the starting recipient for successive broadcasts by a sender. It keeps no snapshot for late readers. Never retry an entire broadcast based on these counts. Publish the next fresh snapshot or arrange a directed refresh. Recorded broadcasts keep their existing journal semantics.
 
 ### Annotating the journal
 
@@ -249,7 +261,7 @@ A client that does something over time can show it to the others as an activity.
 | `type`      | Meaning                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | Sent first, with the `session` ID, its `name` and the number of its `latest` event                                                    |
-| `ephemeral` | Disposable directed data, only on opted-in live subscriptions                                                                         |
+| `ephemeral` | Disposable directed or broadcast data, only on opted-in live subscriptions                                                            |
 | `event`     | One `event`. `replay` is true if it happened before you subscribed                                                                    |
 | `gap`       | Events `from` to `to` cannot be returned. `reason` is `not-recorded`, `damaged` or `truncated`                                        |
 | `live`      | The replay is complete. What follows is new                                                                                           |
@@ -272,7 +284,7 @@ The first message on each socket may include `capabilities`. These examples show
 
 ```jsonl
 {"v":1,"type":"hello","session":"example","name":"demo","latest":1}
-{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536,"directedEphemeral":{"maximumDataBytes":32768,"maximumPendingBytes":131072,"maximumTotalPendingBytes":2097152}}}
+{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536,"directedEphemeral":{"maximumDataBytes":32768,"maximumPendingBytes":131072,"maximumTotalPendingBytes":2097152},"ephemeralBroadcast":true}}
 ```
 
 `maximumRequestBytes` is a positive integer counting UTF-8 bytes in the entire JSON request, excluding the final LF. Individual operations may have lower limits. Older v1 kernels omit the object and accept up to 64 KiB per request.

@@ -218,7 +218,7 @@ export type Request = { readonly id: string } & (
   | {
       readonly op: "message";
       readonly ephemeral: true;
-      readonly to: number;
+      readonly to: number | "broadcast";
       readonly topic: string;
       readonly data: JsonValue;
     }
@@ -332,6 +332,7 @@ export type Message =
       readonly capabilities?: {
         readonly maximumRequestBytes: number;
         readonly directedEphemeral?: typeof directedEphemeral;
+        readonly ephemeralBroadcast?: true;
       };
       readonly session: string;
       readonly name: string;
@@ -495,11 +496,16 @@ export type Message =
       readonly text?: string;
       readonly data?: JsonValue;
     }
-  | { readonly type: "queued"; readonly id: string }
+  | {
+      readonly type: "queued";
+      readonly id: string;
+      readonly accepted?: number;
+      readonly skipped?: number;
+    }
   | {
       readonly type: "ephemeral";
       readonly client: ClientOrigin;
-      readonly to: number;
+      readonly to: number | "broadcast";
       readonly topic: string;
       readonly data: JsonValue;
     }
@@ -635,14 +641,13 @@ export function parseRequest(bytes: Uint8Array): Request {
       if (object["ephemeral"] === true) {
         const data = object["data"];
         if (
-          recipient === "broadcast" ||
           text !== undefined ||
           replyTo !== undefined ||
           (jsonBytes(data) ?? Infinity) > directedEphemeral.maximumDataBytes
         )
           throw new RequestError(
             "bad-request",
-            "ephemeral requires a client number and up to 32768 bytes of JSON data without text or replyTo",
+            "ephemeral requires up to 32768 bytes of JSON data without text or replyTo",
             id,
           );
         return {

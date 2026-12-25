@@ -13,8 +13,9 @@ async function run(
   readers: number,
   stall: boolean,
   text: string,
-  directed = false,
+  mode: "recorded" | "directed" | "broadcast" | "individual" = "recorded",
 ) {
+  const ephemeral = mode !== "recorded";
   const cleanup: (() => unknown)[] = [];
   try {
     const scope = {
@@ -36,6 +37,7 @@ async function run(
         assert.ok(!line.done);
         const msg = JSON.parse(line.value) as {
           type: string;
+          skipped?: number;
           grant: number;
           client: number;
         };
@@ -54,17 +56,18 @@ async function run(
     const sender = await peer(),
       controller = await peer();
     const counts: number[] = [];
-    let to = 0;
+    const targets: number[] = [];
+    let skipped = 0;
     for (let i = 0; i < readers + Number(stall); i++) {
       const p = await peer();
-      if (directed && i === 0) {
+      if ((mode === "directed" && i === 0) || mode === "individual") {
         p.send({ op: "identify", name: "recipient" });
-        to = (await p.next("identified")).client;
+        targets.push((await p.next("identified")).client);
       }
       p.send({
         op: "subscribe",
         kinds: ["message"],
-        ...(directed && { ephemeral: true }),
+        ...(ephemeral && { ephemeral: true }),
       });
       await p.next("subscribed");
       await p.next("live");
@@ -76,7 +79,7 @@ async function run(
       p.lines.on("line", (line: string) => {
         if (
           (JSON.parse(line) as { type: string }).type ===
-          (directed ? "ephemeral" : "event")
+          (ephemeral ? "ephemeral" : "event")
         )
           counts[i] = (counts[i] ?? 0) + 1;
       });
@@ -105,18 +108,27 @@ async function run(
     let sent = 0,
       lag = 0,
       queued = 0;
-    const data = directed ? (JSON.parse(text) as object) : undefined;
+    const data = ephemeral ? (JSON.parse(text) as object) : undefined;
     const begin = performance.now();
     try {
       for (let batch = 0; batch < 100; batch++) {
         for (let i = 0; i < 8; i++) {
-          sender.send({
-            op: "message",
-            topic: "view.grid",
-            ...(directed
-              ? { to, ephemeral: true, data }
-              : { to: "broadcast", text }),
-          });
+          if (targets.length) {
+            for (const to of targets)
+              sender.send({
+                op: "message",
+                topic: "view.grid",
+                to,
+                ephemeral: true,
+                data,
+              });
+          } else
+            sender.send({
+              op: "message",
+              topic: "view.grid",
+              to: "broadcast",
+              ...(ephemeral ? { ephemeral: true, data } : { text }),
+            });
           sent++;
         }
         queued = Math.max(queued, sender.socket.writableLength);
@@ -127,8 +139,9 @@ async function run(
         latency.push(performance.now() - before);
         controller.send({ op: "release", grant });
         await controller.next("released");
-        for (let i = 0; i < 8; i++)
-          await sender.next(directed ? "queued" : "posted");
+        for (let i = 0; i < 8 * Math.max(1, targets.length); i++)
+          skipped +=
+            (await sender.next(ephemeral ? "queued" : "posted")).skipped ?? 0;
       }
       const deadline = performance.now() + 5000;
       while (counts.some((n) => n < sent)) {
@@ -138,7 +151,8 @@ async function run(
       const rate = Math.round((sent * 1000) / (performance.now() - begin));
       latency.sort((a, b) => a - b);
       console.log({
-        directed,
+        mode,
+        skipped,
         bytes: Buffer.byteLength(text),
         readers,
         stall,
@@ -158,12 +172,22 @@ async function run(
     for (const fn of cleanup.reverse()) await fn();
   }
 }
-if (process.argv.includes("--directed")) {
+if (process.argv.includes("--broadcast")) {
+  const text = JSON.stringify(grid(50, true, true));
+  for (let n = 0; n < 5; n++) {
+    for (const readers of [0, 1, 3])
+      for (const stall of [false, true]) {
+        await run(readers, stall, text);
+        await run(readers, stall, text, "broadcast");
+      }
+    await run(3, false, text, "individual");
+  }
+} else if (process.argv.includes("--directed")) {
   const text = JSON.stringify(grid(50, true, true));
   for (let n = 0; n < 5; n++)
     for (const stall of [false, true]) {
       await run(1, stall, text);
-      await run(1, stall, text, true);
+      await run(1, stall, text, "directed");
     }
 } else {
   for (const size of [40, 50, 128])

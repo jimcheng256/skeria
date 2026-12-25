@@ -59,6 +59,7 @@ export class Service {
       return;
     }
     const client = new Client({
+      peers: () => this.#clients.keys(),
       nextNumber: () => this.#lastClient + 1,
       reserveBytes: (bytes) => {
         if (

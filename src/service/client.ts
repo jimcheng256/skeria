@@ -83,6 +83,7 @@ export interface ClientOptions {
    * The next client number. Called once, when the connection first takes
    * part in the session.
    */
+  readonly peers: () => Iterable<Client>;
   readonly nextNumber: () => number;
   readonly reserveBytes: (bytes: number) => (() => void) | undefined;
   readonly takeNumber: () => number;
@@ -193,6 +194,7 @@ export class Client implements CallParty, ActivityOwner {
   #pendingBytes = 0;
   #pendingViews = 0;
   #ephemeralBurst = 0;
+  #broadcastStart = 0;
   /** The latest progress of each call that has not been sent yet. */
   readonly #progress = new Map<number, string>();
   #draft: DraftSnapshot | undefined;
@@ -391,7 +393,11 @@ export class Client implements CallParty, ActivityOwner {
     try {
       await this.#send({
         type: "hello",
-        capabilities: { maximumRequestBytes, directedEphemeral },
+        capabilities: {
+          maximumRequestBytes,
+          directedEphemeral,
+          ephemeralBroadcast: true,
+        },
         session: info.id,
         name: info.name,
         latest,
@@ -448,50 +454,87 @@ export class Client implements CallParty, ActivityOwner {
     return this.#written;
   }
 
+  #acceptsEphemeral(topic: string): boolean {
+    const sub = this.#subscription;
+    return (
+      this.connected &&
+      !this.#stopping &&
+      sub !== undefined &&
+      !sub.cancelled &&
+      sub.ephemeral !== undefined &&
+      matchesTopic(topic, sub.ephemeral)
+    );
+  }
+
   #queueEphemeral(
     request: Extract<Request, { op: "message"; ephemeral: true }>,
-  ): void {
+  ): Extract<Message, { type: "queued" }> {
     const { id, to, topic, data } = request;
+    if (to === "broadcast") {
+      const peers = [...this.#options.peers()].filter(
+        (peer) => peer !== this && peer.#acceptsEphemeral(topic),
+      );
+      const client = this.#takePart();
+      let accepted = 0;
+      if (peers.length) {
+        // Encode once, charge each writer independently. Rotate the first
+        // eligible peer so aggregate pressure does not favor early sockets.
+        const bytes = this.#encoder.encode(
+          encodeMessage({ type: "ephemeral", client, to, topic, data }),
+        );
+        const start = this.#broadcastStart % peers.length;
+        this.#broadcastStart = (start + 1) % peers.length;
+        for (const peer of [...peers.slice(start), ...peers.slice(0, start)])
+          if (peer.#enqueueView(bytes)) accepted++;
+      }
+      return { type: "queued", id, accepted, skipped: peers.length - accepted };
+    }
     const peer = this.#options.find(to);
     if (!peer)
       throw new RequestError("unknown-client", "no connected recipient", id);
-    const sub = peer.#subscription;
-    const filter = sub?.ephemeral;
-    if (!sub || sub.cancelled || !filter || !matchesTopic(topic, filter))
+    if (!peer.#acceptsEphemeral(topic))
       throw new RequestError(
         "not-ready",
         "recipient has no matching live ephemeral subscription",
         id,
       );
-    // Prepare the exact envelope before assigning a first participant number.
-    // No other request can take the number during this synchronous reservation.
+    // Reserve before assigning a participant number. No other request can
+    // take the number during this synchronous operation.
     const client = this.origin ?? { number: this.#options.nextNumber() };
     const bytes = this.#encoder.encode(
       encodeMessage({ type: "ephemeral", client, to, topic, data }),
     );
-    const release =
-      peer.#pendingViews < maximumNotices &&
-      peer.#pendingBytes + bytes.length <= directedEphemeral.maximumPendingBytes
-        ? this.#options.reserveBytes(bytes.length)
-        : undefined;
-    if (!release)
+    if (!peer.#enqueueView(bytes))
       throw new RequestError(
         "backlog",
         "ephemeral output budget exhausted",
         id,
       );
     this.#takePart();
-    peer.#pendingViews++;
-    peer.#pendingBytes += bytes.length;
+    return { type: "queued", id };
+  }
+
+  #enqueueView(bytes: Uint8Array): boolean {
+    const size = bytes.length;
+    if (
+      this.#pendingViews >= maximumNotices ||
+      this.#pendingBytes + size > directedEphemeral.maximumPendingBytes
+    )
+      return false;
+    const release = this.#options.reserveBytes(size);
+    if (!release) return false;
+    this.#pendingViews++;
+    this.#pendingBytes += size;
     const finish = () => {
-      peer.#pendingViews--;
-      peer.#pendingBytes -= bytes.length;
+      this.#pendingViews--;
+      this.#pendingBytes -= size;
       release();
     };
-    void peer.#writeBytes(bytes).then(finish, () => {
+    void this.#writeBytes(bytes).then(finish, () => {
       finish();
-      peer.close();
+      this.close();
     });
+    return true;
   }
 
   #send(message: Message): Promise<void> {
@@ -584,8 +627,7 @@ export class Client implements CallParty, ActivityOwner {
             await nextTurn();
             if (this.#left) return;
           }
-          this.#queueEphemeral(request);
-          await this.#send({ type: "queued", id });
+          await this.#send(this.#queueEphemeral(request));
           break;
         }
         const { to, topic, text, replyTo } = request;

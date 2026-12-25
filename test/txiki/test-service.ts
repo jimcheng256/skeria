@@ -709,6 +709,7 @@ test("status and sessions are answered", async () => {
         maximumPendingBytes: 131072,
         maximumTotalPendingBytes: 2097152,
       },
+      ephemeralBroadcast: true,
     },
     session: id,
     name: "fixture",
@@ -3134,7 +3135,7 @@ test("ephemeral delivery is explicit, directed and live only", async () => {
   for (const fields of [
     { data: undefined },
     { data: "a".repeat(32767) },
-    { to: "broadcast" },
+    { to: "all" },
     { text: "oops" },
     { replyTo: 1 },
     { ephemeral: false },
@@ -3244,6 +3245,108 @@ test("saturating disposable writes leaves revocation available", async () => {
   sender.send(view);
   equal(brief(await sender.next()), "queued");
   equal(brief(await peer.next()), "ephemeral");
+});
+
+test("broadcast counts only matching live peers, skips slow readers and excludes its author", async () => {
+  const h = await new Harness().connect();
+  const sender = await h.client(),
+    healthy = await h.client(),
+    slow = await h.client(),
+    other = await h.client();
+  const send = async (
+    accepted: number,
+    skipped: number,
+    data: unknown = null,
+  ) => {
+    sender.send({ ...view, to: "broadcast", data });
+    equal(await sender.next(), {
+      v: 1,
+      type: "queued",
+      id: "f",
+      accepted,
+      skipped,
+    });
+  };
+  sender.send(watchViews);
+  await sender.until("recording");
+  other.send({ ...watchViews, topics: ["viewer"] });
+  await other.until("recording");
+  healthy.send({ ...watchViews, after: 0 });
+  equal(brief(await healthy.next()), "subscribed");
+  await send(0, 0);
+  await healthy.until("recording");
+  slow.send(watchViews);
+  await slow.until("recording");
+  await settle();
+  for (let i = 0; i < 3; i++) {
+    await send(2, 0, "x".repeat(32766));
+    equal(brief(await healthy.next()), "ephemeral");
+  }
+  await send(1, 1, "x".repeat(32766));
+  equal(brief(await healthy.next()), "ephemeral");
+  slow.leave();
+  await settle();
+  await send(1, 0);
+  equal(await healthy.next(), {
+    v: 1,
+    type: "ephemeral",
+    client: { number: 1 },
+    to: "broadcast",
+    topic: "view.grid",
+    data: null,
+  });
+  healthy.send({ op: "unsubscribe", id: "u" });
+  equal(brief(await healthy.next()), "unsubscribed");
+  await send(0, 0);
+  equal(h.session.latest, 1);
+  const closing = h.session.close();
+  h.upstream.finish();
+  await closing;
+  const stopping = h.service.stop();
+  for (const peer of [sender, healthy, other])
+    equal(await peer.until("bye"), ["bye"]);
+  await within(stopping, "stopping");
+});
+
+test("broadcast rotates admission at the shared byte ceiling", async () => {
+  const h = await new Harness().connect();
+  const sender = await h.client(),
+    peers: TestClient[] = [];
+  for (let i = 0; i < 22; i++) {
+    const peer = await h.client();
+    peers.push(peer);
+    peer.send(watchViews);
+    await peer.until("recording");
+  }
+  await settle();
+  for (const accepted of [22, 22, 19, 0]) {
+    sender.send({ ...view, to: "broadcast", data: "x".repeat(32766) });
+    equal(await sender.next(), {
+      v: 1,
+      type: "queued",
+      id: "f",
+      accepted,
+      skipped: 22 - accepted,
+    });
+  }
+  // The third pass starts at index two. A status reply marks the queue end.
+  for (const [index, peer] of peers.entries()) {
+    peer.send({ op: "status", id: "s" });
+    equal(await peer.until("status"), [
+      ...Array<string>(index >= 2 && index <= 20 ? 3 : 2).fill("ephemeral"),
+      "status",
+    ]);
+  }
+  sender.send({ ...view, to: "broadcast", data: "x".repeat(32766) });
+  equal(await sender.next(), {
+    v: 1,
+    type: "queued",
+    id: "f",
+    accepted: 22,
+    skipped: 0,
+  });
+  for (const peer of peers) peer.leave();
+  await settle();
 });
 
 await runSuite();

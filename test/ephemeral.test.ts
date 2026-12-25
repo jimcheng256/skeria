@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { world } from "./world.ts";
 
-test("directed views bypass legacy watchers and disk replay", async (t) => {
+test("directed and broadcast views bypass legacy watchers and disk replay", async (t) => {
   const { root, start, connection, ok } = await world(t);
   const { session } = await start();
   (await connection()).resume();
@@ -22,7 +22,12 @@ test("directed views bypass legacy watchers and disk replay", async (t) => {
         seq: number;
         client: number;
         data: unknown;
-        capabilities?: { directedEphemeral?: { maximumDataBytes: number } };
+        accepted?: number;
+        skipped?: number;
+        capabilities?: {
+          ephemeralBroadcast?: true;
+          directedEphemeral?: { maximumDataBytes: number };
+        };
         event?: { text: string };
       };
       assert.equal(message.type, type, line.value);
@@ -33,6 +38,7 @@ test("directed views bypass legacy watchers and disk replay", async (t) => {
       hello.capabilities?.directedEphemeral?.maximumDataBytes,
       32768,
     );
+    assert.equal(hello.capabilities.ephemeralBroadcast, true);
     return {
       next,
       send: (fields: object) =>
@@ -74,6 +80,23 @@ test("directed views bypass legacy watchers and disk replay", async (t) => {
     await sender.next("queued");
     assert.deepEqual((await reader.next("ephemeral")).data, data);
   }
+  const second = await peer();
+  second.send({ op: "subscribe", ephemeral: true, topics: ["view"] });
+  await second.next("subscribed");
+  await second.next("live");
+  await second.next("recording");
+  const data = { label: "disposable-marker" };
+  sender.send({
+    op: "message",
+    topic: "view.grid",
+    to: "broadcast",
+    ephemeral: true,
+    data,
+  });
+  const ack = await sender.next("queued");
+  assert.deepEqual([ack.accepted, ack.skipped], [2, 0]);
+  for (const p of [reader, second])
+    assert.deepEqual((await p.next("ephemeral")).data, data);
   assert.equal(await durable("last-marker"), before + 1);
   await ok("stop", "demo");
   const replay = await ok("replay", session, "--json");
