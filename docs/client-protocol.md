@@ -244,6 +244,19 @@ A client that does something over time can show it to the others as an activity.
 {"v":1,"type":"tail","tail":{"session":"01a28d88-…","generation":1,"revision":7,"time":"2026-12-19T09:00:51.020Z","text":"Name: "}}
 ```
 
+### Discovering capabilities
+
+The first message on each socket may include `capabilities`. These examples show an older kernel and a current one, each greeting a separate connection.
+
+```jsonl
+{"v":1,"type":"hello","session":"example","name":"demo","latest":1}
+{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536}}
+```
+
+`maximumRequestBytes` is a positive integer counting UTF-8 bytes in the entire JSON request, excluding the final LF. Individual operations may have lower limits. Older v1 kernels omit the object and accept up to 64 KiB per request.
+
+Read the greeting again on every connection, even when rejoining the same session. Ignore unknown fields. If capabilities are absent or malformed, use v1 defaults. Require explicit, valid support for each optional action. A version number or a successful trial request cannot establish support because older kernels may ignore unfamiliar request fields.
+
 ### Client numbers
 
 A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics` or `offer-commands`, a `call` that can be made, a `start-activity` or `stop-activity` that succeeds, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.

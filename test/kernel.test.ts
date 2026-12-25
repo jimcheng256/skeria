@@ -721,9 +721,13 @@ test("a process without a connection does not count as running", async (t) => {
   // Stand in for a kernel that is still there after its connection closed.
   const say = (message: object) => `${JSON.stringify({ v: 1, ...message })}\n`;
   let state = "closed";
+  // Start with a legacy greeting, independent of the current service types.
+  let greeting: object = {};
   const kernel = createServer((client) => {
     client.on("error", () => undefined);
-    client.write(say({ type: "hello", session, name: "demo", latest: 1 }));
+    client.write(
+      say({ type: "hello", session, name: "demo", latest: 1, ...greeting }),
+    );
     client.on("data", () => {
       const connection = { name: state };
       client.write(
@@ -738,7 +742,17 @@ test("a process without a connection does not count as running", async (t) => {
   assert.match(await ok("list", "--all", "--json"), /"running":false\}\n$/);
   assert.equal(await ok("list"), "no current sessions\n");
   state = "connected";
-  assert.match(await ok("list", "--all"), / demo {2}\(running\)\n1 session, /);
+  for (greeting of [
+    {},
+    { capabilities: { maximumRequestBytes: 65536, future: true } },
+    { capabilities: { maximumRequestBytes: "invalid" } },
+    { capabilities: null },
+  ]) {
+    assert.match(
+      await ok("list", "--all"),
+      / demo {2}\(running\)\n1 session, /,
+    );
+  }
 });
 
 test("a crashed kernel does not count as running", async (t) => {

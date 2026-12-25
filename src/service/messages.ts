@@ -314,6 +314,9 @@ export interface Status {
 export type Message =
   | {
       readonly type: "hello";
+      readonly capabilities?: {
+        readonly maximumRequestBytes: number;
+      };
       readonly session: string;
       readonly name: string;
       readonly latest: number;

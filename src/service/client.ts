@@ -383,6 +383,7 @@ export class Client implements CallParty, ActivityOwner {
     try {
       await this.#send({
         type: "hello",
+        capabilities: { maximumRequestBytes },
         session: info.id,
         name: info.name,
         latest,

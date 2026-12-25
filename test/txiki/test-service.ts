@@ -702,6 +702,7 @@ test("status and sessions are answered", async () => {
   equal(await client.next(), {
     v: 1,
     type: "hello",
+    capabilities: { maximumRequestBytes: 65536 },
     session: id,
     name: "fixture",
     latest: 1,
