@@ -93,3 +93,16 @@ export class ViewState {
     return "updated";
   }
 }
+
+// Keep across socket reconnects. Only a successful refresh resets the delay.
+export class RefreshBackoff {
+  #delay = 250;
+  next() {
+    const wait = this.#delay;
+    this.#delay = Math.min(5000, wait * 2);
+    return wait;
+  }
+  reset() {
+    this.#delay = 250;
+  }
+}

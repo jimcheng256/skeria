@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ViewState } from "../examples/view-state.ts";
+import { RefreshBackoff, ViewState } from "../examples/view-state.ts";
 
 const key = { publisher: "instance-a", view: "grid-1" };
 const frame = { ...key, revision: 5, data: { cells: [1] } };
@@ -86,4 +86,14 @@ test("invalid envelopes cannot consume a pending refresh", () => {
     assert.equal(state.receive(7, "directed", value), "ignored");
   }
   assert.equal(state.receive(7, "directed", reply), "updated");
+});
+
+test("refresh retries are capped and reset after success", () => {
+  const retry = new RefreshBackoff();
+  assert.deepEqual(
+    Array.from({ length: 8 }, () => retry.next()),
+    [250, 500, 1000, 2000, 4000, 5000, 5000, 5000],
+  );
+  retry.reset();
+  assert.equal(retry.next(), 250);
 });

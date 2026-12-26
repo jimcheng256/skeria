@@ -414,6 +414,19 @@ node examples/topic-client.ts ~/.local/state/skeria/run/demo.sock watch CLIENT
 
 Once the watcher says `Live.`, type `post` in the publisher. The watcher uses the advertised `map` prefix and shows a `map.room` annotation and an undeclared `map.exit` message. The unrelated topics are filtered out. Type `withdraw` and check `ske status demo --json` to see that the hints are gone. Type `post` again to see that the active subscription still works. To receive every topic, omit `topics` when sending a [subscription or history request](client-protocol.md#filtering-by-topic).
 
+### Refresh a disposable view
+
+With the practice session running, start these two examples in separate terminals. Either may start first.
+
+```sh
+node examples/view-publisher.ts ~/.local/state/skeria/run/demo.sock
+node examples/view-client.ts ~/.local/state/skeria/run/demo.sock
+```
+
+The publisher owns a counter starting at zero. Type `next` there to increment and broadcast it. Type `quiet` to increment without broadcasting. The reader discovers the first publisher advertising a `demo.snapshot.INSTANCE` topic and periodically asks it for a fresh value. An unchanged reply prints `Confirmed`. To simulate a lost request, type `drop` at the publisher. The reader retries after a timeout. Type `quit` and restart the publisher to see the reader accept a new instance at zero.
+
+The reader rechecks every five seconds by default. An optional second argument sets the interval in milliseconds from 100 to 60000. It reconnects to the same socket path after a disconnect. Stop it with Ctrl-C. Both examples require directed and broadcast ephemeral support. They send no game input and keep snapshots out of history.
+
 ### Try input draft suggestions
 
 Start the practice game and `demo` session, then start the watcher before opening the TUI:

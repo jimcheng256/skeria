@@ -552,3 +552,51 @@ test("a client borrows control for a call and gives it back", async (t) => {
   await screen.left();
   await ok("stop", "demo");
 });
+
+test("view client discovers publishers and refreshes silent changes across restarts", async (t) => {
+  const { root, start, connection, ok } = await world(t);
+  await start();
+  (await connection()).resume();
+  const reader = example(t, root, "view-client.ts", "150");
+  await reader.until(/Unavailable/);
+  const publisher = example(t, root, "view-publisher.ts");
+  await publisher.until(/Ready/);
+  await reader.until(/Value 0/);
+  await reader.until(/Confirmed 0/);
+  publisher.child.stdin.write("next\n");
+  await reader.until(/Value 1/);
+  publisher.child.stdin.write("quiet\n");
+  await publisher.until(/Silent revision 2/);
+  await reader.until(/Value 2/);
+  let offset = reader.output().length;
+  publisher.child.stdin.write("quit\n");
+  await publisher.exits();
+  await reader.until(/Unavailable/, offset);
+  const replacement = example(t, root, "view-publisher.ts");
+  await replacement.until(/Ready/);
+  await reader.until(/Value 0/, offset);
+  await ok("stop", "demo");
+  await reader.until(/Disconnected/);
+  await replacement.exits();
+  offset = reader.output().length;
+  await start();
+  (await connection(2)).resume();
+  const last = example(t, root, "view-publisher.ts");
+  await last.until(/Ready/);
+  await reader.until(/Value 0/, offset);
+  assert.equal(reader.output().match(/Selected /g)?.length, 3);
+});
+
+test("a lost first refresh is retried without any new publication", async (t) => {
+  const { root, start, connection } = await world(t);
+  await start();
+  (await connection()).resume();
+  const publisher = example(t, root, "view-publisher.ts");
+  await publisher.until(/Ready/);
+  publisher.child.stdin.write("quiet\ndrop\n");
+  await publisher.until(/Dropping next request/);
+  const reader = example(t, root, "view-client.ts");
+  await publisher.until(/Dropped request/);
+  await reader.until(/Refresh timed out/);
+  await reader.until(/Value 1/);
+});
