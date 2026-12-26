@@ -1,5 +1,7 @@
 # Protocol inventory at 97d995b
 
+For changes after this baseline, see the [Phase 3G contract review](phase-3g.md). The rows and open issues below describe checkpoint A.
+
 Phase 2, 25 December 2026. Read alongside [the wire contract](../../docs/client-protocol.md). The five groups are a reading aid. They introduce no routing layers. Source checked in src/service/{messages,client,server,calls,activities,completions,commands}.ts and src/session/{session,control,journal}.ts.
 
 Each row gives the important request fields, answer, live consequences, journal kind if any, limits and failure or cleanup rule. Numbers in the last column are starting lines of tests in test/txiki/test-service.ts at the pinned revision. They identify evidence for behavior, not exhaustive branch coverage. The new test-request-inventory.ts supplies a parseable v1 example per Request op and checks an unknown envelope field. Adding a request breaks its exhaustive type check until someone adds an example.

@@ -129,6 +129,8 @@ With 16000 bytes of padding, sample runs accepted eight writes before saturation
 
 ## 3G — Freeze the compatibility evidence
 
+[Contract review and extraction boundary](phase-3g.md)
+
 **Objective.** Hand a tested, documented protocol to the client library without merging any main branch.
 
 - Run Node 26 and txiki.js checks at every implementation boundary. Run `npm run check` in Skeria and the pinned external consumer with `LOSTSOULS_TEST_SKE` selecting the candidate artifact. Verify expected feature paths actually ran. Use isolated fixture sockets and homes. No live sessions or private replay without separate approval.
