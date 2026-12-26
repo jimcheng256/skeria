@@ -1,3 +1,4 @@
+import { ViewDisplay } from "./view-display.ts";
 import { createInterface } from "node:readline";
 import { validSize, validRows, type Size } from "./view-grid.ts";
 import { randomUUID } from "node:crypto";
@@ -35,6 +36,23 @@ if (size) {
   });
 }
 const replyTimeout = 1000;
+const display = new ViewDisplay(
+  (frame) => {
+    if (size) {
+      if (!validRows(frame.data, size)) return;
+      console.log(
+        "Grid",
+        `${size.width}x${size.height}`,
+        "revision",
+        frame.revision,
+      );
+      console.log(frame.data.join("\n"));
+    } else console.log("Value", frame.data);
+  },
+  (status) => {
+    console.log(status);
+  },
+);
 const prefix = snapshots + ".";
 const retry = new RefreshBackoff();
 async function follow(path: string) {
@@ -62,6 +80,7 @@ async function follow(path: string) {
       if (msg.type === "live") {
         socket.setTimeout(0);
         resized = () => {
+          display.reset("Initializing");
           binding = undefined;
           wanted = -1;
           schedule(0);
@@ -79,7 +98,7 @@ async function follow(path: string) {
         );
         if (!peer || !topic) {
           binding = undefined;
-          console.log("Unavailable");
+          display.reset("Unavailable");
           schedule(retry.next());
           continue;
         }
@@ -89,6 +108,7 @@ async function follow(path: string) {
           binding.publisher !== publisher
         ) {
           wanted = -1;
+          display.reset("Initializing");
           binding = {
             sender: peer.number,
             publisher,
@@ -166,17 +186,8 @@ async function follow(path: string) {
       if (result === "ignored") continue;
       const frame = binding.state.current;
       if (!frame) continue;
-      if (result === "updated") {
-        if (size && validRows(frame.data, size)) {
-          console.log(
-            "Grid",
-            `${size.width}x${size.height}`,
-            "revision",
-            frame.revision,
-          );
-          console.log(frame.data.join("\n"));
-        } else console.log("Value", frame.data);
-      } else console.log("Confirmed", frame.revision);
+      if (result === "updated") display.update(frame);
+      else console.log("Confirmed", frame.revision);
       // Broadcasts must never postpone revalidation.
       if (directed) {
         const current = frame.revision;
@@ -184,17 +195,20 @@ async function follow(path: string) {
         // if the publisher still returns a view behind its own announcement.
         if (current < requestedRevision) schedule(retry.next());
         else {
+          if (current >= wanted) display.confirm(interval + replyTimeout);
           retry.reset();
           schedule(wanted > current ? 0 : interval);
         }
       }
     }
   } finally {
+    display.reset("Unavailable");
     resized = undefined;
     clearTimeout(timer);
     socket.destroy();
   }
 }
+display.reset("Initializing");
 for (;;) {
   try {
     await follow(path);

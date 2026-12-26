@@ -9,7 +9,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { world } from "./world.ts";
 
-for (const mode of ["broadcast", "directed"])
+for (const mode of [
+  "broadcast",
+  "directed",
+  "example broadcast",
+  "example directed",
+])
   test(
     `SIGSTOP applies backpressure to ${mode} updates and SIGCONT allows refresh`,
     { timeout: 20000 },
@@ -34,7 +39,7 @@ for (const mode of ["broadcast", "directed"])
             accepted: number;
             skipped: number;
             client: { number: number };
-            data: { revision: number };
+            data: { revision: number; request: string };
           };
           assert.ok(types.includes(msg.type), msg.type);
           return msg;
@@ -53,11 +58,26 @@ for (const mode of ["broadcast", "directed"])
         await next("recording");
         return { send, next };
       }
-      const publisher = await peer("refresh"),
-        healthy = await peer("view");
+      const example = mode.startsWith("example");
+      const topic = example ? "demo.snapshot.fixture" : "view.update";
+      const publisher = await peer(example ? "demo.refresh" : "refresh"),
+        healthy = await peer(topic);
+      if (example) {
+        publisher.send({
+          op: "advertise-topics",
+          topics: { message: [topic] },
+        });
+        await publisher.next("topics-advertised");
+      }
       const child = spawn(
         process.execPath,
-        [join(import.meta.dirname, "stoppable-reader.ts"), path],
+        example
+          ? [
+              join(import.meta.dirname, "../examples/view-client.ts"),
+              path,
+              "500",
+            ]
+          : [join(import.meta.dirname, "stoppable-reader.ts"), path],
         { stdio: ["ignore", "pipe", "inherit"] },
       );
       const exited = once(child, "exit");
@@ -69,7 +89,39 @@ for (const mode of ["broadcast", "directed"])
       const output = createInterface({ input: child.stdout })[
         Symbol.asyncIterator
       ]();
-      const target = Number((await output.next()).value);
+      async function until(text: string) {
+        const seen: string[] = [];
+        for (;;) {
+          const line = await output.next();
+          assert.ok(!line.done);
+          seen.push(line.value);
+          if (line.value === text) return seen;
+        }
+      }
+      const frame = (revision: number) => ({
+        publisher: "fixture",
+        view: "counter",
+        revision,
+        data: revision,
+        pad: "x".repeat(16000),
+      });
+      async function startExample() {
+        const initial = await publisher.next("ephemeral");
+        const to = initial.client.number;
+        publisher.send({
+          op: "message",
+          ephemeral: true,
+          to,
+          topic,
+          data: { ...frame(0), request: initial.data.request },
+        });
+        await publisher.next("queued");
+        await until("Value 0");
+        return to;
+      }
+      const target = example
+        ? await startExample()
+        : Number((await output.next()).value);
       assert.ok(target > 0);
       assert.ok(child.pid);
       let revision = 0,
@@ -93,13 +145,13 @@ for (const mode of ["broadcast", "directed"])
             op: "message",
             ephemeral: true,
             to,
-            topic: "view.update",
-            data: { revision, pad: "x".repeat(16000) },
+            topic,
+            data: frame(revision),
           });
         let consecutive = 0;
         while (consecutive < 8) {
           assert.ok(++revision <= 512, "receiver queue did not fill");
-          const broadcast = mode === "broadcast";
+          const broadcast = mode.endsWith("broadcast");
           update(broadcast ? "broadcast" : target);
           const ack = await publisher.next("queued", "error");
           if (broadcast) {
@@ -132,6 +184,30 @@ for (const mode of ["broadcast", "directed"])
       // No more broadcasts. Only the receiver can initiate recovery.
       const request = await publisher.next("ephemeral");
       assert.equal(request.client.number, target);
+      if (example) {
+        // Drop the first periodic refresh as well. The next request must
+        // repair the missed final broadcast without a new publication.
+        const drained = await until("Stale");
+        const draws = drained.filter((line) => line.startsWith("Value "));
+        if (mode === "example directed") assert.deepEqual(draws, []);
+        const retry = await publisher.next("ephemeral");
+        assert.equal(retry.client.number, target);
+        assert.notEqual(retry.data.request, request.data.request);
+        publisher.send({
+          op: "message",
+          ephemeral: true,
+          to: target,
+          topic,
+          data: { ...frame(revision), request: retry.data.request },
+        });
+        await publisher.next("queued");
+        const recovered = await until(`Value ${revision}`);
+        assert.ok(recovered.includes("Current"));
+        t.diagnostic(
+          `${accepted} accepted, ${draws.length} backlog draws, recovered to ${revision}`,
+        );
+        return;
+      }
       const stale = request.data.revision;
       assert.ok(stale > 0 && stale < revision);
       publisher.send({

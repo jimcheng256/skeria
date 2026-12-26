@@ -51,3 +51,15 @@ The common counter snapshot doubles as an invalidation for grids. A grid reader 
 The registration alternative is a design comparison, not a measured implementation. Start stateless because it handles the target reader count without lifecycle bookkeeping. Revisit if measured refresh traffic or fetch latency warrants leases. The publisher holds at most one delayed response only when the operator enables the hold test command.
 
 The fixture starts at zero generated grids. Two readers request 40 × 40 and 50 × 50. A held 35 × 22 reply arrives after rapid resizes ending at 42 × 19. Both readers fetch revision 2 at their own dimensions. The second reaches revision 3 after the first quits. A change after both detach generates no new rows, and a fresh reader receives revision 4. These checks use a 60-second periodic interval so a missed invalidation cannot silently pass through a periodic fetch within the test timeout.
+
+## 3E.4 — Rendering and freshness under backpressure
+
+Draft for review. [Display](../../examples/view-display.ts), [manual clock tests](../../test/view-display.test.ts), [suspension tests](../../test/suspended-view.test.ts).
+
+Keep the latest accepted snapshot in ViewState and a single pending frame in ViewDisplay. A first update schedules a draw 50 ms later. Additional updates replace that pending frame without moving the draw deadline. The reader keeps consuming the socket. This limits snapshot draws to 20 per second per active binding. Diagnostic lines remain independent. Reset cancels the pending draw and freshness deadline on resize, replacement, absence and socket loss.
+
+The example labels a new binding Initializing. A directed refresh for the active request that catches up to the known revision establishes Current. Freshness expires after one refresh interval plus the one-second response allowance. Without a new confirmation the reader reports Stale and can still display its last known data. Only a successful refresh renews freshness, including an unchanged reply. Broadcasts received after a pause may be old. Loss of the socket or publisher marks the view Unavailable. These choices are client policy.
+
+Keep the basic transport-only suspension tests from d7866b6. Two additional tests suspend the runnable counter reader itself on a private kernel. The fixture publisher advertises a topic and answers the initial request. After saturation and SIGCONT it drops the next refresh, waits for Stale, and responds to a fresh retry. A healthy subscriber receives the last broadcast while the stopped reader misses it. No subsequent broadcast repairs the gap.
+
+In a sample run eight broadcasts produced one backlog draw. Eight unsolicited directed updates produced zero because they lacked a matching application request. Both cases returned to Current and displayed revision 18 through a directed response on the original socket. Real draw counts vary with scheduling. The controlled clock verifies the rate, latest-frame selection, unchanged confirmations and timer cancellation deterministically. No kernel queue replacement is needed for this example.

@@ -427,6 +427,10 @@ The publisher owns a counter starting at zero. Type `next` there to increment an
 
 The reader rechecks every five seconds by default. An optional second argument sets the interval in milliseconds from 100 to 60000. It reconnects to the same socket path after a disconnect. Stop it with Ctrl-C. Both examples require directed and broadcast ephemeral support. They send no game input and keep snapshots out of history.
 
+The reader starts in `Initializing`. A matching refresh confirms `Current`. If no refresh confirms the view within the configured interval plus one second, it reports `Stale`. A missing publisher or lost connection gives `Unavailable`. Broadcasts can change the displayed value but cannot renew that deadline. A backlog may contain old snapshots.
+
+The reader draws at most one snapshot per 50 ms, keeping the newest accepted one. An unchanged refresh confirms freshness without redrawing the data. Status and diagnostic lines can still appear between draws.
+
 #### Request independent grids
 
 Leave the publisher running. Start two readers in separate terminals with an interval in milliseconds followed by width and height.
