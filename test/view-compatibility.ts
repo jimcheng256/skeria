@@ -6,7 +6,11 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { world, ske } from "./world.ts";
+import { createConnection } from "node:net";
+import { createInterface } from "node:readline";
+import { PretendTerminal } from "./pretend-terminal.ts";
+import { relay } from "./socket-relay.ts";
+import { world, ske, collect } from "./world.ts";
 
 const baseline = process.env["SKERIA_BASELINE"];
 if (!baseline)
@@ -70,6 +74,14 @@ for (const legacy of [true, false]) {
             /requires directed and broadcast ephemeral delivery/,
           );
         }
+        await assert.rejects(
+          execute(
+            process.execPath,
+            [join(current, "examples/drive-client.ts"), path],
+            { timeout: 5000 },
+          ),
+          /requires expectedGrant support/,
+        );
         const after = await status();
         assert.equal(after.latest, before.latest);
         assert.deepEqual(after.connected, before.connected);
@@ -105,6 +117,87 @@ for (const legacy of [true, false]) {
       assert.match(recorded, /durable-marker/);
       assert.doesNotMatch(recorded, /demo\.snapshot|demo\.refresh/);
       assert.equal(await cli(...args), recorded);
+    },
+  );
+
+  test(
+    `opposite TUI rejoins ${legacy ? "baseline" : "candidate"} kernel without replaying an outstanding call`,
+    { timeout: 30000 },
+    async (t) => {
+      const { root, env, start, connection, status, ok } = await world(
+        t,
+        program,
+      );
+      const { session } = await start();
+      const game = await connection();
+      const received = collect(game);
+      const link = await relay(t, root);
+      // The provider stays connected when the relay drops the calling TUI.
+      const provider = createConnection(link.kernelPath);
+      t.after(() => provider.destroy());
+      provider.setTimeout(15000, () => provider.destroy());
+      const lines = createInterface({ input: provider })[
+        Symbol.asyncIterator
+      ]();
+      async function next(type: string) {
+        const line = await lines.next();
+        assert.ok(!line.done);
+        const msg = JSON.parse(line.value) as {
+          type: string;
+          call: number;
+          callerGrant?: number;
+          client: { number: number };
+          reason: string;
+        };
+        assert.equal(msg.type, type, line.value);
+        return msg;
+      }
+      await next("hello");
+      provider.write(
+        JSON.stringify({
+          v: 1,
+          id: "offer",
+          op: "offer-commands",
+          commands: [{ name: "pending", description: "Wait for cancellation" }],
+        }) + "\n",
+      );
+      await next("commands-offered");
+      const screen = new PretendTerminal(t, root, env, [other, "play", "demo"]);
+      await screen.ready("in control");
+      game.write("before loss\r\n");
+      await screen.until("before loss");
+      screen.type("/pending\r");
+      const original = await next("call");
+      if (legacy) assert.equal(original.callerGrant, undefined);
+      else assert.ok(original.callerGrant && original.callerGrant > 0);
+      link.drop();
+      const stopped = await next("call-stopped");
+      assert.equal(stopped.call, original.call);
+      assert.equal(stopped.reason, "cancelled");
+      game.write("after loss\r\n");
+      await screen.until("-- rejoined");
+      await screen.until("in control");
+      await screen.until("after loss");
+      const now = await status();
+      assert.equal(now.session, session);
+      const owner = now.connected.find((c) => c.controlling);
+      assert.ok(owner);
+      assert.notEqual(owner.number, original.client.number);
+      for (const text of ["before loss", "after loss"])
+        assert.equal(
+          [...screen.rows.values()].filter((row) => row === text).length,
+          1,
+        );
+      screen.type("look\r");
+      await received("look\r\n");
+      screen.press("ctrl+c");
+      assert.equal((await screen.left()).code, 0);
+      await ok("stop", "demo");
+      const journal = await ok("replay", session, "--json");
+      assert.equal(journal.match(/"kind":"call"/g)?.length, 1);
+      assert.equal(journal.match(/"kind":"call-ended"/g)?.length, 1);
+      assert.equal(journal.match(/"kind":"input"/g)?.length, 1);
+      assert.doesNotMatch(journal, /callerGrant/);
     },
   );
 }
