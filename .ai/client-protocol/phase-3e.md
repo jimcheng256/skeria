@@ -63,3 +63,72 @@ The example labels a new binding Initializing. A directed refresh for the active
 Keep the basic transport-only suspension tests from d7866b6. Two additional tests suspend the runnable counter reader itself on a private kernel. The fixture publisher advertises a topic and answers the initial request. After saturation and SIGCONT it drops the next refresh, waits for Stale, and responds to a fresh retry. A healthy subscriber receives the last broadcast while the stopped reader misses it. No subsequent broadcast repairs the gap.
 
 In a sample run eight broadcasts produced one backlog draw. Eight unsolicited directed updates produced zero because they lacked a matching application request. Both cases returned to Current and displayed revision 18 through a directed response on the original socket. Real draw counts vary with scheduling. The controlled clock verifies the rate, latest-frame selection, unchanged confirmations and timer cancellation deterministically. No kernel queue replacement is needed for this example.
+
+## 3E.5 — Compatibility checkpoint and extraction review
+
+Draft for review, 25 December 2026. This checkpoint covers view transport and existing consumers. The Phase 3G matrix still needs the conditional authority path and a final pinned test driver. See [the walkthrough](../../docs/usage.md#refresh-a-disposable-view), [wire contract](../../docs/client-protocol.md#sending-a-disposable-view) and [remaining increments](phase-3.md#3f--make-borrowing-conditional-at-the-point-of-transfer).
+
+### Revisions and fixtures
+
+| Component | Revision |
+| --- | --- |
+| Skeria checkpoint A | `97d995b7bf32d1df4280c027d5f1343f662e3f73` |
+| View candidate | `c28647256ac7ffc3c6e7b0a1e5e0afc9cfba511a` |
+| Lost Souls with embedded client code | `2a2759e3636a60520a9106888d255c79f8e95499` |
+| Atelier baseline design | `afb8fa7` |
+
+Milestones on refactor/client-protocol are 3A b919768, 3B 6dcbc15, 3C d866c50, 3D f77dfab, suspension d7866b6, 3E.1 1d73647, 3E.2 7882dd1, 3E.3 0383fc2 and 3E.4 c286472. The workspace preview is 2bbb135. The 3E.5 additions are test drivers and notes only. Use the driver from the revision containing this section for reproduction. The installed CLI was never selected.
+
+Darwin 25.6.0 x86_64, Node 26.15.1, npm 11.21.3, txiki.js 26.11.0. Fresh local clones reused existing node_modules via symlinks. No fresh installation or package distribution was tested. SHA-256 of package-lock.json in both Skeria clones was `912e6df34dc0b0363681e224e0c6fa1441516e4a557e8bccbd61545f85bb9fd1`. Lost Souls was `d9a0880d078147314e0b5605ced0f253416af3a4cebfbc4a9af44347d750b5e4`. Only local synthetic fixtures were used.
+
+### Reproduction
+
+Use sibling checkouts named old, skeria and skeria-lostsouls at the revisions above. Copy the two 3E.5 test files into the candidate test directory for the additional checks. Run from the parent directory.
+
+```sh
+set -e
+(cd old && npm run build && dist/ske version)
+(cd skeria && npm run check && dist/ske version)
+(cd skeria && SKERIA_BASELINE="$PWD/../old" node --test test/view-compatibility.ts)
+for kernel in old skeria; do
+  export LOSTSOULS_TEST_SKE="$PWD/$kernel/dist/ske"
+  node -e 'const b=require("node:fs").readFileSync(process.env.LOSTSOULS_TEST_SKE); for(const s of ["offer-commands","offer-completions","start-activity","has control for now"]) require("node:assert")(b.includes(s))'
+  (cd skeria-lostsouls && npm run check)
+done
+```
+
+The [mixed-version driver](../../test/view-compatibility.ts) checks binary version strings against both Git revisions. An exploratory run found a stale local 1d73647 binary. Rebuilding and checking both versions before running prevents accepting that pairing by mistake. The version stamp alone cannot prove a clean tree. Use isolated checkouts and recorded lockfiles as well.
+
+### Measured results
+
+| Kernel | Client or check | Evidence |
+| --- | --- | --- |
+| A | Lost Souls 2a2759e | 447 passed, zero skipped. All four feature probes present. |
+| Candidate | Lost Souls 2a2759e | 447 passed, zero skipped. Same probes including lending. |
+| Candidate | Candidate Skeria | Clean candidate passed 37 runtime files and 149 packaged tests. Includes two simultaneous viewports, stale replies, actual suspension, idle repair and the independent disk replay fixture. |
+| A | Candidate examples and CLI | Status read the existing session. Both view programs visibly refused unsupported delivery. Roster and latest sequence unchanged. The ordinary messaging example posted successfully. |
+| Candidate | A example and CLI | Status read the existing session. The old messaging example reached live and posted successfully. |
+| Both | Both CLIs | For each kernel's fixture, both CLIs produced byte-identical replay JSON from the same saved session. No extra upstream input observed. These are separate sessions with distinct IDs. |
+
+With the 3E.5 tests added, the full Skeria check passed formatting, lint, type checking, build, 37 runtime files and 150 packaged tests with zero skips. Both opt-in mixed-version cases passed separately.
+
+The [greeting test](../../test/view-greeting.test.ts) checks both programs against missing, directed-only and malformed support and observes zero bytes written on all six sockets. This supplements the real baseline refusal checks. The matrix checks CLI status and replay, not an interactive cross-version TUI rejoin. No observer or separately installed core exists yet. The existing Lost Souls tests do not prove observer parity or equivalence on private transcripts.
+
+### What to carry forward
+
+| Owner | Suggested first boundary | Evidence and limits |
+| --- | --- | --- |
+| Kernel | Keep ordered evidence, routing, opt-in, capacity accounting and grant validation here. | Directed frames and shared broadcasts suffice for these examples. Keep topic names, schemas, view identities and revision rules in clients. |
+| Core transport | Extract existing Lost Souls src/skeria socket path, framing, parsing, follow, serving, activities, notices and suggestions with their tests. Keep command authority explicit. | Preserve existing replay positions, catch-up, cancellation and separate socket identities. The sample view-socket.ts uses a type assertion and assumes trusted input. Replace it with runtime validation, bounded writes and correlated replies before treating it as reusable transport. |
+| Core views | Offer optional snapshot acceptance, refresh correlation, backoff and deadline helpers with injectable clocks. | Do not hard-code the first advertising publisher, example topic names, counter shape or refresh periods. Validate application data before advancing a view's revision. |
+| Core terminal | Keep screen, row fitting, loading, keyboard handling and rendering behind an optional entry point. | The current pane runner imports Follow updates and already has a settle delay and a maximum wait. Preserve behavior first. Generalize the update source separately and avoid stacking two redraw schedulers. Headless imports must work without a terminal. |
+| Game observer | Own parsing, map certainty, routes, decisions, persisted corrections and the authoritative shared snapshot. | Use a single writer. Group related location, certainty and movement fields in a single revision when readers require consistency. Independent topics do not provide a transaction. Publish replaceable state only. Keep replay passive. |
+| Display and automation clients | Select a publisher, validate each payload, refresh after reconnect and present freshness. | A grid invalidation can lead to a directed fetch at the consumer's dimensions. A stale or missing snapshot cannot authorize a command. Keep one outstanding request per view and retire old view IDs. |
+
+The next extraction should first move code without changing behavior. Pin the packed ESM package and declarations, prove a clean consumer works, then introduce the optional view helpers. Compare a passive observer against deterministic recordings before switching the sole owner of effects. Include a deliberately changed fixture to prove the comparison reports its first divergence. After cutover, closing a display must leave a running walk alone. Losing the observer must end automatic input and return control.
+
+### Remaining Phase 3 decisions
+
+3F should close the race between status and acquire. Lost Souls src/skeria/control.ts and the drive example currently observe a holder and later ask for takeover. A successful regression suite cannot make that pair atomic. The kernel already assigns grant numbers that are never reused within a session. Checking only the participant number permits the same socket to release and reacquire in between. Prefer binding automatic borrowing to the caller's grant at invocation if continuity is required. The current roster exposes a controlling flag, and the provider receives the caller number. A grant-at-call guarantee needs additional kernel evidence. Review how to convey it, how to handle vacancy and cancellation, and how legacy automation declines before implementing. Manual takeover remains explicit.
+
+3G should freeze the resulting contract, repeat the matrix after 3F, exercise cancellation and rejoin with the packaged TUI and capture final revisions in the coordinated manifest. Keep the existing baseline. This checkpoint does not authorize a merge or a game-client cutover.

@@ -1,6 +1,6 @@
 # Phase 3 workplan for the client protocol
 
-**Draft for review, 25 December 2026.** Skeria branch `refactor/client-protocol`. Based on the [Phase 2 findings](workplan.md), [operation inventory](inventory.md), [v1 contract](../../docs/client-protocol.md) and Atelier's design at `afb8fa7`. Phase 2 tests are at `8e2668c` and documentation at `a17eb6d`. Record the actual starting revision after the independent Phase 2½ preview is reviewed.
+**Draft for review, 25 December 2026.** Skeria branch `refactor/client-protocol`. Based on the [Phase 2 findings](workplan.md), [operation inventory](inventory.md), [v1 contract](../../docs/client-protocol.md) and Atelier's design at `afb8fa7`. Phase 2 tests are at `8e2668c` and documentation at `a17eb6d`. The workspace preview is 2bbb135. The Phase 3 plan at 13ddbfc precedes the first implementation.
 
 ## Outcome and boundaries
 
@@ -105,6 +105,8 @@ The receiver must first reach live. The acknowledgement and delivery have no ord
 3. Compare stateless invalidation and directed fetch with registrations for independent 40 and 50 cell views, including resizing and detachment.
 4. Coalesce rendering, track freshness and simulate missed final updates with controlled clocks. Supplement with a real debugger-style integration test. As an early transport check, stop only a disposable Node reader with SIGSTOP, confirm it stopped, saturate its queue with directed and broadcast traffic, verify directed backlog and broadcast skips while a healthy reader advances, then SIGCONT. Verify that a consumer refresh restores the last skipped revision without another broadcast. Bound the test and clean up even on failure. Never signal a user process. Reuse the example reader here once available.
 5. Document runnable examples, evidence and compatibility. Keep all application semantics outside the kernel.
+
+See the [3E.5 compatibility checkpoint and extraction review](phase-3e.md#3e5--compatibility-checkpoint-and-extraction-review).
 
 ### Early 3E.4 evidence — real process suspension
 
