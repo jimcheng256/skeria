@@ -143,6 +143,7 @@ export class Session {
       (holder) => {
         this.window.controlled(holder);
       },
+      options.clock,
     );
     this.#upstream = new Upstream({
       dial: options.dial,
@@ -273,7 +274,10 @@ export class Session {
       ...(sender && { grant: sender.grant.number, request: sender.request }),
       ...(sender?.causedBy !== undefined && { causedBy: sender.causedBy }),
     });
-    const isAllowed = () => sender?.grant.isTaken !== true;
+    const isAllowed = () => {
+      this.control.expire();
+      return sender?.grant.isTaken !== true;
+    };
     const write = this.#upstream.write(generation, bytes, isAllowed);
     const outcome = write.then((result) => {
       if (result !== "written")

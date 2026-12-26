@@ -95,17 +95,18 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 
 ### Sending commands
 
-| `op`         | Fields                                    | Answer                                                                             |
-| ------------ | ----------------------------------------- | ---------------------------------------------------------------------------------- |
-| `acquire`    | optional `takeover`, `expectedGrant`      | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
-| `release`    | `grant`                                   | `released`                                                                         |
-| `send`       | `grant`, `text`, optional `causedBy`      | `accepted`, then `settled`                                                         |
-| `message`    | `to`, `topic`, `ephemeral: true`, `data`  | `queued` without a sequence number                                                 |
-| `message`    | `to`, `topic`, `text`, optional `replyTo` | `posted`, with the message's `seq`                                                 |
-| `gmcp`       | `grant`, `package`, `data`, optional      | `accepted`, then `settled`                                                         |
-| `commit`     | `generation`, `revision`                  | `committed`, with the `seq` of the line                                            |
-| `disconnect` | `generation`                              | `disconnecting`                                                                    |
-| `resize`     | `columns` and `rows`, or neither          | `resized`, with `applied`                                                          |
+| `op`         | Fields                                        | Answer                                                                             |
+| ------------ | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `acquire`    | optional `takeover`, `expectedGrant`, `lease` | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
+| `renew`      | `grant`, `nonce`                              | `renewed` with the grant                                                           |
+| `release`    | `grant`                                       | `released`                                                                         |
+| `send`       | `grant`, `text`, optional `causedBy`          | `accepted`, then `settled`                                                         |
+| `message`    | `to`, `topic`, `ephemeral: true`, `data`      | `queued` without a sequence number                                                 |
+| `message`    | `to`, `topic`, `text`, optional `replyTo`     | `posted`, with the message's `seq`                                                 |
+| `gmcp`       | `grant`, `package`, `data`, optional          | `accepted`, then `settled`                                                         |
+| `commit`     | `generation`, `revision`                      | `committed`, with the `seq` of the line                                            |
+| `disconnect` | `generation`                                  | `disconnecting`                                                                    |
+| `resize`     | `columns` and `rows`, or neither              | `resized`, with `applied`                                                          |
 
 - **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
@@ -137,6 +138,20 @@ Require the advertised capability on this connection and a positive safe integer
 `expectedGrant` requires `takeover: true`. The kernel compares it with the current grant in the same operation that transfers control. A vacant controller or any different grant, including one reissued to the same client, gives `grant-changed` while connected. A failed comparison leaves the holder, queued commands and journal intact. A matching requester already in control gets its existing grant. Ordinary acquisition and explicit unconditional takeover retain their behavior.
 
 The comparison checks continuity of control only. Calls can still be cancelled. Release a late grant after cancellation. Wait for acknowledgement of the reply before starting automatic input, and handle a rejected reply by releasing the grant and ending the activity.
+
+### Renewable control loans
+
+Check both `hello.capabilities.controlLease === true` and `expectedGrant === true` on this socket before sending a leased acquisition. An older kernel can ignore the opt-in. Require a live caller grant. Add `lease: true` to conditional takeover and require the same flag on `acquired`. A lease requires a transfer to a different holder. Never retry with a weaker request. Unleased acquisitions keep their behavior.
+
+Two seconds after acquisition or successful renewal the holder receives one `challenge` with positive integer `grant` and `nonce`. In the ordinary receive loop, reply once with `renew` and both values. Only the matching holder and outstanding challenge can extend this grant. A stale renewal returns `not-in-control`. Neither message enters history.
+
+```jsonl
+{"v":1,"type":"challenge","grant":11,"nonce":3}
+{"v":1,"id":"beat","op":"renew","grant":11,"nonce":3}
+{"v":1,"type":"renewed","id":"beat","grant":11}
+```
+
+At ten seconds from acquisition or the last valid response, the grant expires even if delivery stalls. Deadline checks include elapsed wall time when the kernel resumes. Expiry records one `control` event with state `released` and reason `lease-expired`, and sends the holder `revoked` with that reason. Expiry, takeover and departure of a leased holder discard waiting commands. An upstream write already started can finish. Voluntary release preserves accepted input. Release before ending the related activity. A grant change does not cancel calls or end activities. An expired borrower must stop, clean up its work and require a fresh invocation.
 
 ### Sending a disposable view
 

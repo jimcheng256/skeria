@@ -211,7 +211,9 @@ export type Request = { readonly id: string } & (
       readonly op: "acquire";
       readonly takeover: boolean;
       readonly expectedGrant?: number;
+      readonly lease?: true;
     }
+  | { readonly op: "renew"; readonly grant: number; readonly nonce: number }
   | { readonly op: "release"; readonly grant: number }
   | {
       readonly op: "send";
@@ -340,6 +342,7 @@ export type Message =
         readonly directedEphemeral?: typeof directedEphemeral;
         readonly ephemeralBroadcast?: true;
         readonly expectedGrant?: true;
+        readonly controlLease?: true;
       };
       readonly session: string;
       readonly name: string;
@@ -391,12 +394,19 @@ export type Message =
     }
   | {
       readonly type: "acquired";
+      readonly lease?: true;
       readonly id: string;
       readonly grant: number;
       readonly generation: number;
       /** The number of the client that has control now. */
       readonly client: number;
     }
+  | {
+      readonly type: "challenge";
+      readonly grant: number;
+      readonly nonce: number;
+    }
+  | { readonly type: "renewed"; readonly id: string; readonly grant: number }
   | { readonly type: "released"; readonly id: string }
   /** Control was lost. It answers no request, so it has no ID. */
   | {
@@ -624,6 +634,15 @@ export function parseRequest(bytes: Uint8Array): Request {
           `"takeover" must be true or false`,
           id,
         );
+      if (
+        "lease" in object &&
+        (object["lease"] !== true || !("expectedGrant" in object))
+      )
+        throw new RequestError(
+          "bad-request",
+          "lease requires true and expectedGrant",
+          id,
+        );
       if ("expectedGrant" in object) {
         if (!takeover)
           throw new RequestError(
@@ -636,10 +655,18 @@ export function parseRequest(bytes: Uint8Array): Request {
           id,
           takeover,
           expectedGrant: positiveIn(object, "expectedGrant", id),
+          ...(object["lease"] === true && { lease: true as const }),
         };
       }
       return { op, id, takeover };
     }
+    case "renew":
+      return {
+        op,
+        id,
+        grant: positiveIn(object, "grant", id),
+        nonce: positiveIn(object, "nonce", id),
+      };
     case "release":
       return { op, id, grant: countIn(object, "grant", id) };
     case "send": {

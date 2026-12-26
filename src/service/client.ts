@@ -209,6 +209,9 @@ export class Client implements CallParty, ActivityOwner {
     this.#options = options;
     this.#holder = {
       origin: () => this.#takePart(),
+      challenge: (grant, nonce) => {
+        this.notify({ type: "challenge", grant, nonce });
+      },
       lost: (grant, reason, by) => {
         this.#send({ type: "revoked", grant, reason, ...(by && { by }) }).catch(
           () => undefined,
@@ -373,7 +376,7 @@ export class Client implements CallParty, ActivityOwner {
     this.#options.activities.leave(this);
     this.#options.completions.leave(this);
     if (this.#commands.length > 0) offersChanged();
-    session.control.release(this.#holder);
+    session.control.release(this.#holder, true);
     session.window.forget(this.#holder);
     // A name is given only by identifying, which gives a number, too.
     const origin = this.origin;
@@ -398,6 +401,7 @@ export class Client implements CallParty, ActivityOwner {
           directedEphemeral,
           ephemeralBroadcast: true,
           expectedGrant: true,
+          controlLease: true,
         },
         session: info.id,
         name: info.name,
@@ -603,7 +607,23 @@ export class Client implements CallParty, ActivityOwner {
         break;
       case "acquire":
         if (request.expectedGrant === undefined) this.#takePart();
-        await this.#acquire(id, request.takeover, request.expectedGrant);
+        await this.#acquire(
+          id,
+          request.takeover,
+          request.expectedGrant,
+          request.lease,
+        );
+        break;
+      case "renew":
+        if (
+          !this.#options.session.control.renew(
+            this.#holder,
+            request.grant,
+            request.nonce,
+          )
+        )
+          throw new RequestError("not-in-control", "no matching challenge", id);
+        await this.#send({ type: "renewed", id, grant: request.grant });
         break;
       case "release":
         this.#requireGrant(id, request.grant);
@@ -1083,11 +1103,12 @@ export class Client implements CallParty, ActivityOwner {
     id: string,
     takeover: boolean,
     expectedGrant?: number,
+    lease?: true,
   ): Promise<void> {
     const { connection, control, generation } = this.#options.session;
     if (connection.name !== "connected")
       throw new RequestError("not-connected", "not connected to the game", id);
-    const grant = control.acquire(this.#holder, takeover, expectedGrant);
+    const grant = control.acquire(this.#holder, takeover, expectedGrant, lease);
     if (!grant && expectedGrant !== undefined)
       throw new RequestError(
         "grant-changed",
@@ -1098,6 +1119,7 @@ export class Client implements CallParty, ActivityOwner {
       throw new RequestError("control-held", "another client has control", id);
     await this.#send({
       type: "acquired",
+      ...(lease && { lease }),
       id,
       grant: grant.number,
       generation,

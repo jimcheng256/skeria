@@ -37,6 +37,7 @@ const examples = {
 
   // Authority
   acquire: {},
+  renew: { grant: 1, nonce: 1 },
   release: { grant: 1 },
   send: { grant: 1, text: "look" },
   gmcp: { grant: 1, package: "Core.Ping" },

@@ -711,6 +711,7 @@ test("status and sessions are answered", async () => {
       },
       ephemeralBroadcast: true,
       expectedGrant: true,
+      controlLease: true,
     },
     session: id,
     name: "fixture",
@@ -3481,5 +3482,152 @@ test("invalid expected grants cannot become ordinary takeovers", async () => {
     equal(brief(await other.next()), "error bad bad-request");
   }
   equal(await acquireNumber(client), grant);
+});
+
+for (const end of ["cancel", "timeout", "caller left"])
+  test("ending a call leaves an acquired loan intact: " + end, async () => {
+    const h = await new Harness().connect();
+    const { provider, caller, call } = await callers(h);
+    const first = await acquireNumber(caller);
+    const { number } = await call("explore", { timeoutMs: 5000 });
+    const grant = await acquireNumber(provider, {
+      takeover: true,
+      expectedGrant: first,
+    });
+    equal(brief(await caller.next()), "revoked");
+    if (end === "caller left") caller.leave();
+    else if (end === "timeout") h.clock.advance(5000);
+    else caller.send({ op: "cancel", id: "cancel", call: number });
+    equal(brief(await provider.next()), "call-stopped");
+    h.clock.advance(11000);
+    provider.send({
+      id: "late",
+      op: "reply",
+      call: number,
+      outcome: "done",
+      text: "",
+    });
+    equal(brief(await provider.next()), "error late unknown-call");
+    equal(await acquireNumber(provider), grant);
+    equal(h.upstream.sent, []);
+  });
+test("voluntary release preserves work waiting behind the upstream writer", async () => {
+  const h = await new Harness().connect();
+  const { client, grant } = await controller(h);
+  h.upstream.pause();
+  await queue(client, grant, "sending", "queued");
+  client.send({ op: "release", id: "r", grant });
+  equal(brief(await client.next()), "released");
+  h.upstream.resume();
+  await settle();
+  equal(h.upstream.sent, ["sending\r\n", "queued\r\n"]);
+});
+async function leased() {
+  const h = await new Harness().connect();
+  const { client: player, grant: first } = await controller(h);
+  const client = await h.client();
+  const grant = await acquireNumber(client, {
+    expectedGrant: first,
+    takeover: true,
+    lease: true,
+  });
+  equal(brief(await player.next()), "revoked");
+  return { h, player, client, grant };
+}
+test("a lease expires behind a stalled writer, preserving only in-flight input", async () => {
+  const { h, client, grant, player } = await leased();
+  h.upstream.pause();
+  await queue(client, grant, "first", "second", "third");
+  h.clock.advance(10000);
+  equal(brief(await client.next()), "challenge");
+  const lost = await client.next();
+  equal(lost.type === "revoked" && lost.reason, "lease-expired");
+  await acquireNumber(player);
+  h.upstream.resume();
+  for (const outcome of ["written", "discarded", "discarded"]) {
+    const message = await client.next();
+    equal(message.type === "settled" && message.outcome, outcome);
+  }
+  equal(h.upstream.sent, ["first\r\n"]);
+  client.send({ id: "late", op: "send", grant, text: "again" });
+  equal(brief(await client.next()), "error late not-in-control");
+});
+test("only the challenged owner can renew once before expiry", async () => {
+  const { h, client, grant, player } = await leased();
+  const latest = h.session.latest;
+  h.clock.advance(9999);
+  const ping = await client.next();
+  if (ping.type !== "challenge") throw new Error(brief(ping));
+  const renew = { op: "renew", grant, nonce: ping.nonce, id: "r" };
+  player.send(renew);
+  equal(brief(await player.next()), "error r not-in-control");
+  client.send(renew);
+  equal(brief(await client.next()), "renewed");
+  client.send(renew);
+  equal(brief(await client.next()), "error r not-in-control");
+  h.clock.advance(9999);
+  equal(brief(await client.next()), "challenge");
+  equal(h.session.latest, latest);
+  h.clock.advance(1);
+  equal(brief(await client.next()), "revoked");
+  client.send(renew);
+  equal(brief(await client.next()), "error r not-in-control");
+  equal(h.session.latest, latest + 1);
+});
+test("takeover cancels a pending heartbeat without expiring the successor", async () => {
+  const { h, client, player } = await leased();
+  h.clock.advance(2000);
+  equal(brief(await client.next()), "challenge");
+  const next = await acquireNumber(player, { takeover: true });
+  equal(brief(await client.next()), "revoked");
+  h.clock.advance(60000);
+  equal(await acquireNumber(player), next);
+});
+test("malformed lease requests cannot change the holder", async () => {
+  const h = await new Harness().connect();
+  const { client, grant } = await controller(h);
+  const other = await h.client();
+  for (const fields of [
+    { lease: true },
+    { lease: false, expectedGrant: grant },
+    { lease: 1, expectedGrant: grant },
+  ]) {
+    other.send({ op: "acquire", id: "a", takeover: true, ...fields });
+    equal(brief(await other.next()), "error a bad-request");
+  }
+  equal(await acquireNumber(client), grant);
+});
+test("an overdue renewal cannot win against a delayed timer", async () => {
+  const { h, client, grant, player } = await leased();
+  h.clock.advance(2000);
+  const ping = await client.next();
+  if (ping.type !== "challenge") throw new Error(brief(ping));
+  Object.defineProperty(h.clock, "now", { value: 10000 });
+  client.send({ op: "renew", id: "r", grant, nonce: ping.nonce });
+  equal(brief(await client.next()), "revoked");
+  equal(brief(await client.next()), "error r not-in-control");
+  await acquireNumber(player);
+});
+test("writing status requests without draining a challenge never renews", async () => {
+  const { h, client, player } = await leased();
+  h.clock.advance(2000);
+  client.send({ op: "status", id: "still-writing" });
+  await settle();
+  h.clock.advance(8000);
+  await acquireNumber(player);
+  equal(brief(await client.next()), "challenge");
+  equal(brief(await client.next()), "status");
+  equal(brief(await client.next()), "revoked");
+});
+test("departure of a leased holder discards waiting input", async () => {
+  const { h, client, grant, player } = await leased();
+  h.upstream.pause();
+  await queue(client, grant, "sending", "waiting");
+  client.leave();
+  await settle();
+  await acquireNumber(player);
+  h.upstream.resume();
+  await settle();
+  equal(h.upstream.sent, ["sending\r\n"]);
 });
 await runSuite();

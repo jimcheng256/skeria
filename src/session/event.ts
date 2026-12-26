@@ -195,6 +195,7 @@ export type EventBody = { readonly client?: ClientOrigin } & (
   | {
       readonly kind: "control";
       readonly state: "released";
+      readonly reason?: "lease-expired";
       readonly grant: number;
     }
   /** The kernel dropped or could not interpret something. */
