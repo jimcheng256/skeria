@@ -600,3 +600,45 @@ test("a lost first refresh is retried without any new publication", async (t) =>
   await reader.until(/Refresh timed out/);
   await reader.until(/Value 1/);
 });
+
+test("grid readers resize independently and discard a delayed view", async (t) => {
+  const { root, start, connection } = await world(t);
+  await start();
+  (await connection()).resume();
+  const pub = example(t, root, "view-publisher.ts");
+  await pub.until(/Ready/);
+  pub.child.stdin.write("next\nstats\n");
+  await pub.until(/Grids built 0/);
+  const reader = (side: string) =>
+    example(t, root, "view-client.ts", "60000", side, side);
+  const a = reader("40"),
+    b = reader("50");
+  await a.until(/Grid 40x40 revision 1\n(?:\d{40}\n){40}/);
+  await b.until(/Grid 50x50 revision 1\n(?:\d{50}\n){50}/);
+  pub.child.stdin.write("hold\n");
+  await pub.until(/Holding next grid/);
+  a.child.stdin.write("resize 35 22\n");
+  await pub.until(/Held snapshot/);
+  a.child.stdin.write("resize 12 7\nresize 42 19\n");
+  await a.until(/Grid 42x19 revision 1\n(?:\d{42}\n){19}/);
+  pub.child.stdin.write("release\nnext\n");
+  await a.until(/Grid 42x19 revision 2/);
+  await b.until(/Grid 50x50 revision 2/);
+  assert.doesNotMatch(a.output(), /Grid (35x22|50x50)/);
+  assert.doesNotMatch(b.output(), /Grid (40x40|42x19|35x22)/);
+  a.child.stdin.write("quit\n");
+  await a.exits();
+  pub.child.stdin.write("next\n");
+  await b.until(/Grid 50x50 revision 3/);
+  b.child.stdin.write("quit\n");
+  await b.exits();
+  const offset = pub.output().length;
+  pub.child.stdin.write("stats\nnext\nstats\n");
+  const counts = await pub.until(
+    /Grids built (\d+)\nGrids built (\d+)/,
+    offset,
+  );
+  assert.equal(counts[1], counts[2]);
+  const c = reader("40");
+  await c.until(/Grid 40x40 revision 4/);
+});

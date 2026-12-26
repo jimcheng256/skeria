@@ -36,3 +36,18 @@ Each attempt has its own request UUID. The IPC ID only identifies the operation.
 Allow one second for a snapshot and five seconds for a roster response. Retry after 250 ms, doubling up to five seconds across failures and reconnects. Only a successful directed refresh resets the delay. The reader retries indefinitely at bounded frequency while the socket or publisher is absent. It uses one outstanding refresh at a time. The publisher exits on session loss and must be restarted for the next session.
 
 The synthetic counter demonstrates late discovery, unchanged confirmation, a silent mutation, a dropped initial refresh, publisher replacement and a new kernel at the same path. Restart tests exposed a blocked readline iterator on local socket destruction. Closing the iterator on socket close lets the publisher quit and the reader reconnect. The examples intentionally leave viewport sizing to 3E.3 and clock-driven freshness and rendering work to 3E.4.
+
+## 3E.3 — Independent grid requests
+
+Draft decision for review. Use stateless directed reads after a shared revision announcement. See the [walkthrough](../../docs/usage.md#request-independent-grids), [grid functions](../../examples/view-grid.ts) and [integration test](../../test/ipc-examples.test.ts). This extends the uncommitted 3E.2 examples.
+
+The common counter snapshot doubles as an invalidation for grids. A grid reader tracks the highest announced revision for its selected publisher. It requests a complete grid with a fresh request ID and its own size. One refresh can cover several announcements. When an announcement overtakes a request, the reader can fetch again immediately. If the publisher repeatedly returns older data than it already advertised before a request, back off. Periodic revalidation still covers loss of the final announcement. Resize discards the old binding and assigns a fresh view ID even if a reader returns to an earlier size. The demo uses 1–128 cells per axis, one ASCII digit per cell. These are example limits.
+
+| Approach | Work per change with N active readers | Lifetime and recovery |
+| --- | --- | --- |
+| Stateless | One shared counter broadcast plus up to N roster reads, N directed requests and N directed snapshots for an isolated change. Idle refresh also requests full rows. | No registration state. Detachment stops new requests. A missed invalidation is repaired at the next refresh. |
+| Registrations with expiry | N tailored pushes after registration, plus renewals and any shared counter broadcast. Avoids a fetch round trip. | Must track dimensions and ownership, expire departed readers, handle in-flight resizes and restore registrations after restart. Loss still requires revalidation. |
+
+The registration alternative is a design comparison, not a measured implementation. Start stateless because it handles the target reader count without lifecycle bookkeeping. Revisit if measured refresh traffic or fetch latency warrants leases. The publisher holds at most one delayed response only when the operator enables the hold test command.
+
+The fixture starts at zero generated grids. Two readers request 40 × 40 and 50 × 50. A held 35 × 22 reply arrives after rapid resizes ending at 42 × 19. Both readers fetch revision 2 at their own dimensions. The second reaches revision 3 after the first quits. A change after both detach generates no new rows, and a fresh reader receives revision 4. These checks use a 60-second periodic interval so a missed invalidation cannot silently pass through a periodic fetch within the test timeout.

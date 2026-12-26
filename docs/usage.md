@@ -427,6 +427,19 @@ The publisher owns a counter starting at zero. Type `next` there to increment an
 
 The reader rechecks every five seconds by default. An optional second argument sets the interval in milliseconds from 100 to 60000. It reconnects to the same socket path after a disconnect. Stop it with Ctrl-C. Both examples require directed and broadcast ephemeral support. They send no game input and keep snapshots out of history.
 
+#### Request independent grids
+
+Leave the publisher running. Start two readers in separate terminals with an interval in milliseconds followed by width and height.
+
+```sh
+node examples/view-client.ts ~/.local/state/skeria/run/demo.sock 5000 40 40
+node examples/view-client.ts ~/.local/state/skeria/run/demo.sock 5000 50 50
+```
+
+Type `resize 60 24` in the first reader. Each dimension accepts 1–128 cells. Type `next` in the publisher. Both readers request a grid for the new revision, each at its own size. Type `quit` in a grid reader to detach. The publisher builds rows only when requested. Type `stats` there to see the count.
+
+To simulate a delayed response, type `hold` in the publisher to set aside the next grid reply. Resize a reader again and type `release` in the publisher. A reply to an obsolete request cannot replace the new view. The hold applies to the next grid request from any reader, including a periodic refresh.
+
 ### Try input draft suggestions
 
 Start the practice game and `demo` session, then start the watcher before opening the TUI:

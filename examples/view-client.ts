@@ -1,3 +1,5 @@
+import { createInterface } from "node:readline";
+import { validSize, validRows, type Size } from "./view-grid.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { RefreshBackoff, ViewState } from "./view-state.ts";
@@ -5,14 +7,33 @@ import { requests, snapshots, viewSocket } from "./view-socket.ts";
 
 const path = process.argv[2];
 const interval = Number(process.argv[3] ?? 5000);
+let size: Size | undefined =
+  process.argv.length === 6
+    ? { width: Number(process.argv[4]), height: Number(process.argv[5]) }
+    : undefined;
 if (
   !path ||
-  process.argv.length > 4 ||
+  (process.argv.length > 4 && !validSize(size)) ||
   !Number.isSafeInteger(interval) ||
   interval < 100 ||
   interval > 60000
 )
-  throw new Error("usage: view-client.ts SOCKET [REFRESH_MS]");
+  throw new Error("usage: view-client.ts SOCKET [REFRESH_MS [WIDTH HEIGHT]]");
+let resized: (() => void) | undefined;
+if (size) {
+  const input = createInterface({ input: process.stdin });
+  input.on("line", (line: string) => {
+    if (line.trim() === "quit") process.exit(0);
+    const [command, w, h, extra] = line.trim().split(/\s+/);
+    const next = { width: Number(w), height: Number(h) };
+    if (command !== "resize" || extra !== undefined || !validSize(next)) {
+      console.log("Use resize WIDTH HEIGHT (1-128) or quit");
+      return;
+    }
+    size = next;
+    resized?.();
+  });
+}
 const replyTimeout = 1000;
 const prefix = snapshots + ".";
 const retry = new RefreshBackoff();
@@ -21,6 +42,8 @@ async function follow(path: string) {
   let timer: NodeJS.Timeout | undefined;
   let binding:
     { sender: number; publisher: string; state: ViewState } | undefined;
+  let wanted = -1;
+  let requestedRevision = -1;
   let refreshing = false;
   let pending: string | undefined;
   function discover() {
@@ -38,6 +61,11 @@ async function follow(path: string) {
     for await (const msg of messages(snapshots)) {
       if (msg.type === "live") {
         socket.setTimeout(0);
+        resized = () => {
+          binding = undefined;
+          wanted = -1;
+          schedule(0);
+        };
         discover();
       }
       if (msg.type === "status" && msg.id === pending) {
@@ -60,17 +88,19 @@ async function follow(path: string) {
           binding?.sender !== peer.number ||
           binding.publisher !== publisher
         ) {
+          wanted = -1;
           binding = {
             sender: peer.number,
             publisher,
             state: new ViewState(peer.number, {
               publisher,
-              view: "counter",
+              view: size ? "grid-" + randomUUID() : "counter",
             }),
           };
           console.log("Selected", publisher);
         }
         clearTimeout(timer);
+        requestedRevision = wanted;
         refreshing = true;
         pending = send("message", {
           to: peer.number,
@@ -78,6 +108,7 @@ async function follow(path: string) {
           ephemeral: true,
           data: {
             ...binding.state.refresh(randomUUID()),
+            ...(size && { size }),
           },
         });
         timer = setTimeout(() => {
@@ -94,7 +125,39 @@ async function follow(path: string) {
         continue;
       const directed = msg.to !== "broadcast";
       if (msg.client.number !== binding.sender) continue;
+      if (size && !directed) {
+        // The shared counter revision invalidates every tailored grid.
+        const notice = msg.data;
+        if (
+          !notice ||
+          typeof notice !== "object" ||
+          !("publisher" in notice) ||
+          notice["publisher"] !== binding.publisher ||
+          notice["view"] !== "counter"
+        )
+          continue;
+        const rev = notice["revision"];
+        if (
+          typeof rev !== "number" ||
+          !Number.isSafeInteger(rev) ||
+          rev <= Math.max(wanted, binding.state.current?.revision ?? -1)
+        )
+          continue;
+        wanted = rev;
+        if (!pending) schedule(0);
+        continue;
+      }
       if (directed && !refreshing) continue;
+      if (size) {
+        const frame = msg.data;
+        if (
+          !frame ||
+          typeof frame !== "object" ||
+          !("data" in frame) ||
+          !validRows(frame.data, size)
+        )
+          continue;
+      }
       const result = binding.state.receive(
         msg.client.number,
         directed ? "directed" : "broadcast",
@@ -103,15 +166,31 @@ async function follow(path: string) {
       if (result === "ignored") continue;
       const frame = binding.state.current;
       if (!frame) continue;
-      if (result === "updated") console.log("Value", frame.data);
-      else console.log("Confirmed", frame.revision);
+      if (result === "updated") {
+        if (size && validRows(frame.data, size)) {
+          console.log(
+            "Grid",
+            `${size.width}x${size.height}`,
+            "revision",
+            frame.revision,
+          );
+          console.log(frame.data.join("\n"));
+        } else console.log("Value", frame.data);
+      } else console.log("Confirmed", frame.revision);
       // Broadcasts must never postpone revalidation.
       if (directed) {
-        retry.reset();
-        schedule(interval);
+        const current = frame.revision;
+        // One immediate follow-up for a change during the fetch. Back off
+        // if the publisher still returns a view behind its own announcement.
+        if (current < requestedRevision) schedule(retry.next());
+        else {
+          retry.reset();
+          schedule(wanted > current ? 0 : interval);
+        }
       }
     }
   } finally {
+    resized = undefined;
     clearTimeout(timer);
     socket.destroy();
   }

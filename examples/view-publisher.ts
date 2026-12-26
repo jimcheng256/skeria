@@ -1,3 +1,4 @@
+import { grid, validSize } from "./view-grid.ts";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { requests, snapshots, viewSocket } from "./view-socket.ts";
@@ -9,7 +10,23 @@ const { send, messages, socket } = viewSocket(path);
 const publisher = randomUUID();
 const topic = snapshots + "." + publisher;
 let revision = 0;
-const faults = { drop: false };
+const faults: { drop: boolean; hold: boolean; release?: () => void } = {
+  drop: false,
+  hold: false,
+};
+let built = 0;
+function deliver(to: number, data: object) {
+  const reply = () => {
+    send("message", { topic, to, ephemeral: true, data });
+  };
+  if (faults.hold) {
+    faults.hold = false;
+    faults.release = reply;
+    console.log("Held snapshot");
+    return;
+  }
+  reply();
+}
 let input: ReturnType<typeof createInterface> | undefined;
 function publish() {
   const data = {
@@ -42,11 +59,28 @@ try {
             faults.drop = true;
             console.log("Dropping next request");
             break;
+          case "hold":
+            if (!faults.release) {
+              faults.hold = true;
+              console.log("Holding next grid");
+            }
+            break;
+          case "release":
+            faults.release?.();
+            delete faults.release;
+            faults.hold = false;
+            console.log("Released");
+            break;
+          case "stats":
+            console.log("Grids built", built);
+            break;
           case "quit":
             socket.destroy();
             break;
           default:
-            console.log("Commands: next, quiet, drop, quit");
+            console.log(
+              "Commands: next, quiet, drop, hold, release, stats, quit",
+            );
         }
       });
     }
@@ -84,6 +118,12 @@ try {
         to: msg.client.number,
         ephemeral: true,
         data: { ...base, data: revision },
+      });
+    } else if (view.startsWith("grid-") && validSize(body["size"])) {
+      built++;
+      deliver(msg.client.number, {
+        ...base,
+        data: grid(body["size"], revision),
       });
     }
   }
