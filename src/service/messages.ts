@@ -207,7 +207,11 @@ export type Request = { readonly id: string } & (
       readonly activity: number;
       readonly reason?: string;
     }
-  | { readonly op: "acquire"; readonly takeover: boolean }
+  | {
+      readonly op: "acquire";
+      readonly takeover: boolean;
+      readonly expectedGrant?: number;
+    }
   | { readonly op: "release"; readonly grant: number }
   | {
       readonly op: "send";
@@ -274,6 +278,8 @@ export type ErrorCode =
   | "history-busy"
   | "too-many-clients"
   | "storage-failed"
+  /** The expected grant no longer holds, even if control is vacant. */
+  | "grant-changed"
   /** Another client has control. */
   | "control-held"
   /** The grant is not, or no longer, this client's. */
@@ -333,6 +339,7 @@ export type Message =
         readonly maximumRequestBytes: number;
         readonly directedEphemeral?: typeof directedEphemeral;
         readonly ephemeralBroadcast?: true;
+        readonly expectedGrant?: true;
       };
       readonly session: string;
       readonly name: string;
@@ -436,6 +443,7 @@ export type Message =
   /** For a provider: another client has called one of its commands. */
   | {
       readonly type: "call";
+      readonly callerGrant?: number;
       readonly call: number;
       readonly client: ClientOrigin;
       readonly command: string;
@@ -616,6 +624,20 @@ export function parseRequest(bytes: Uint8Array): Request {
           `"takeover" must be true or false`,
           id,
         );
+      if ("expectedGrant" in object) {
+        if (!takeover)
+          throw new RequestError(
+            "bad-request",
+            "expectedGrant requires takeover true",
+            id,
+          );
+        return {
+          op,
+          id,
+          takeover,
+          expectedGrant: positiveIn(object, "expectedGrant", id),
+        };
+      }
       return { op, id, takeover };
     }
     case "release":

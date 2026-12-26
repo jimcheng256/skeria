@@ -397,6 +397,7 @@ export class Client implements CallParty, ActivityOwner {
           maximumRequestBytes,
           directedEphemeral,
           ephemeralBroadcast: true,
+          expectedGrant: true,
         },
         session: info.id,
         name: info.name,
@@ -601,8 +602,8 @@ export class Client implements CallParty, ActivityOwner {
         await this.#send({ type: "unsubscribed", id });
         break;
       case "acquire":
-        this.#takePart();
-        await this.#acquire(id, request.takeover);
+        if (request.expectedGrant === undefined) this.#takePart();
+        await this.#acquire(id, request.takeover, request.expectedGrant);
         break;
       case "release":
         this.#requireGrant(id, request.grant);
@@ -949,8 +950,10 @@ export class Client implements CallParty, ActivityOwner {
     const { provider, command } = this.#offered(request);
     const caller: NamedParty = { party: this, origin: this.#takePart() };
     let sent = Promise.resolve();
+    const callerGrant = this.#options.session.control.grantOf(this.#holder);
     const call = this.#options.calls.start(
       {
+        ...(callerGrant !== undefined && { callerGrant }),
         caller,
         provider,
         command,
@@ -1076,11 +1079,21 @@ export class Client implements CallParty, ActivityOwner {
     return { ...envelope, nextBefore, items: retained.map(({ item }) => item) };
   }
 
-  async #acquire(id: string, takeover: boolean): Promise<void> {
+  async #acquire(
+    id: string,
+    takeover: boolean,
+    expectedGrant?: number,
+  ): Promise<void> {
     const { connection, control, generation } = this.#options.session;
     if (connection.name !== "connected")
       throw new RequestError("not-connected", "not connected to the game", id);
-    const grant = control.acquire(this.#holder, takeover);
+    const grant = control.acquire(this.#holder, takeover, expectedGrant);
+    if (!grant && expectedGrant !== undefined)
+      throw new RequestError(
+        "grant-changed",
+        "the expected grant is no longer current",
+        id,
+      );
     if (grant === undefined)
       throw new RequestError("control-held", "another client has control", id);
     await this.#send({

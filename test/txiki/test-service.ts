@@ -710,6 +710,7 @@ test("status and sessions are answered", async () => {
         maximumTotalPendingBytes: 2097152,
       },
       ephemeralBroadcast: true,
+      expectedGrant: true,
     },
     session: id,
     name: "fixture",
@@ -3349,4 +3350,136 @@ test("broadcast rotates admission at the shared byte ceiling", async () => {
   await settle();
 });
 
+async function acquireNumber(client: TestClient, fields: object = {}) {
+  client.send({ op: "acquire", id: "a", ...fields });
+  const answer = await client.next();
+  if (answer.type !== "acquired") throw new Error(brief(answer));
+  return answer.grant;
+}
+
+test("only the controller's live call carries its original grant", async () => {
+  const h = await new Harness().connect();
+  const { provider, caller, call } = await callers(h);
+  equal((await call()).received.callerGrant, undefined);
+  const original = await acquireNumber(caller);
+  const { received } = await call();
+  equal(received.callerGrant, original);
+  equal(
+    (await recorded(h)).some((event) => "callerGrant" in event),
+    false,
+  );
+  const next = await acquireNumber(provider, {
+    takeover: true,
+    expectedGrant: received.callerGrant,
+  });
+  equal(next, original + 1);
+  equal(brief(await caller.next()), "revoked");
+  equal((await call()).received.callerGrant, undefined);
+  const latest = h.session.latest;
+  equal(
+    await acquireNumber(provider, { takeover: true, expectedGrant: next }),
+    next,
+  );
+  equal(h.session.latest, latest);
+  provider.leave();
+  await settle();
+  equal(h.session.control.isHeld, false);
+  equal(h.upstream.sent, []);
+});
+
+for (const race of [
+  "intervening client",
+  "vacant",
+  "same client again",
+  "already holding",
+  "wrong number",
+]) {
+  test(
+    "expectedGrant refuses a changed authority with no effects: " + race,
+    async () => {
+      const h = await new Harness().connect();
+      const { provider, caller, call } = await callers(h);
+      const original = await acquireNumber(caller);
+      const { received } = await call();
+      equal(received.callerGrant, original);
+      let survivor: TestClient | undefined = caller;
+      let current = original;
+      if (race === "intervening client" || race === "already holding") {
+        survivor = race === "already holding" ? provider : await h.client();
+        current = await acquireNumber(survivor, { takeover: true });
+        equal(brief(await caller.next()), "revoked");
+      } else if (race !== "wrong number") {
+        caller.send({ id: "r", op: "release", grant: original });
+        equal(brief(await caller.next()), "released");
+        if (race === "vacant") survivor = undefined;
+        else current = await acquireNumber(caller);
+      }
+      const before = await recorded(h);
+      const holder = h.session.control.holder;
+      const status = async () => {
+        provider.send({ id: "s", op: "status" });
+        const msg = await provider.next();
+        if (msg.type !== "status") throw new Error(brief(msg));
+        return [msg.status.connected, msg.status.window];
+      };
+      const state = await status();
+      provider.send({
+        id: "borrow",
+        op: "acquire",
+        takeover: true,
+        expectedGrant:
+          race === "wrong number" ? original + 1 : received.callerGrant,
+      });
+      equal(brief(await provider.next()), "error borrow grant-changed");
+      equal(h.session.control.holder === holder, true);
+      equal(await status(), state);
+      equal(await recorded(h), before);
+      equal(h.upstream.sent, []);
+      if (survivor) equal(await acquireNumber(survivor), current);
+      else equal(h.session.control.isHeld, false);
+      const another = await controller(h, true);
+      equal(another.grant, current + 1);
+    },
+  );
+}
+
+test("a refused conditional takeover preserves commands in flight and queued", async () => {
+  const h = await new Harness().connect();
+  const { client, grant } = await controller(h);
+  const other = await h.client();
+  h.upstream.pause();
+  await queue(client, grant, "one", "two");
+  const before = h.session.latest;
+  other.send({
+    id: "b",
+    op: "acquire",
+    takeover: true,
+    expectedGrant: grant + 1,
+  });
+  equal(brief(await other.next()), "error b grant-changed");
+  equal(h.session.latest, before);
+  h.upstream.resume();
+  for (const id of ["one", "two"]) {
+    const msg = await client.next();
+    equal(msg.type === "settled" && [msg.id, msg.outcome], [id, "written"]);
+  }
+  equal(h.upstream.sent, ["one\r\n", "two\r\n"]);
+});
+
+test("invalid expected grants cannot become ordinary takeovers", async () => {
+  const h = await new Harness().connect();
+  const { client, grant } = await controller(h);
+  const other = await h.client();
+  for (const fields of [
+    { expectedGrant: grant },
+    { takeover: false, expectedGrant: grant },
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null, true, "1"].map(
+      (expectedGrant) => ({ takeover: true, expectedGrant }),
+    ),
+  ]) {
+    other.send({ op: "acquire", id: "bad", ...fields });
+    equal(brief(await other.next()), "error bad bad-request");
+  }
+  equal(await acquireNumber(client), grant);
+});
 await runSuite();

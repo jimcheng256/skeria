@@ -293,6 +293,8 @@ Some commands of other clients send to the game by themselves, and borrow contro
 
 When an activity ends, a line such as `-- Route to the market: arrived` can stay in the output. [Clients](client-protocol.md) decide what they show.
 
+The [walking example](../examples/drive-client.ts) requires a kernel that advertises conditional acquisition. It borrows only the grant you held when you invoked the command. If control changes before acquisition, the walk fails. Issue a fresh command if you still want to walk. Older providers may still use unconditional takeover.
+
 #### When the session ends
 
 The line about the session says what happened, and which keys work:

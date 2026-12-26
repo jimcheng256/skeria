@@ -37,6 +37,7 @@ interface OpenCall {
 }
 
 export interface CallRequest {
+  readonly callerGrant?: number;
   readonly caller: NamedParty;
   readonly provider: NamedParty;
   readonly command: OfferedCommand;
@@ -95,6 +96,9 @@ export class Calls {
     accepted(call);
     provider.party.notify({
       type: "call",
+      ...(request.callerGrant !== undefined && {
+        callerGrant: request.callerGrant,
+      }),
       call,
       client: caller.origin,
       ...content,

@@ -97,7 +97,7 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 
 | `op`         | Fields                                    | Answer                                                                             |
 | ------------ | ----------------------------------------- | ---------------------------------------------------------------------------------- |
-| `acquire`    | `takeover`, optional                      | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
+| `acquire`    | optional `takeover`, `expectedGrant`      | `acquired`, with a `grant`, the connection's `generation` and your `client` number |
 | `release`    | `grant`                                   | `released`                                                                         |
 | `send`       | `grant`, `text`, optional `causedBy`      | `accepted`, then `settled`                                                         |
 | `message`    | `to`, `topic`, `ephemeral: true`, `data`  | `queued` without a sequence number                                                 |
@@ -116,11 +116,27 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 - **Message fields.** `topic` has 1–64 Unicode code points and `text` has 1–4096. Both are single-line strings without control characters or unpaired surrogates. A reply can supply the earlier message's `seq` as `replyTo`, scoped to the current session. The kernel checks that the sequence is in range. The client chooses the recipient and the message it is replying to.
 - **Reading past messages.** Direct messages and broadcasts are recorded in session order. Explicit `history` requests and replay of saved sessions can read them regardless of the original recipients.
 - **What caused it.** `causedBy` is the `seq` of the event that led directly to this command, such as your `activity` or an update of it. The `input` event keeps it, so that others can see why a command was sent. The kernel only checks that it is not in the future.
-- **Borrowing control.** A client that sends by itself because someone called its command can take control from that caller with `takeover`, and `release` it when it is done. `ske play` takes control back then, if the client was still busy with its call, or with an activity that names the call in `causedBy`. So start the activity before you `reply`, and release control before you end it. Look at `status.connected` first. This check cannot reserve control. If another client takes control before `acquire`, `takeover: true` can displace that client too. If displacing another holder is unacceptable, omit `takeover` and handle `control-held`. If you get `revoked`, stop, and do not take it again unless you are asked to. [`examples/drive-client.ts`](../examples/drive-client.ts) does all this.
+- **Borrowing control.** When the kernel advertises `hello.capabilities.expectedGrant === true`, the provider can use the `callerGrant` from a live call to borrow control. Start the activity with `causedBy` set to the call number before replying. Release control before ending the activity so `ske play` can take control back. Stop on revocation. See [conditional takeover](#conditional-takeover) and [the walking example](../examples/drive-client.ts).
 - **Sending GMCP.** `package` is a name such as `Core.Supports.Set`, and `data` is a string that usually holds JSON. They are sent as they are. The rules are those of `send`, and `settled` means the same. It fails with `gmcp-off` if the game has not turned on GMCP.
 - **Committing a prompt.** If you recognize a `tail` as a prompt that the game does not mark, `commit` turns it into a line. Name the tail's `generation` and `revision`. If the line has changed since, you get `stale-tail`. This does not need control.
 - **Disconnecting.** `disconnect` ends the connection you name, and the session with it. It does not need control. You get a `connection` event, then `bye`.
 - **Lending your window size.** If the session follows the client in control (`status.window.follow`), `resize` with `columns` and `rows` asks for the game to be told your size, and `resize` without them withdraws it. Each is a whole number from 1 to 65535, and a size smaller than 40 columns or 10 rows is raised to that. Any client may send it, at any time, without a grant: the kernel keeps your latest, and uses it while you have control. A change is sent once the size has been still for 300 ms. If you gain control with a size lent, it is sent at once. When you lose control, withdraw your size or disconnect, the session's preset size applies again. `applied` is true if your size is in effect or about to be, and false if the session's size is fixed or another client has control. A client that does not show the game's lines as they arrive, such as a script, should not lend a size.
+
+### Conditional takeover
+
+When the kernel accepts a call from the controller, it includes that grant number in the live notification to the provider. It omits the field if the caller lacks control. The call event in the journal is unchanged. Here the caller is client 3 and currently holds grant 10.
+
+```jsonl
+{"v":1,"type":"call","call":42,"client":{"number":3},"callerGrant":10,"command":"walk","arguments":{"commands":"north"}}
+{"v":1,"id":"borrow","op":"acquire","takeover":true,"expectedGrant":10}
+{"v":1,"id":"borrow","type":"acquired","grant":11,"generation":1,"client":4}
+```
+
+Require the advertised capability on this connection and a positive safe integer `callerGrant` before attempting automatic borrowing. Never carry a grant across sessions. Older kernels can ignore an unfamiliar field and execute an unconditional takeover. Do not probe them or retry a failed borrow without its condition.
+
+`expectedGrant` requires `takeover: true`. The kernel compares it with the current grant in the same operation that transfers control. A vacant controller or any different grant, including one reissued to the same client, gives `grant-changed` while connected. A failed comparison leaves the holder, queued commands and journal intact. A matching requester already in control gets its existing grant. Ordinary acquisition and explicit unconditional takeover retain their behavior.
+
+The comparison checks continuity of control only. Calls can still be cancelled. Release a late grant after cancellation. Wait for acknowledgement of the reply before starting automatic input, and handle a rejected reply by releasing the grant and ending the activity.
 
 ### Sending a disposable view
 
@@ -248,6 +264,7 @@ A client that does something over time can show it to the others as an activity.
 | `unknown-client`                          | The addressed client number is absent from the connected roster                            |
 | `already-subscribed`, `not-subscribed`    | See `subscribe`                                                                            |
 | `history-busy`                            | A history page or exact lookup is already pending on this connection                       |
+| `grant-changed`                           | The expected grant is no longer current, including when control is vacant                  |
 | `control-held`, `not-in-control`          | Another client has control, or your `grant` has ended                                      |
 | `not-connected`                           | There is no connection to the game                                                         |
 | `backlog`                                 | A command, suggestion or disposable output queue is full                                   |
@@ -284,7 +301,7 @@ The first message on each socket may include `capabilities`. These examples show
 
 ```jsonl
 {"v":1,"type":"hello","session":"example","name":"demo","latest":1}
-{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536,"directedEphemeral":{"maximumDataBytes":32768,"maximumPendingBytes":131072,"maximumTotalPendingBytes":2097152},"ephemeralBroadcast":true}}
+{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536,"directedEphemeral":{"maximumDataBytes":32768,"maximumPendingBytes":131072,"maximumTotalPendingBytes":2097152},"ephemeralBroadcast":true,"expectedGrant":true}}
 ```
 
 `maximumRequestBytes` is a positive integer counting UTF-8 bytes in the entire JSON request, excluding the final LF. Individual operations may have lower limits. Older v1 kernels omit the object and accept up to 64 KiB per request.
@@ -293,7 +310,7 @@ Read the greeting again on every connection, even when rejoining the same sessio
 
 ### Client numbers
 
-A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics` or `offer-commands`, a `call` that can be made, a `start-activity` or `stop-activity` that succeeds, or an attempt to `suggest-input` while input is visible. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
+A connection gets a number when it first takes part in the session: with `identify`, `subscribe`, `acquire`, `commit`, `resize`, `disconnect`, a successful `message` or `annotate`, a nonempty `advertise-topics` or `offer-commands`, a `call` that can be made, a `start-activity` or `stop-activity` that succeeds, or an attempt to `suggest-input` while input is visible. A refused conditional acquisition allocates no number. A connection that only asks for `status`, `sessions`, `history` or `get-event` never gets one, and is not listed among the session's clients. Numbers start at 1, stay fixed for the life of the socket, and are never reused in a kernel run. Opening a new socket means taking part again, with a new number. `identified` and `acquired` say which number you have.
 
 ### Status
 

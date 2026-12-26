@@ -23,6 +23,7 @@ interface Walk {
   readonly call: number;
   readonly commands: readonly string[];
   sent: number;
+  pending?: string;
   grant?: number;
   activity?: number;
 }
@@ -31,14 +32,15 @@ const socket = connect(path);
 const incoming = createInterface({ input: socket, crlfDelay: Infinity });
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 let walk: Walk | undefined;
-let caller = 0;
+
 let timer: NodeJS.Timeout | undefined;
 let nextId = 0;
 
-function request(op: string, fields: object = {}): void {
+function request(op: string, fields: object = {}): string {
   const id = `${op}-${++nextId}`;
   if (socket.writable)
     socket.write(`${JSON.stringify({ v: 1, id, op, ...fields })}\n`);
+  return id;
 }
 
 const status = ({ commands, sent }: Walk): ActivityStatus => ({
@@ -73,7 +75,7 @@ function finish(end: object): void {
 }
 
 function called(message: Extract<Message, { type: "call" }>): void {
-  const { call, client } = message;
+  const { call, callerGrant } = message;
   const reply = (outcome: string, text: string) => {
     request("reply", { call, outcome, text });
   };
@@ -84,10 +86,22 @@ function called(message: Extract<Message, { type: "call" }>): void {
     .filter((command) => command !== "");
   if (walk !== undefined) reply("failed", "It is still walking.");
   else if (commands.length === 0) reply("failed", "Name some commands.");
+  else if (
+    callerGrant === undefined ||
+    !Number.isSafeInteger(callerGrant) ||
+    callerGrant < 1
+  )
+    reply("failed", "The caller did not hold control.");
   else {
-    walk = { call, commands, sent: 0 };
-    caller = client.number;
-    request("status");
+    walk = {
+      call,
+      commands,
+      sent: 0,
+      pending: request("acquire", {
+        takeover: true,
+        expectedGrant: callerGrant,
+      }),
+    };
   }
 }
 
@@ -110,6 +124,8 @@ try {
     const message = JSON.parse(line) as Message;
     switch (message.type) {
       case "hello":
+        if (message.capabilities?.expectedGrant !== true)
+          throw new Error("Walking requires expectedGrant support");
         request("identify", { name: "walker" });
         request("offer-commands", {
           commands: [
@@ -134,51 +150,72 @@ try {
       case "call":
         called(message);
         break;
-      case "status": {
-        if (walk === undefined) break;
-        // Only from the one that asked, and never from a third client.
-        const holder = message.status.connected.find((one) => one.controlling);
-        const takeover = holder?.number === caller;
-        request("acquire", { takeover });
+      case "call-stopped":
+        if (walk?.call === message.call)
+          finish({ outcome: "stopped", summary: "call cancelled" });
         break;
-      }
       case "acquired":
-        if (walk === undefined) break;
+        if (walk?.pending !== message.id) {
+          // Cancellation can beat the reply to an already sent acquire.
+          request("release", { grant: message.grant });
+          break;
+        }
         walk.grant = message.grant;
-        request("start-activity", {
+        walk.pending = request("start-activity", {
           type: "walk",
           status: status(walk),
           causedBy: walk.call,
         });
         break;
       case "activity-started":
-        if (walk === undefined) break;
+        if (walk?.pending !== message.id) {
+          request("end-activity", {
+            activity: message.activity,
+            outcome: "stopped",
+            summary: "call ended",
+          });
+          break;
+        }
         walk.activity = message.activity;
-        request("reply", {
+        walk.pending = request("reply", {
           call: walk.call,
           outcome: "done",
           text: `${walk.commands.length} commands`,
         });
-        step();
+        break;
+      case "call-updated":
+        // Never start a command if cancellation won the race with reply.
+        if (walk?.pending === message.id && walk.call === message.call) {
+          delete walk.pending;
+          step();
+        }
         break;
       case "activity-stop":
+        if (message.activity !== walk?.activity) break;
         finish({ outcome: "stopped", summary: "stopped on request" });
         break;
       case "revoked":
         // Someone else decides now. It never takes control back by itself.
         if (walk?.grant !== message.grant) break;
         delete walk.grant;
+        if (walk.pending && walk.activity === undefined)
+          request("reply", {
+            call: walk.call,
+            outcome: "failed",
+            text: "Control was taken.",
+          });
         finish({ outcome: "stopped", summary: "control was taken" });
         break;
       case "error":
         console.error(`${message.code}: ${message.message}`);
-        if (message.code === "control-held" && walk !== undefined) {
-          request("reply", {
-            call: walk.call,
-            outcome: "failed",
-            text: "Another client has control.",
-          });
-          walk = undefined;
+        if (walk?.pending !== undefined && message.id === walk.pending) {
+          if (walk.activity === undefined)
+            request("reply", {
+              call: walk.call,
+              outcome: "failed",
+              text: message.message,
+            });
+          finish({ outcome: "stopped", summary: "could not start" });
         }
         break;
       case "bye":

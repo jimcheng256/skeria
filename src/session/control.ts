@@ -47,12 +47,24 @@ export class Control {
     return this.#grant?.holder;
   }
 
+  /** The grant held at invocation, if the caller has control. */
+  grantOf(holder: Holder): number | undefined {
+    return this.#grant?.holder === holder ? this.#grant.number : undefined;
+  }
+
   /**
+   * A missing or replaced expected grant fails even for an existing holder.
    * Returns the grant, or undefined if another holder has control and
    * `takeover` is false. Asking again returns the same grant.
    */
-  acquire(holder: Holder, takeover: boolean): Grant | undefined {
+  acquire(
+    holder: Holder,
+    takeover: boolean,
+    expectedGrant?: number,
+  ): Grant | undefined {
     const last = this.#grant;
+    if (expectedGrant !== undefined && last?.number !== expectedGrant)
+      return undefined;
     if (last?.holder === holder) return last;
     if (last !== undefined) {
       if (!takeover) return undefined;
