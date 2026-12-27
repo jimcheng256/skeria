@@ -36,7 +36,7 @@ test("directed and broadcast views bypass legacy watchers and disk replay", asyn
     const hello = await next("hello");
     assert.equal(
       hello.capabilities?.directedEphemeral?.maximumDataBytes,
-      32768,
+      131072,
     );
     assert.equal(hello.capabilities.ephemeralBroadcast, true);
     return {

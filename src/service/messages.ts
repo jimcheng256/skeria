@@ -43,12 +43,12 @@ import {
 export const serviceVersion = 1;
 
 /** The longest request, in bytes and without its newline. */
-export const maximumRequestBytes = 64 * 1024;
+export const maximumRequestBytes = 132 * 1024;
 
 export const directedEphemeral = {
-  maximumDataBytes: 32 * 1024,
-  maximumPendingBytes: 128 * 1024,
-  maximumTotalPendingBytes: 2 * 1024 * 1024,
+  maximumDataBytes: 128 * 1024,
+  maximumPendingBytes: 4 * 1024 * 1024,
+  maximumTotalPendingBytes: 16 * 1024 * 1024,
 } as const;
 
 const maximumIdLength = 128;
@@ -696,7 +696,7 @@ export function parseRequest(bytes: Uint8Array): Request {
         )
           throw new RequestError(
             "bad-request",
-            "ephemeral requires up to 32768 bytes of JSON data without text or replyTo",
+            `ephemeral requires up to ${directedEphemeral.maximumDataBytes} bytes of JSON data without text or replyTo`,
             id,
           );
         return {

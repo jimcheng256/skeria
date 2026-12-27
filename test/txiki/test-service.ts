@@ -703,11 +703,11 @@ test("status and sessions are answered", async () => {
     v: 1,
     type: "hello",
     capabilities: {
-      maximumRequestBytes: 65536,
+      maximumRequestBytes: 135168,
       directedEphemeral: {
-        maximumDataBytes: 32768,
-        maximumPendingBytes: 131072,
-        maximumTotalPendingBytes: 2097152,
+        maximumDataBytes: 131072,
+        maximumPendingBytes: 4194304,
+        maximumTotalPendingBytes: 16777216,
       },
       ephemeralBroadcast: true,
       expectedGrant: true,
@@ -3123,7 +3123,7 @@ test("ephemeral delivery is explicit, directed and live only", async () => {
   equal(await post({ to: 2 }), "error f not-ready");
   equal(await post({ topic: "viewer" }), "error f not-ready");
   const before = await recorded(h);
-  for (const data of [null, false, 0, {}, [], "", "é".repeat(16383)]) {
+  for (const data of [null, false, 0, {}, [], "", "é".repeat(65535)]) {
     equal(await post({ data }), "queued");
     equal(await a.next(), {
       v: 1,
@@ -3136,7 +3136,7 @@ test("ephemeral delivery is explicit, directed and live only", async () => {
   }
   for (const fields of [
     { data: undefined },
-    { data: "a".repeat(32767) },
+    { data: "a".repeat(131071) },
     { to: "all" },
     { text: "oops" },
     { replyTo: 1 },
@@ -3202,12 +3202,13 @@ test("ephemeral bytes count through write completion, failure and disconnect", a
     await peer.until("recording");
   }
   const post = async (to: number) => {
-    sender.send({ ...view, to, data: "x".repeat(32766) });
+    sender.send({ ...view, to, data: "x".repeat(131070) });
     return brief(await sender.next());
   };
-  // Three full payloads plus envelopes fit each peer. 63 fit globally.
-  for (let to = 1; to <= 21; to++) {
-    for (let i = 0; i < 3; i++) equal(await post(to), "queued");
+  // 31 full payloads plus envelopes fit each peer. 127 fit globally.
+  for (let to = 1; to <= 5; to++) {
+    for (let i = 0; i < (to === 5 ? 3 : 31); i++)
+      equal(await post(to), "queued");
     if (to === 1) equal(await post(to), "error f backlog");
   }
   equal(await post(22), "error f backlog");
@@ -3280,11 +3281,11 @@ test("broadcast counts only matching live peers, skips slow readers and excludes
   slow.send(watchViews);
   await slow.until("recording");
   await settle();
-  for (let i = 0; i < 3; i++) {
-    await send(2, 0, "x".repeat(32766));
+  for (let i = 0; i < 31; i++) {
+    await send(2, 0, "x".repeat(131070));
     equal(brief(await healthy.next()), "ephemeral");
   }
-  await send(1, 1, "x".repeat(32766));
+  await send(1, 1, "x".repeat(131070));
   equal(brief(await healthy.next()), "ephemeral");
   slow.leave();
   await settle();
@@ -3321,8 +3322,8 @@ test("broadcast rotates admission at the shared byte ceiling", async () => {
     await peer.until("recording");
   }
   await settle();
-  for (const accepted of [22, 22, 19, 0]) {
-    sender.send({ ...view, to: "broadcast", data: "x".repeat(32766) });
+  for (const accepted of [22, 22, 22, 22, 22, 17, 0]) {
+    sender.send({ ...view, to: "broadcast", data: "x".repeat(131070) });
     equal(await sender.next(), {
       v: 1,
       type: "queued",
@@ -3331,15 +3332,15 @@ test("broadcast rotates admission at the shared byte ceiling", async () => {
       skipped: 22 - accepted,
     });
   }
-  // The third pass starts at index two. A status reply marks the queue end.
+  // The sixth pass starts at index five. A status reply marks the queue end.
   for (const [index, peer] of peers.entries()) {
     peer.send({ op: "status", id: "s" });
     equal(await peer.until("status"), [
-      ...Array<string>(index >= 2 && index <= 20 ? 3 : 2).fill("ephemeral"),
+      ...Array<string>(index >= 5 && index <= 21 ? 6 : 5).fill("ephemeral"),
       "status",
     ]);
   }
-  sender.send({ ...view, to: "broadcast", data: "x".repeat(32766) });
+  sender.send({ ...view, to: "broadcast", data: "x".repeat(131070) });
   equal(await sender.next(), {
     v: 1,
     type: "queued",

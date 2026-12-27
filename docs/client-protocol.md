@@ -15,7 +15,7 @@ Try it from a shell:
 
 ## Requests
 
-A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 64 KiB long.
+A request needs an `id`, a string of up to 128 characters that comes back in the answer. A request can be up to 132 KiB long, including the JSON envelope.
 
 | `op`               | Fields                                                                                                            | Answer                                                    |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
@@ -166,11 +166,11 @@ Check `hello.capabilities.directedEphemeral` on both connections first. Require 
 {"v":1,"type":"ephemeral","client":{"number":7},"to":3,"topic":"view.grid","data":{"revision":7}}
 ```
 
-Here #3 subscribes and #7 sends. Supply a connected client number and any JSON value up to `maximumDataBytes` (32768 serialized UTF-8 bytes). Omit `text` and `replyTo`. Omit the flag entirely for normal operations. Structured `data` on a recorded message is invalid. No sequence number, journal event, history item or replay results from a disposable update.
+Here #3 subscribes and #7 sends. Supply a connected client number and any JSON value up to `maximumDataBytes` (131072 serialized UTF-8 bytes). Omit `text` and `replyTo`. Omit the flag entirely for normal operations. Structured `data` on a recorded message is invalid. No sequence number, journal event, history item or replay results from a disposable update.
 
 `queued` means the kernel accepted the write. The two sockets may see their messages in either order. Delivery can fail after acceptance. A subscription ends with unsubscribe or disconnect. Pending writes precede the unsubscribe acknowledgement. Reconnecting gives a new participant number.
 
-Encoded notifications including LF count through write completion against `maximumPendingBytes` (131072 per recipient) and `maximumTotalPendingBytes` (2097152 across the kernel). Each recipient can have at most 256 pending disposable writes. On `backlog`, slow down and retry only the latest view. On `not-ready`, check the subscription and wait for readiness. On `unknown-client`, rediscover the recipient.
+Encoded notifications including LF count through write completion against `maximumPendingBytes` (4194304 per recipient) and `maximumTotalPendingBytes` (16777216 across the kernel). Each recipient can have at most 256 pending disposable writes. On `backlog`, slow down and retry only the latest view. On `not-ready`, check the subscription and wait for readiness. On `unknown-client`, rediscover the recipient.
 
 #### Broadcasting a disposable view
 
@@ -316,7 +316,7 @@ The first message on each socket may include `capabilities`. These examples show
 
 ```jsonl
 {"v":1,"type":"hello","session":"example","name":"demo","latest":1}
-{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":65536,"directedEphemeral":{"maximumDataBytes":32768,"maximumPendingBytes":131072,"maximumTotalPendingBytes":2097152},"ephemeralBroadcast":true,"expectedGrant":true}}
+{"v":1,"type":"hello","session":"example","name":"demo","latest":1,"capabilities":{"maximumRequestBytes":135168,"directedEphemeral":{"maximumDataBytes":131072,"maximumPendingBytes":4194304,"maximumTotalPendingBytes":16777216},"ephemeralBroadcast":true,"expectedGrant":true}}
 ```
 
 `maximumRequestBytes` is a positive integer counting UTF-8 bytes in the entire JSON request, excluding the final LF. Individual operations may have lower limits. Older v1 kernels omit the object and accept up to 64 KiB per request.
