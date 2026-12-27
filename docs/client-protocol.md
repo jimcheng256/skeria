@@ -108,7 +108,7 @@ Use the reply `id` to match concurrent subscription messages. Both `get-event` a
 | `disconnect` | `generation`                                  | `disconnecting`                                                                    |
 | `resize`     | `columns` and `rows`, or neither              | `resized`, with `applied`                                                          |
 
-- **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`.
+- **Control.** Only one client at a time can send. `acquire` fails with `control-held` if another client has control, unless `takeover` is true. You lose control when another client takes it, when you disconnect, and when the connection to the game ends. In the first and last case you get `revoked`, with the `grant` and a `reason` of `takeover` or `connection-ended`. On takeover, `by` gives the new holder as `{number, name?}`, and `seq` is the number of the `control` event. The end of a connection has no such event, so `seq` is missing then.
 - **Sending.** `text` is one command without a line break, up to 4 KiB with the line ending that is added. `accepted` gives the `seq` of its `input` event. `settled` has an `outcome`:
   - `written`: it was handed to the system. The game may still not have received it.
   - `discarded`: it was not sent.
@@ -151,7 +151,7 @@ Two seconds after acquisition or successful renewal the holder receives one `cha
 {"v":1,"type":"renewed","id":"beat","grant":11}
 ```
 
-At ten seconds from acquisition or the last valid response, the grant expires even if delivery stalls. Deadline checks include elapsed wall time when the kernel resumes. Expiry records one `control` event with state `released` and reason `lease-expired`, and sends the holder `revoked` with that reason. Expiry, takeover and departure of a leased holder discard waiting commands. An upstream write already started can finish. Voluntary release preserves accepted input. Release before ending the related activity. A grant change does not cancel calls or end activities. An expired borrower must stop, clean up its work and require a fresh invocation.
+At ten seconds from acquisition or the last valid response, the grant expires even if delivery stalls. Deadline checks include elapsed wall time when the kernel resumes. Expiry records one `control` event with state `released` and reason `lease-expired`, and sends the holder `revoked` with that reason and the `seq` of the event. Expiry, takeover and departure of a leased holder discard waiting commands. An upstream write already started can finish. Voluntary release preserves accepted input. Release before ending the related activity. A grant change does not cancel calls or end activities. An expired borrower must stop, clean up its work and require a fresh invocation.
 
 ### Sending a disposable view
 
@@ -231,16 +231,17 @@ A client can offer commands for the other clients to call. A mapper could offer 
 
 A client that does something over time can show it to the others as an activity. A mapper could show how far the player is on a route, for example, and a script what it is doing and why it stopped. The kernel gives activities no meaning, sends nothing to the game for them, and asks for no grant.
 
-| `op`              | Fields                                                 | Answer                                                |
-| ----------------- | ------------------------------------------------------ | ----------------------------------------------------- |
-| `start-activity`  | `type`, `status`, optional `causedBy`                  | `activity-started`, with the number of the `activity` |
-| `update-activity` | `activity`, `status`                                   | `activity-updated`                                    |
-| `end-activity`    | `activity`, `outcome`, optional `summary` and `reason` | `activity-updated`                                    |
-| `stop-activity`   | `activity`, optional `reason`                          | `activity-updated`                                    |
+| `op`              | Fields                                                                     | Answer                                                |
+| ----------------- | -------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `start-activity`  | `type`, `status`, optional `causedBy`                                      | `activity-started`, with the number of the `activity` |
+| `update-activity` | `activity`, `status`                                                       | `activity-updated`                                    |
+| `end-activity`    | `activity`, `outcome`, optional `causedBy`, `summary`, `reason` and `data` | `activity-updated`                                    |
+| `stop-activity`   | `activity`, optional `reason`                                              | `activity-updated`                                    |
 
 ```jsonl
 {"v":1,"id":"a","op":"start-activity","type":"route","status":{"title":"Route to the mill","state":"running","progress":{"done":0,"total":37,"unit":"steps"},"fields":[{"label":"From","value":"the plains"}],"text":"Next: go north"}}
 {"v":1,"id":"a","type":"activity-started","activity":4711}
+{"v":1,"id":"e","op":"end-activity","activity":4711,"outcome":"stopped","causedBy":4790,"summary":"stopped after 12 steps","reason":"the door north is locked","data":{"code":"door-locked"}}
 ```
 
 - **The `type`** says what sort of thing it is, in the form of a command's name.
@@ -251,9 +252,9 @@ A client that does something over time can show it to the others as an activity.
   - `fields`: up to 6, each with a `label` and a `value`, the most important first.
   - `text`: what happens now.
 - **An update** replaces the whole `status`. Each is recorded, so send one when something has changed that people would want to know, and gather what changes quickly. More than 10 in a second for one activity get the error `too-many-updates`. Then send the latest a little later.
-- **The end** comes once, with an `outcome` of `done`, `failed` or `stopped`. The `summary` is what is left to say of it, such as `arrived after 37 steps`, and the `reason` explains it. Each is one line. If the owner leaves, the kernel ends its activities with the outcome `client-left`.
-- **Stopping** is a request that any client can make. The owner gets `activity-stop` with the `client` that asked and its `reason`, whether or not it has a subscription. It hears only of the first request. It stops in its own way, can go on until it is safe to stop, and ends the activity itself. So a request is no guarantee. To keep a client from sending commands, take control.
-- **`causedBy`** is the `seq` of the event that led directly to the activity, such as a `call`. The kernel only checks that it is not in the future.
+- **The end** comes once, with an `outcome` of `done`, `failed` or `stopped`. The `summary` is what is left to say of it, such as `arrived after 37 steps`, and the `reason` explains it. Each is one line. For programs, `causedBy` is the `seq` of the event that led directly to the end, and `data` is any JSON value of up to 4 KiB, such as `{"code":"door-locked"}`. The kernel gives it no meaning, so say in your own documents what yours means. If the owner leaves, the kernel ends its activities with the outcome `client-left` and none of these four.
+- **Stopping** is a request that any client can make. The owner gets `activity-stop` with the `client` that asked, its `reason`, and the `seq` of the event, which can be the `causedBy` of the end, whether or not it has a subscription. It hears only of the first request. It stops in its own way, can go on until it is safe to stop, and ends the activity itself. So a request is no guarantee. To keep a client from sending commands, take control.
+- **`causedBy`** of a start is the `seq` of the event that led directly to the activity, such as a `call`. For it and that of the end, the kernel only checks that it is not in the future.
 - **Watching.** On a subscription to the running session, set `activities` to `true`. After `live` you get one `activities` message with all that are running then: their `activity`, `client`, `type`, `status`, `causedBy` if there is one, and `stopping` if someone has asked for that. What happens to activities from then on comes as events, whatever `kinds` you chose. `last` does not count them, and earlier ones are not replayed, unless you ask for their `kinds`, too.
 - **In the history.** The kinds are `activity`, `activity-updated`, `activity-stop` and `activity-ended`. The number of an activity is the `seq` of its first event and unique in the session. The last event has the `title`, so that it can be read alone. **Act only on `activity-stop` messages, never on the events,** which are also read again in replays.
 - **Limits.** A client can have 4 running at once.

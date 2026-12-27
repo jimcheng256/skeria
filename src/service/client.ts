@@ -212,10 +212,8 @@ export class Client implements CallParty, ActivityOwner {
       challenge: (grant, nonce) => {
         this.notify({ type: "challenge", grant, nonce });
       },
-      lost: (grant, reason, by) => {
-        this.#send({ type: "revoked", grant, reason, ...(by && { by }) }).catch(
-          () => undefined,
-        );
+      lost: (grant, loss) => {
+        this.#send({ type: "revoked", grant, ...loss }).catch(() => undefined);
       },
     };
     this.#writer = options.streams.writable.getWriter();
@@ -904,10 +902,13 @@ export class Client implements CallParty, ActivityOwner {
         );
       isKnown = result === "updated";
     } else if (request.op === "end-activity") {
-      const { outcome, summary, reason } = request;
+      const { outcome, causedBy, summary, reason, data } = request;
+      this.#requirePast(id, causedBy);
       isKnown = activities.end(this, activity, outcome, {
+        ...(causedBy !== undefined && { causedBy }),
         ...(summary !== undefined && { summary }),
         ...(reason !== undefined && { reason }),
+        ...(data !== undefined && { data }),
       });
     } else
       isKnown =

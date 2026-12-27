@@ -53,7 +53,7 @@ function work(activity: number): void {
       return;
     }
     const summary = `counted ${total} pebbles`;
-    finish(activity, { outcome: "done", summary });
+    finish(activity, { outcome: "done", summary, data: { counted: total } });
   }, 150);
 }
 
@@ -72,10 +72,14 @@ function show(event: SessionEvent): void {
     console.log(`#${event.activity}: ${describe(event.status)}`);
   else if (event.kind === "activity-stop")
     console.log(`#${event.activity} was asked to stop`);
-  else if (event.kind === "activity-ended")
+  else if (event.kind === "activity-ended") {
+    const { causedBy, data } = event;
     console.log(
       `#${event.activity} ${event.outcome}: ${event.summary ?? ""} ${event.reason ?? ""}`,
+      ...(causedBy === undefined ? [] : [`because of #${causedBy}`]),
+      ...(data === undefined ? [] : [JSON.stringify(data)]),
     );
+  }
 }
 
 socket.on("error", (error) => {
@@ -126,7 +130,12 @@ try {
       case "activity-stop": {
         const by = message.client.name ?? `client ${message.client.number}`;
         const reason = `${by} asked, with ${total - done} left`;
-        finish(message.activity, { outcome: "stopped", reason });
+        finish(message.activity, {
+          outcome: "stopped",
+          causedBy: message.seq,
+          reason,
+          data: { counted: done },
+        });
         break;
       }
       case "activities":

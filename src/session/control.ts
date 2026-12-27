@@ -4,11 +4,19 @@ import type { ClientOrigin, EventBody } from "./event.ts";
 /** Why a holder lost control without giving it up. */
 export type LossReason = "takeover" | "connection-ended" | "lease-expired";
 
+export interface Loss {
+  readonly reason: LossReason;
+  /** Who took it. */
+  readonly by?: ClientOrigin;
+  /** The control event that tells of it. The end of a connection has none. */
+  readonly seq?: number;
+}
+
 /** Whoever may hold control. Each client has one of these. */
 export interface Holder {
   /** Must not call back into the session. */
   readonly challenge?: (grant: number, nonce: number) => void;
-  readonly lost: (grant: number, reason: LossReason, by?: ClientOrigin) => void;
+  readonly lost: (grant: number, loss: Loss) => void;
   readonly origin?: () => ClientOrigin;
 }
 
@@ -63,8 +71,11 @@ export class Control {
     const grant = this.#grant;
     if (!grant || this.#deadline === undefined) return;
     grant.isTaken = true;
-    this.#release(grant.holder, true);
-    grant.holder.lost(grant.number, "lease-expired");
+    const seq = this.#release(grant.holder, true);
+    grant.holder.lost(grant.number, {
+      reason: "lease-expired",
+      ...(seq !== undefined && { seq }),
+    });
   }
   /** Also checked synchronously before a delayed timer can run. */
   expire() {
@@ -80,12 +91,15 @@ export class Control {
 
   #grant: { number: number; holder: Holder; isTaken: boolean } | undefined;
   #last = 0;
-  readonly #record: (body: EventBody) => void;
+  readonly #record: (body: EventBody) => number;
   readonly #changed: (holder: Holder | undefined) => void;
 
-  /** `changed` hears of each new holder. It must not call back into this. */
+  /**
+   * `record` returns the number of the event. `changed` hears of each new holder. It
+   * must not call back into this.
+   */
   constructor(
-    record: (body: EventBody) => void,
+    record: (body: EventBody) => number,
     changed: (holder: Holder | undefined) => void,
     clock: Clock,
   ) {
@@ -134,14 +148,18 @@ export class Control {
     this.#grant = grant;
     if (lease) this.#arm(grant);
     const client = holder.origin?.();
-    this.#record({
+    const seq = this.#record({
       ...(client && { client }),
       kind: "control",
       state: "acquired",
       grant: grant.number,
       takeover: last !== undefined,
     });
-    last?.holder.lost(last.number, "takeover", client);
+    last?.holder.lost(last.number, {
+      reason: "takeover",
+      ...(client && { by: client }),
+      seq,
+    });
     this.#changed(holder);
     return grant;
   }
@@ -169,13 +187,14 @@ export class Control {
       this.#grant.isTaken = true;
     this.#release(holder);
   }
-  #release(holder: Holder, expired = false) {
+  /** Returns the number of the event, if this holder had control. */
+  #release(holder: Holder, expired = false): number | undefined {
     const grant = this.#grant;
-    if (grant?.holder !== holder) return;
+    if (grant?.holder !== holder) return undefined;
     this.#clear();
     this.#grant = undefined;
     const client = holder.origin?.();
-    this.#record({
+    const seq = this.#record({
       kind: "control",
       state: "released",
       ...(expired && { reason: "lease-expired" as const }),
@@ -183,6 +202,7 @@ export class Control {
       ...(client && { client }),
     });
     this.#changed(undefined);
+    return seq;
   }
 
   /** The connection ended, and control with it. */
@@ -190,7 +210,7 @@ export class Control {
     this.#clear();
     const grant = this.#grant;
     this.#grant = undefined;
-    grant?.holder.lost(grant.number, "connection-ended");
+    grant?.holder.lost(grant.number, { reason: "connection-ended" });
     if (grant !== undefined) this.#changed(undefined);
   }
 }

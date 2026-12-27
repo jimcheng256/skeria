@@ -983,4 +983,13 @@ test("the memory that GMCP takes is counted", () => {
   equal(eventCost(event("x".repeat(1_000))) - eventCost(event()), 2_000);
 });
 
+test("the data of an activity's end counts toward its memory cost", () => {
+  const event = (data: string): SessionEvent => ({
+    ...{ v: 1, session: "s", seq: 1, time: "", generation: 1 },
+    ...{ client: { number: 1 }, kind: "activity-ended", activity: 1 },
+    ...{ title: "", outcome: "done", data },
+  });
+  equal(eventCost(event("x".repeat(1_000))) - eventCost(event("")), 2_000);
+});
+
 await runSuite();

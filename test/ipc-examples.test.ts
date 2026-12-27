@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startGame } from "../examples/practice-game.ts";
+import type { SessionEvent } from "../src/session/event.ts";
 import { PretendTerminal } from "./pretend-terminal.ts";
 import { ske, world } from "./world.ts";
 
@@ -267,7 +268,7 @@ test("the activity demo shows what a client does until it is stopped", async (t)
   await watcher.until(/Nothing is running\./);
   const short = example(t, root, "activity-client.ts", "work", "2");
   await watcher.until(/#\d+: Counting pebbles, running, 1 of 2\./);
-  await watcher.until(/#\d+ done: counted 2 pebbles/);
+  await watcher.until(/#\d+ done: counted 2 pebbles +\{"counted":2\}/);
   short.child.stdin.end();
   await short.exits();
   const long = example(t, root, "activity-client.ts", "work", "1000");
@@ -276,7 +277,9 @@ test("the activity demo shows what a client does until it is stopped", async (t)
   await late.until(/#\d+ is running: Counting pebbles/);
   watcher.child.stdin.write(`stop ${activity}\n`);
   await watcher.until(/#\d+ was asked to stop/);
-  await late.until(/#\d+ stopped: +watcher asked, with \d+ left/);
+  await late.until(
+    /#\d+ stopped: +watcher asked, with \d+ left because of #\d+ \{"counted":\d+\}/,
+  );
   long.child.stdin.end();
   await long.exits();
   // One that leaves in the middle ends, too.
@@ -290,6 +293,18 @@ test("the activity demo shows what a client does until it is stopped", async (t)
   const history = await ok("replay", session, "--json");
   assert.match(history, /"kind":"activity-updated",/);
   assert.match(history, /"kind":"activity-stop",/);
+  // Saved history says which request ended it.
+  const events = history
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { event: SessionEvent }).event);
+  const stop = events.find(({ kind }) => kind === "activity-stop");
+  const ended = events.find(
+    (event) => event.kind === "activity-ended" && event.outcome === "stopped",
+  );
+  assert.ok(ended?.kind === "activity-ended" && stop);
+  assert.equal(ended.causedBy, stop.seq);
+  assert.ok(typeof ended.data === "object");
   assert.doesNotMatch(history, /"kind":"input"/);
 });
 

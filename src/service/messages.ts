@@ -17,6 +17,7 @@ import { Utf8Filter } from "../telnet/utf8.ts";
 import type { UpstreamState, WriteOutcome } from "../transport/upstream.ts";
 import {
   isActivityType,
+  maximumEndDataBytes,
   parseStatus,
   type RunningActivity,
 } from "./activities.ts";
@@ -199,8 +200,10 @@ export type Request = { readonly id: string } & (
       readonly op: "end-activity";
       readonly activity: number;
       readonly outcome: Exclude<ActivityOutcome, "client-left">;
+      readonly causedBy?: number;
       readonly summary?: string;
       readonly reason?: string;
+      readonly data?: JsonValue;
     }
   | {
       readonly op: "stop-activity";
@@ -414,6 +417,8 @@ export type Message =
       readonly grant: number;
       readonly reason: LossReason;
       readonly by?: ClientOrigin;
+      /** The `control` event of the loss, if there is one. */
+      readonly seq?: number;
     }
   /** The command is recorded and queued. `settled` follows. */
   | { readonly type: "accepted"; readonly id: string; readonly seq: number }
@@ -493,6 +498,8 @@ export type Message =
   /** For the owner: a client asks it to stop. */
   | {
       readonly type: "activity-stop";
+      /** The event of the request. */
+      readonly seq: number;
       readonly activity: number;
       readonly client: ClientOrigin;
       readonly reason?: string;
@@ -872,11 +879,20 @@ export function parseRequest(bytes: Uint8Array): Request {
       return { op, id, activity, status: statusIn(object, id) };
     }
     case "end-activity": {
-      const { outcome } = object;
+      const { outcome, causedBy, data } = object;
       if (outcome !== "done" && outcome !== "failed" && outcome !== "stopped")
         throw new RequestError(
           "bad-request",
           '"outcome" must be "done", "failed" or "stopped"',
+          id,
+        );
+      if (
+        data !== undefined &&
+        (jsonBytes(data) ?? Infinity) > maximumEndDataBytes
+      )
+        throw new RequestError(
+          "bad-request",
+          `"data" must be a JSON value of at most ${maximumEndDataBytes} UTF-8 bytes`,
           id,
         );
       return {
@@ -884,8 +900,12 @@ export function parseRequest(bytes: Uint8Array): Request {
         id,
         activity: positiveIn(object, "activity", id),
         outcome,
+        ...(causedBy !== undefined && {
+          causedBy: positiveIn(object, "causedBy", id),
+        }),
         ...shortLineIn(object, "summary", id),
         ...shortLineIn(object, "reason", id),
+        ...(data !== undefined && { data: data as JsonValue }),
       };
     }
     case "stop-activity": {

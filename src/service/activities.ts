@@ -14,6 +14,8 @@ export const maximumActivities = 4;
 /** How often one can be updated in a second, since each update is recorded. */
 export const maximumUpdates = 10;
 export const maximumStatusBytes = 4 * 1024;
+/** The same for the data of its end. */
+export const maximumEndDataBytes = 4 * 1024;
 const maximumFields = 6;
 
 const states = ["running", "waiting", "paused", "attention"] as const;
@@ -104,6 +106,12 @@ interface Open {
   stopTimer: () => void;
 }
 
+/** What the owner says of the end, besides the outcome. */
+export type ActivityEnd = Pick<
+  Extract<ActivityEvent, { kind: "activity-ended" }>,
+  "causedBy" | "summary" | "reason" | "data"
+>;
+
 /**
  * The activities that are running. Each belongs to the client that started it
  * and ends exactly once, at the latest when that client leaves. All that
@@ -176,7 +184,7 @@ export class Activities {
     owner: ActivityOwner,
     activity: number,
     outcome: Exclude<ActivityOutcome, "client-left">,
-    said: { readonly summary?: string; readonly reason?: string },
+    said: ActivityEnd,
   ): boolean {
     if (this.#ownedBy(owner, activity) === undefined) return false;
     this.#end(activity, outcome, said);
@@ -198,8 +206,8 @@ export class Activities {
     if (open.isStopping) return true;
     open.isStopping = true;
     const content = { activity, ...(reason !== undefined && { reason }) };
-    this.#record({ kind: "activity-stop", client, ...content });
-    open.owner.notify({ type: "activity-stop", client, ...content });
+    const seq = this.#record({ kind: "activity-stop", client, ...content });
+    open.owner.notify({ type: "activity-stop", seq, client, ...content });
     return true;
   }
 
@@ -220,7 +228,7 @@ export class Activities {
   #end(
     activity: number,
     outcome: ActivityOutcome,
-    said: { readonly summary?: string; readonly reason?: string } = {},
+    said: ActivityEnd = {},
   ): void {
     const open = this.#open.get(activity);
     if (open === undefined) return;

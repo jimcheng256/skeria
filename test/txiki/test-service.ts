@@ -598,6 +598,7 @@ test("connection numbers and names track each client and its history", async () 
     grant,
     reason: "takeover",
     by: { number: 2, name: "play" },
+    seq: (await controlEvents(harness)).at(-1),
   });
   second.leave();
   newest.leave();
@@ -2037,10 +2038,10 @@ test("control ends when its holder leaves or the connection does", async () => {
 
   harness.upstream.finish();
   const revoked = await client.next();
-  equal(revoked.type === "revoked" && [revoked.reason, revoked.by], [
-    "connection-ended",
-    undefined,
-  ]);
+  equal(revoked, {
+    ...{ v: 1, type: "revoked", grant },
+    reason: "connection-ended",
+  });
   client.send({ id: "a", op: "acquire" });
   equal(brief(await client.next()), "error a not-connected");
   harness.session.connect("fixture", 4000);
@@ -2701,6 +2702,12 @@ async function workers(harness: Harness) {
   return { owner, other, ask, start };
 }
 
+/** The numbers of the events on who has control. */
+const controlEvents = async (harness: Harness) =>
+  (await recorded(harness)).flatMap(({ kind, seq }) =>
+    kind === "control" ? [seq] : [],
+  );
+
 const activityEvents = async (harness: Harness) =>
   (await recorded(harness)).filter(({ kind }) => kind.startsWith("activity"));
 
@@ -2714,7 +2721,11 @@ test("an activity is recorded from its start to its end", async () => {
     await ask(owner, "update-activity", { activity, status: lost }),
     `activity-updated ${activity}`,
   );
-  const said = { summary: "arrived", reason: "all 37 steps" };
+  const said = {
+    causedBy: activity,
+    ...{ summary: "arrived", reason: "all 37 steps" },
+    data: { code: "arrived", at: [1, null] },
+  };
   const end = { activity, outcome: "done", ...said };
   equal(await ask(owner, "end-activity", end), `activity-updated ${activity}`);
   // It ends only once, and nothing follows.
@@ -2787,6 +2798,7 @@ test("only the owner changes an activity, and it ends when the owner leaves", as
     [ended.event.activity, ended.event.outcome, ended.event.client.name],
     [activity, "client-left", "mapper"],
   );
+  equal("causedBy" in ended.event || "data" in ended.event, false);
   // It ends before its owner is recorded as gone.
   const left = await other.next();
   equal(left.type === "event" && left.event.kind, "client");
@@ -2807,9 +2819,12 @@ test("anyone can ask for a stop, which is up to the owner", async () => {
     await ask(other, "stop-activity", stop),
     `activity-updated ${activity}`,
   );
+  const asked = (await activityEvents(harness)).at(-1);
+  equal(asked?.kind, "activity-stop");
   equal(await owner.next(), {
     v: 1,
     type: "activity-stop",
+    seq: asked?.seq,
     client: { number: 2, name: "player" },
     ...stop,
   });
@@ -2949,6 +2964,10 @@ test("activities are limited in number, rate and form", async () => {
     ["update-activity", { status: walking }],
     ["end-activity", { activity, outcome: "client-left" }],
     ["end-activity", { activity, outcome: "done", summary: "a\nb" }],
+    ["end-activity", { activity, outcome: "done", causedBy: 0 }],
+    ["end-activity", { activity, outcome: "done", causedBy: "1" }],
+    // With its quotes, one byte too many.
+    ["end-activity", { activity, outcome: "done", data: "a".repeat(4_095) }],
     ["stop-activity", { activity, reason: "" }],
   ] as const)
     equal(await ask(owner, op, fields), "error a bad-request");
@@ -2956,6 +2975,8 @@ test("activities are limited in number, rate and form", async () => {
     await ask(other, "start-activity", { ...content, causedBy: 1_000_000 }),
     "error a bad-position",
   );
+  const early = { activity, outcome: "done", causedBy: 1_000_000 };
+  equal(await ask(owner, "end-activity", early), "error a bad-position");
   // What nobody knows is left out, and what can be missing may be.
   equal(await update({ title, color: "red" }), `activity-updated ${activity}`);
   const last = (await activityEvents(harness)).at(-1);
@@ -2963,6 +2984,15 @@ test("activities are limited in number, rate and form", async () => {
     title,
     state: "running",
   });
+  // After all that was refused, it still runs. Null is a value, too.
+  const data = "a".repeat(4_094);
+  for (const [i, value] of [data, null].entries()) {
+    const ending = i === 0 ? activity : activity + 1;
+    const end = { activity: ending, outcome: "done", data: value };
+    equal(await ask(owner, "end-activity", end), `activity-updated ${ending}`);
+    const ended = (await activityEvents(harness)).at(-1);
+    equal(ended?.kind === "activity-ended" && ended.data, value);
+  }
   owner.leave();
   other.leave();
 });
@@ -3542,7 +3572,10 @@ test("a lease expires behind a stalled writer, preserving only in-flight input",
   h.clock.advance(10000);
   equal(brief(await client.next()), "challenge");
   const lost = await client.next();
-  equal(lost.type === "revoked" && lost.reason, "lease-expired");
+  equal(lost.type === "revoked" && [lost.reason, lost.seq], [
+    "lease-expired",
+    (await controlEvents(h)).at(-1),
+  ]);
   await acquireNumber(player);
   h.upstream.resume();
   for (const outcome of ["written", "discarded", "discarded"]) {

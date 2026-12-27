@@ -137,9 +137,7 @@ export class Session {
       },
     );
     this.control = new Control(
-      (body) => {
-        this.#record(this.#upstream.generation, body);
-      },
+      (body) => this.#record(this.#upstream.generation, body),
       (holder) => {
         this.window.controlled(holder);
       },

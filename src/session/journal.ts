@@ -41,7 +41,7 @@ export function eventCost(event: SessionEvent): number {
         : "status" in event
           ? event.status
           : event.kind === "activity-ended"
-            ? [event.title, event.summary, event.reason]
+            ? [event.title, event.summary, event.reason, event.data]
             : undefined;
   const dataLength = data === undefined ? 0 : JSON.stringify(data).length;
   return (

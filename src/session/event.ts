@@ -124,8 +124,12 @@ export type ActivityEvent = { readonly client: ClientOrigin } & (
       /** The last one, so that this event can be read alone. */
       readonly title: string;
       readonly outcome: ActivityOutcome;
+      /** The event that led directly to the end, as the owner says. */
+      readonly causedBy?: number;
       readonly summary?: string;
       readonly reason?: string;
+      /** For programs. Its meaning is up to the owner. */
+      readonly data?: JsonValue;
     }
 );
 
